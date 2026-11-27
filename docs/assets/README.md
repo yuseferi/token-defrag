@@ -6,6 +6,8 @@ sessions.
 
 - `logo-dark.svg`, `logo-light.svg`, `mark.svg` (and `mark.png`): the logo. The
   mark shows scattered fragments settling into compact rows.
+- `demo.gif`: recorded with [vhs](https://github.com/charmbracelet/vhs) from
+  `docs/demo.tape` by `make demo`, on the synthetic corpus.
 - `hero.png` and `social-preview.png` (1280x640, for the repository's social
   preview setting).
 - `concept-rereading.png`, `concept-defrag.png`, `concept-frozen.png`, and

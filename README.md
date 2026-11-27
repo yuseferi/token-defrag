@@ -14,6 +14,10 @@ Works with **Claude Code** and **OpenCode** (any provider, Bedrock included) · 
 
 [Quick start](#quick-start) · [Benchmarks](#benchmarks) · [How it works](#how-it-works) · [Why trust the number](#why-trust-the-number) · [Compared](#how-it-compares) · [Roadmap](#roadmap)
 
+<img src="docs/assets/demo.gif" alt="tokendefrag estimate running on the synthetic benchmark corpus" width="760">
+
+<sub>Real CLI output on the <a href="docs/benchmarks.md">synthetic benchmark corpus</a>, not on private sessions.</sub>
+
 </div>
 
 ---
@@ -75,14 +79,6 @@ Releases are static binaries for macOS and Linux (arm64 and amd64) with a `SHA25
 the install script verifies the checksum and installs into `~/.local/bin` (with a short `tdf`
 alias). From source: `git clone https://github.com/yuseferi/token-defrag && cd token-defrag &&
 make build`.
-
-## See it
-
-![tokendefrag estimate output on the synthetic benchmark corpus](docs/assets/estimate.png)
-
-Real CLI output on the [synthetic benchmark corpus](docs/benchmarks.md), not on private sessions.
-Every number comes from the history: where the money went, what TokenDefrag would have saved,
-which rule saved it, and how the saving grows with session length.
 
 ## Benchmarks
 

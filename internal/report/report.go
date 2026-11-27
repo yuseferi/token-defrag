@@ -78,7 +78,7 @@ func TextWith(w io.Writer, value estimate.Report, options Options) error {
 	line("  %-36s %12s", "Estimated cost", money(s.After.Total()))
 	line("  %-36s %12s %6.1f%%", "Estimated saving", money(s.SavingsUSD), s.SavingsPercent)
 	if r := value.Recall; r.Hits+r.Misses > 0 {
-		line("  %-36s %12s  of %s later references to condensed turns still in context",
+		line("  %-36s %12s  of %s later references still in context",
 			"Summary recall", fmt.Sprintf("%.1f%%", r.Percent), count(r.Hits+r.Misses))
 	}
 	line("")

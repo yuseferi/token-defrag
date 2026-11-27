@@ -1,7 +1,7 @@
 BINARY := tokendefrag
 LIGHTFOOT ?= $(shell command -v lightfoot 2>/dev/null)
 
-.PHONY: build test test-plugin lint check bench perf screenshots
+.PHONY: build test test-plugin lint check bench perf screenshots demo
 
 build:
 	mkdir -p bin
@@ -36,3 +36,9 @@ screenshots: build
 		bin/$(BINARY) estimate --root "$$tmp" --since 0d --top 3 > docs/assets/estimate.txt; \
 		status=$$?; rm -rf "$$tmp"; exit $$status
 	node scripts/render-assets.mjs
+
+# Record docs/assets/demo.gif with vhs on the synthetic corpus.
+demo: build
+	rm -rf .demo && mkdir -p .demo/data && go run ./bench -keep .demo/claude/projects -out /dev/null -runs 1
+	PATH="$(CURDIR)/bin:$$PATH" TOKENDEFRAG_DEMO="$(CURDIR)/.demo" vhs docs/demo.tape
+	rm -rf .demo

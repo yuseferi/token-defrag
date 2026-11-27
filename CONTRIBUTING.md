@@ -47,6 +47,7 @@ make check       # go vet, gofmt, race-enabled tests, build
 make test-plugin # OpenCode plugin tests (needs bun)
 make perf        # Go benchmark of the estimator on the synthetic corpus
 make bench       # regenerate docs/benchmarks.md
+make demo        # re-record docs/assets/demo.gif (needs vhs)
 ```
 
 CI tests on Linux and macOS and cross-builds static binaries for amd64/arm64.

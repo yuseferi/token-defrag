@@ -11,6 +11,7 @@ Where the money went                           Cost   Share
 With TokenDefrag
   Estimated cost                             $65.90
   Estimated saving                           $52.67   44.4%
+  Summary recall                             100.0%  of 581 later references still in context
 
 Where the saving comes from              Net saving   Fired
   Old-turn summary                           $31.12       6
