@@ -29,7 +29,7 @@ if [ -z "$version" ]; then
 fi
 number="${version#v}"
 archive="tokendefrag_${number}_${os}_${arch}.tar.gz"
-base="https://github.com/$repo/releases/download/$version"
+base="${TOKENDEFRAG_DOWNLOAD_BASE:-https://github.com/$repo/releases/download/$version}"
 
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
