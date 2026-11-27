@@ -264,9 +264,21 @@ func runDoctor(args []string, stdout io.Writer) error {
 		return err
 	}
 	info, err := os.Stat(*root)
-	fmt.Fprintf(stdout, "TokenDefrag %s · Phase 0\n", Version)
+	fmt.Fprintf(stdout, "TokenDefrag %s\n", Version)
+	fmt.Fprintf(stdout, "Mode: %s (requests are never rewritten; live mode is not built yet)\n", shadow.ReadMode())
 	fmt.Fprintln(stdout, "Network access during estimate: none")
-	fmt.Fprintln(stdout, "Live request rewriting: not installed")
+	if _, err := os.Stat(filepath.Join(OpenCodePluginDir(), "index.ts")); err == nil {
+		fmt.Fprintln(stdout, "OpenCode shadow plugin: installed")
+	} else {
+		fmt.Fprintln(stdout, "OpenCode shadow plugin: not installed (tokendefrag opencode install)")
+	}
+	if stats, err := shadow.ReadStats(filepath.Join(shadow.Home(), "stats", "ledger.jsonl"), time.Time{}); err == nil {
+		requests := 0
+		for _, agent := range stats.Agents {
+			requests += agent.Requests
+		}
+		fmt.Fprintf(stdout, "Shadow measurements recorded: %d requests\n", requests)
+	}
 	if err != nil {
 		fmt.Fprintln(stdout, "Claude Code transcripts: not found (use --root to select one)")
 	} else {
