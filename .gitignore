@@ -1,0 +1,8 @@
+.research/
+scripts/node_modules/
+bin/
+dist/
+*.test
+coverage.out
+.DS_Store
+.tokendefrag/

@@ -1,0 +1,111 @@
+package estimate
+
+import (
+	"math"
+	"strings"
+	"testing"
+
+	"github.com/yuseferi/token-defrag/internal/pricing"
+	"github.com/yuseferi/token-defrag/internal/rules"
+)
+
+func testPrices(t *testing.T) *pricing.Table {
+	t.Helper()
+	table, err := pricing.Load(strings.NewReader(`version: 1
+provider: anthropic
+as_of: "2026-11-26"
+currency: USD
+cache_write: {five_minute_multiplier: 1.25, one_hour_multiplier: 2.0}
+models:
+  claude-test: {input: 3, output: 15, cache_read: 0.30}
+`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return table
+}
+
+func TestCounterfactualGoldenReplay(t *testing.T) {
+	base := pricing.Usage{Input: 100, Output: 200, Cache5m: 1000, CacheRead: 100000}
+	plan := rules.Plan{ReplaySaved: 20000, Changes: []rules.Change{{Rule: rules.StaleReads, Tokens: 20000}}}
+	got := counterfactual(base, plan, 1000)
+	if got.CacheRead != 80000 || got.Cache5m != 1000 || got.Input != 100 || got.Output != 200 {
+		t.Fatalf("wrong replay: %#v", got)
+	}
+	before, _ := testPrices(t).Price("claude-test", base)
+	after, _ := testPrices(t).Price("claude-test", got)
+	// 20,000 fewer cache reads x $0.30/M = $0.006.
+	if math.Abs((before.Total()-after.Total())-.006) > 1e-12 {
+		t.Fatalf("got saving %.12f", before.Total()-after.Total())
+	}
+}
+
+func TestRuleIsolationDoesNotReusePruneFlag(t *testing.T) {
+	base := pricing.Usage{Input: 100, Cache5m: 1000, CacheRead: 200000}
+	plan := rules.Plan{NewPrune: true, SavedTokens: 50000, Changes: []rules.Change{{Rule: rules.OldTurns, Tokens: 50000, Created: true}}}
+	full := counterfactual(base, plan, 10000)
+	without := counterfactual(base, withoutPlan(plan, rules.OldTurns), 10000)
+	if without != base {
+		t.Fatalf("excluding prune must restore original usage: %#v", without)
+	}
+	if full.CacheRead != 10000 || full.Cache5m != 141000 {
+		t.Fatalf("new prune not charged: %#v", full)
+	}
+}
+
+func TestReplacementPruneDoesNotDoubleCountPreviousDrop(t *testing.T) {
+	base := pricing.Usage{Input: 2, Cache1h: 3000, CacheRead: 257000}
+	plan := rules.Plan{NewPrune: true, SavedTokens: 150000, ReplaySaved: 100000}
+	got := counterfactual(base, plan, 20000)
+	if got.CacheRead != 20000 || got.Cache1h != 90000 {
+		t.Fatalf("current dropped span must be used exactly once: %#v", got)
+	}
+}
+
+func TestReplacementPruneCountsOnlyRetainedFrozenRewrite(t *testing.T) {
+	base := pricing.Usage{Input: 2, Cache1h: 3000, CacheRead: 257000}
+	plan := rules.Plan{NewPrune: true, SavedTokens: 160000, ReplaySaved: 105000,
+		Changes: []rules.Change{{Rule: rules.OldTurns, Tokens: 150000, Created: true}, {Rule: rules.LargeOutputs, Tokens: 10000}}}
+	got := counterfactual(base, plan, 20000)
+	if got.CacheRead != 20000 || got.Cache1h != 80000 {
+		t.Fatalf("prune and retained rewrite overlap: %#v", got)
+	}
+}
+
+func TestCounterfactualGoldenHistoryRewrite(t *testing.T) {
+	base := pricing.Usage{Input: 100, Cache5m: 1000, CacheRead: 200000}
+	plan := rules.Plan{HistoryEdit: true, SavedTokens: 50000, Changes: []rules.Change{{Rule: rules.StaleReads, Tokens: 50000, Created: true}}}
+	got := counterfactual(base, plan, 10000)
+	// Lightfoot-style batch edit: 50k replay tokens first reduce reads,
+	// then the invalidated suffix moves from reads to writes.
+	if got.CacheRead != 8900 || got.Cache5m != 142100 || got.Input != 100 {
+		t.Fatalf("wrong rewrite: %#v", got)
+	}
+	before, _ := testPrices(t).Price("claude-test", base)
+	after, _ := testPrices(t).Price("claude-test", got)
+	if after.Total() <= before.Total() {
+		t.Fatal("test must demonstrate a paid cache rebuild")
+	}
+	// The immediate history saving is negative; future frozen replays can repay it.
+	without := counterfactual(base, withoutPlan(plan, rules.StaleReads), 10000)
+	withoutCost, _ := testPrices(t).Price("claude-test", without)
+	if math.Abs((withoutCost.Total()-after.Total())+.471795) > 1e-9 {
+		t.Fatalf("wrong gross effect %.12f", withoutCost.Total()-after.Total())
+	}
+}
+
+func TestFreshTrimReducesCacheWrite(t *testing.T) {
+	base := pricing.Usage{Cache5m: 10000, CacheRead: 50000}
+	plan := rules.Plan{FreshSaved: 2000, Changes: []rules.Change{{Rule: rules.LargeOutputs, Tokens: 2000, Fresh: true, Created: true}}}
+	got := counterfactual(base, plan, 1000)
+	if got.CacheRead != 50000 || got.Cache5m != 8000 {
+		t.Fatalf("fresh trim miscounted: %#v", got)
+	}
+}
+
+func TestUnchangedCallIsIdentical(t *testing.T) {
+	base := pricing.Usage{Input: 10, Cache5m: 20, Cache1h: 30, CacheRead: 40, Output: 50}
+	if got := counterfactual(base, rules.Plan{}, 10); got != base {
+		t.Fatalf("unchanged call differs: %#v", got)
+	}
+}

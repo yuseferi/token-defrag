@@ -1,0 +1,256 @@
+# TokenDefrag design
+
+Status: **offline estimator and shadow mode implemented for Claude Code and
+OpenCode; live rewriting not implemented.**
+
+## Goals and non-goals
+
+TokenDefrag aims to reduce the repeated context cost of long coding-agent
+sessions while preserving task quality and the prompt cache. The targets are
+**Claude Code** and **OpenCode**.
+
+- `estimate` answers, offline: what would the rules have saved on the sessions
+  already recorded?
+- Shadow mode answers, live: what would they save on real requests, with what
+  latency and summary recall, while changing nothing?
+- Live mode (not built) will apply the rules only after shadow numbers and a
+  paired eval support it.
+
+## Architecture: one engine, two adapters
+
+```text
+OpenCode plugin (context hook) --stdio--+
+                                        +--> Go engine: rules, frozen rewrites,
+Claude Code proxy (ANTHROPIC_BASE_URL) -+    cache accounting, numeric ledger
+```
+
+The rules, frozen-replay state, and cache accounting are the same Go code the
+estimator uses (`internal/rules`, `internal/estimate`). Each adapter only
+converts its agent's request shape into Messages-API blocks:
+
+| | Claude Code | OpenCode |
+|---|---|---|
+| Hook point | Local reverse proxy via `ANTHROPIC_BASE_URL` | Plugin `context` hook, before the request is built for a provider |
+| Providers covered | Anthropic API, subscriptions, existing gateways | Every OpenCode provider, including Bedrock |
+| Usage for pricing | Read from the response stream | Not visible to the plugin; `estimate --agent opencode` prices from the database |
+| Engine process | Inside `tokendefrag claude` | `tokendefrag engine --stdio`, a child of the plugin |
+| Request latency added | None: planning runs beside the upstream call | None: the plugin writes the copy and does not wait |
+
+**Why a plugin for OpenCode, not a proxy.** OpenCode's V2 `context` hook edits
+the provider-neutral messages of each outgoing call without touching stored
+history, so one integration covers every provider. A proxy cannot do this for
+Amazon Bedrock: Bedrock requests are signed with AWS SigV4 over the body, so a
+proxy that changed the body would need the user's AWS credentials to re-sign
+it. The plugin edits messages before signing. OpenCode's `compaction` hook can
+also take an extractive summary as its result and skip the summarization model
+call; that is a Phase 1b item.
+
+**Why a proxy for Claude Code.** Claude Code has no per-request message hook.
+The proxy covers every rule; the `session.compact` mod hook (below) covers only
+old-turn summaries and remains an option for a no-proxy path.
+
+## Language choice
+
+**Go** is used for the CLI and estimator. It provides a single static binary,
+straightforward macOS/Linux distribution, strong JSON/HTTP support for later
+phases, property/race testing, and low operational overhead. It also matches the
+project's preferred team language. A future Claude Code mod needs a thin
+TypeScript registration module; deterministic policy should remain shared with
+the Go engine through a carefully specified local interface rather than duplicate
+untested rewrite implementations. That interface is a Phase 1a review item, not
+an implemented plugin.
+
+The only runtime library dependency is `gopkg.in/yaml.v3` for strict local price
+table parsing. The estimator imports no HTTP client.
+
+## Estimate pipeline
+
+```text
+~/.claude/projects/<project>/<session>.jsonl
+                  |
+                  v
+       parent-UUID branch reconstruction
+       streaming fragment normalization
+                  |
+                  v
+      globally deduplicated response usage
+                  |
+        +---------+----------+
+        |                    |
+        v                    v
+ recorded baseline     deterministic simulator
+ input/output/cache    frozen results and prunes
+        |                    |
+        +---------+----------+
+                  |
+                  v
+       pinned prices.yaml (embedded)
+       before/after/rule/overhead report
+```
+
+The report is aggregate numeric data. Raw messages remain in process memory and
+are discarded after each run. Session identity follows the pinned reference:
+system/first-user identity within a transcript journal, with independent state
+per journal. Cross-file continuity must not merge prunes whose original prefix
+cannot be proven identical.
+
+## Cache accounting
+
+The baseline is never recomputed from message characters. It is the API usage
+recorded for the original response. Message-derived reductions are approximate
+and subtracted from those actual counts.
+
+- A **fresh output trim** reduces the current call's cache writes.
+- A **frozen replacement replay** reduces later cache reads, then writes if needed.
+- A **history edit** retains at most the first prompt's stable floor and charges
+  the edited suffix as a new cache write. The original call's 5m/1h write share
+  is used. A later frozen replay gets the benefit.
+- Each old-turn prune is only considered at a new user prompt, after the adjusted
+  context passes the threshold. New prune boundaries and fingerprints always use
+  **original request message coordinates**; frozen output rewrites are accounted
+  separately. A newer prune replaces the previous frozen record and carries the
+  cumulative reduction. Mixing transformed and original indices is forbidden.
+- Thinking and redacted-thinking blocks are never edited client-side. Both account
+  scenarios are simulated independently: permissive history edits, and enforcing
+  accounts where old-turn prunes use documented `drop_block` behavior while
+  smaller history edits before thinking are skipped.
+
+See [estimate-method.md](estimate-method.md) for formulas and limitations.
+
+## In-process mod versus proxy: Phase 1a decision
+
+Research source: Claude Code's public early-access mod type declarations,
+retrieved 2026-11-26 from
+`https://raw.githubusercontent.com/anthropics/claude-code/main/mods/types/claude-code.d.ts`.
+SHA-256 of the reviewed file:
+`fd7438f7f59e094e7add9ea9f27c7fe7d7b713e3ca901dc065303db60771d223`.
+The declarations describe the API as **early access** and subject to change.
+
+The reviewed declarations confirm:
+
+- `session.compact` receives `trigger`, optional `agentId`, `instructions`, and
+  transcript `messages` with engine handles.
+- A hook may pass altered messages to the native summarizer or return a complete
+  `{ messages, tokensBefore?, tokensAfter?, usage? }` result of its own. It may
+  also return `{ skip }`.
+- `$.session.compact({ instructions })` can trigger a `plugin` compaction.
+- `session.measure` observes context usage, cost, rate limits, and prompt-cache
+  warmth, TTL, miss causes, and `recacheTokens` when available.
+- `session.messages({ as: "api" })` can read the normalized Messages API form,
+  including content blocks, separately from compact-hook input.
+- A `precompute` result can be retained for a subsequent compaction if the
+  conversation still matches.
+
+The reviewed declarations expose cache recache information under
+`session.measure`/`SessionPromptCache.recacheTokens`; they do **not** define a
+separate `turn.recache` event in this snapshot. Design work must use the verified
+surface rather than the earlier shorthand.
+
+| Capability | In-process mod | Local proxy |
+|---|---|---|
+| Replace native compaction with extractive summary | Yes, by returning complete compacted messages | Yes, by editing outgoing requests |
+| Avoid a separate summarization model request | Yes | Yes |
+| CLI and mod-compatible desktop surface | Intended by the mod API; must be validated on supported versions | Depends on desktop gateway configuration; not assumed |
+| Route no traffic through a new local HTTP hop | Yes | No; it adds a loopback hop to the request path |
+| Per-request output trimming without compaction | **No general hook demonstrated by this review** | Yes |
+| Stale-read stubbing at arbitrary turns | Only when a compaction is occurring; otherwise not established | Yes, at the next prompt |
+| Exact response streaming, headers, wire fallback | Engine owns transport; no proxy SSE work | Must implement and test all of it |
+| Other agents | Requires a separate plugin API per agent | Possible through each agent's documented gateway support |
+| Works below Claude Code's required mod version | No | Potentially, subject to client configuration |
+
+**Decision for the next phase:** prototype **Phase 1a as a shadow-first mod** for
+supported Claude Code versions, because the compact hook covers the largest
+intended history-condensation action without an additional credential route.
+Do not claim that it covers every saving: output trimming and stale-result
+rewrites outside compaction still need the proxy or another verified in-process
+hook. Keep the proxy as the later cross-agent/per-request path.
+
+Phase 1a must begin with a local plugin validation fixture, not live traffic. It must establish that returned messages preserve tool pairing, thinking
+blocks, and the engine's message handles, and that a native compaction's avoided
+model call is measured rather than double-counted.
+
+## Desktop support
+
+The official gateway documentation describes `ANTHROPIC_BASE_URL` and managed
+provider policies, but does not justify a blanket claim that every desktop
+session honors a developer-set local proxy environment variable. Desktop proxy
+support is therefore **unverified** and is not promised.
+
+The mod path is the preferred investigation for desktop because it is a plugin
+surface rather than a network route. Actual CLI and desktop compatibility still
+requires a version-pinned smoke test before support is documented as working.
+
+## Shadow pipeline (implemented)
+
+```text
+Claude Code -> 127.0.0.1 proxy -> forwarded byte for byte -> Anthropic / gateway
+                  |                                   |
+                  +-- copy of body --> engine.Plan     +-- usage fields --> engine.Complete
+                                                                              |
+OpenCode context hook -- copy of messages --> engine (stdio) -----------------+--> ledger.jsonl
+```
+
+- Requests and responses are never modified, delayed, or blocked by the engine.
+  Any parse failure or panic drops only the measurement.
+- Only `POST .../v1/messages` is planned; `count_tokens` and everything else is
+  forwarded without inspection.
+- `tokendefrag off` is read by running proxies at most a second later and by the
+  engine on every request.
+- Shadow plans use the conservative scenario (thinking-prefix enforced).
+- Frozen rewrite state lives in memory for the life of the proxy or plugin.
+
+## Live mode design (not implemented)
+
+Only after shadow measurements and a paired eval, and per rule:
+
+1. Replay stored rewrites, then plan new ones, exactly as shadow does.
+2. Validate the transformed request: tool-call pairing, untouched signed
+   thinking, alternating roles, no orphaned references. On any failure send the
+   original.
+3. Store every condensed original under `~/.tokendefrag/condensed/` before
+   referencing it, so summaries and stubs point at a file that exists.
+4. Proxy: rewrite the body and recompute `Content-Length`. OpenCode: replace
+   `event.messages` inside the hook.
+5. Persist frozen state so a restart replays the same bytes and the cache stays
+   warm.
+
+## Storage
+
+Shadow mode writes only `~/.tokendefrag/mode` and the numeric
+`~/.tokendefrag/stats/ledger.jsonl` (see [privacy.md](privacy.md)).
+`tokendefrag purge --yes` removes `~/.tokendefrag`; transcripts are never
+deleted.
+
+Live phases will add:
+
+- `~/.tokendefrag/rewrites/`: fingerprinted frozen replacements, numeric metadata.
+- `~/.tokendefrag/condensed/`: original tool outputs for local recovery.
+- `~/.tokendefrag/history/`: full old turns referenced by summaries.
+- `~/.tokendefrag/stats/`: numeric ledgers without content or credentials.
+
+These locations are referenced in simulated stubs but are **not created by the
+estimator**. Live mode must not reference a file it has not safely saved.
+
+## Failure modes and safety
+
+- Malformed transcript: skip or count, never print its content.
+- Unknown model price: count unpriced calls and exclude their dollar values.
+- Fingerprint mismatch: do not replay the stored transformation.
+- Thinking after an edit: small edits skip in the enforcing scenario; pruning models the documented `drop_block` trade-off.
+- Prune outside a new user prompt: forbidden.
+- Overlapping prune and output savings: count the prune's cumulative reduction plus only output rewrites whose tool result survives its boundary.
+- Unavailable price table or transcript root: fail with a safe generic error.
+- Proxy or plugin failure: the request goes out unchanged; the ledger records an error code.
+- `shadow off` (live rewriting) and `eval` exit without doing anything.
+
+## Verification path
+
+| Claim | Evidence | Limit |
+|---|---|---|
+| Pricing formula and TTL split | Hand-calculated unit goldens | Does not verify provider invoices |
+| Frozen replay and prompt-only pruning | Deterministic rule tests and fixtures | Does not prove task quality |
+| Thinking preservation | Signature-preserving tests | No live API claim |
+| Cache rewrite is charged | Golden counterfactual with immediate negative saving | Actual cache boundaries can differ |
+| CLI runs offline on real transcripts | Local execution, output-only inspection | Parser format can evolve |
+| No private report content | Privacy tests and pseudonymous schema | Raw process memory is not independently audited |
+| Release portability | Cross-compilation and CI matrix | CI workflow has not yet run remotely |

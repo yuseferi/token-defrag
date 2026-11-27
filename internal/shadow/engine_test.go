@@ -1,0 +1,161 @@
+package shadow
+
+import (
+	"bytes"
+	"encoding/json"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/yuseferi/token-defrag/internal/pricing"
+	"github.com/yuseferi/token-defrag/internal/rules"
+	"github.com/yuseferi/token-defrag/internal/transcript"
+)
+
+func testPrices(t *testing.T) *pricing.Table {
+	t.Helper()
+	table, err := pricing.Load(strings.NewReader(`version: 1
+provider: anthropic
+as_of: "2026-11-26"
+currency: USD
+cache_write: {five_minute_multiplier: 1.25, one_hour_multiplier: 2.0}
+models:
+  claude-test: {input: 3, output: 15, cache_read: 0.30}
+`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return table
+}
+
+func TestPlanAndCompleteRecordsNumbersOnly(t *testing.T) {
+	t.Setenv("TOKENDEFRAG_HOME", t.TempDir())
+	engine := New(testPrices(t), rules.DefaultConfig())
+	var output strings.Builder
+	for i := 0; i < 3000; i++ {
+		fmt.Fprintf(&output, "synthetic secret line %04d\n", i)
+	}
+	messages := []transcript.Message{
+		{Role: "user", Content: []transcript.Block{{"type": "text", "text": "synthetic private prompt"}}},
+		{Role: "assistant", Content: []transcript.Block{{"type": "tool_use", "id": "t1", "name": "Bash", "input": map[string]any{"command": "x"}}}},
+		{Role: "user", Content: []transcript.Block{{"type": "tool_result", "tool_use_id": "t1", "content": output.String()}}},
+	}
+	pending := engine.Plan("claude", "s1", "claude-test", messages, false)
+	pending.Complete(&pricing.Usage{Input: 3, Output: 100, Cache5m: 20000, CacheRead: 1000}, time.Now())
+	data, err := os.ReadFile(engine.LedgerPath())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if bytes.Contains(data, []byte("synthetic")) {
+		t.Fatal("ledger contains content")
+	}
+	var record Record
+	if err := json.Unmarshal(bytes.TrimSpace(data), &record); err != nil {
+		t.Fatal(err)
+	}
+	if record.Rules[rules.LargeOutputs] <= 0 || !record.Priced || record.AfterUSD >= record.BeforeUSD {
+		t.Fatalf("fresh trim not measured: %#v", record)
+	}
+}
+
+func TestPlanFailsOpenOnOddShapes(t *testing.T) {
+	t.Setenv("TOKENDEFRAG_HOME", t.TempDir())
+	engine := New(testPrices(t), rules.DefaultConfig())
+	pending := engine.Plan("claude", "", "claude-test", []transcript.Message{{Role: "assistant"}}, false)
+	pending.Complete(nil, time.Now())
+	if pending.record.Error == "" {
+		t.Fatal("expected a recorded shape error")
+	}
+	var nilPending *Pending
+	nilPending.Complete(nil, time.Now())
+}
+
+func hookMessages(turns int) []map[string]any {
+	messages := []map[string]any{{"role": "user", "content": []any{map[string]any{"type": "text", "text": "Build the synthetic importer"}}}}
+	for i := 0; i < turns; i++ {
+		if i > 0 && i%5 == 0 {
+			messages = append(messages,
+				map[string]any{"role": "assistant", "content": []any{map[string]any{"type": "text", "text": "step done"}}},
+				map[string]any{"role": "user", "content": []any{map[string]any{"type": "text", "text": "Next synthetic case"}}})
+		}
+		id := fmt.Sprintf("call_%d", i)
+		messages = append(messages,
+			map[string]any{"role": "assistant", "content": []any{map[string]any{"type": "tool-call", "id": id, "name": "bash", "input": map[string]any{"command": "run"}}}},
+			map[string]any{"role": "tool", "content": []any{map[string]any{"type": "tool-result", "id": id, "name": "bash",
+				"result": map[string]any{"type": "text", "value": strings.Repeat(fmt.Sprintf("synthetic output %d detail\n", i), 220)}}}})
+	}
+	messages = append(messages, map[string]any{"role": "assistant", "content": []any{map[string]any{"type": "text", "text": "done"}}},
+		map[string]any{"role": "user", "content": []any{map[string]any{"type": "text", "text": "Document the result"}}})
+	return messages
+}
+
+func TestStdioPlansOpenCodeRequestsAndPrunesLongOnes(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("TOKENDEFRAG_HOME", home)
+	engine := New(testPrices(t), rules.DefaultConfig())
+	var input bytes.Buffer
+	encode := func(id int, messages []map[string]any) {
+		line, _ := json.Marshal(map[string]any{"id": id, "op": "context", "session": "ses_1",
+			"model": map[string]any{"providerID": "amazon-bedrock", "id": "global.anthropic.claude-test"}, "messages": messages})
+		input.Write(append(line, '\n'))
+	}
+	input.WriteString(`{"id":0,"op":"ping"}` + "\n")
+	encode(1, hookMessages(4))
+	encode(2, hookMessages(180))
+	input.WriteString("not json\n")
+	var output bytes.Buffer
+	if err := engine.ServeStdio(&input, &output); err != nil {
+		t.Fatal(err)
+	}
+	lines := strings.Split(strings.TrimSpace(output.String()), "\n")
+	if len(lines) != 4 {
+		t.Fatalf("expected 4 responses, got %q", output.String())
+	}
+	var long stdioResponse
+	_ = json.Unmarshal([]byte(lines[2]), &long)
+	if !long.OK || !long.NewPrune || long.Saved <= 0 {
+		t.Fatalf("long OpenCode context should prune in shadow: %s", lines[2])
+	}
+	stats, err := ReadStats(filepath.Join(home, "stats", "ledger.jsonl"), time.Time{})
+	if err != nil || stats.Agents["opencode"] == nil || stats.Agents["opencode"].Requests != 2 || stats.Agents["opencode"].Prunes != 1 {
+		t.Fatalf("stats: %v %#v", err, stats.Agents["opencode"])
+	}
+	var text bytes.Buffer
+	_ = WriteText(&text, stats)
+	if !strings.Contains(text.String(), "OpenCode") || strings.Contains(text.String(), "synthetic") {
+		t.Fatalf("stats text: %s", text.String())
+	}
+}
+
+func TestOffModeSkipsPlanning(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("TOKENDEFRAG_HOME", home)
+	if err := WriteMode(ModeOff); err != nil {
+		t.Fatal(err)
+	}
+	engine := New(testPrices(t), rules.DefaultConfig())
+	line, _ := json.Marshal(map[string]any{"id": 1, "op": "context", "session": "s", "messages": hookMessages(2)})
+	var output bytes.Buffer
+	_ = engine.ServeStdio(bytes.NewReader(append(line, '\n')), &output)
+	if !strings.Contains(output.String(), `"mode":"off"`) {
+		t.Fatalf("got %s", output.String())
+	}
+	if _, err := os.Stat(engine.LedgerPath()); !os.IsNotExist(err) {
+		t.Fatal("off mode recorded a request")
+	}
+}
+
+func TestConversationStateIsBounded(t *testing.T) {
+	t.Setenv("TOKENDEFRAG_HOME", t.TempDir())
+	engine := New(testPrices(t), rules.DefaultConfig())
+	for i := 0; i < maxConversations*2; i++ {
+		messages := []transcript.Message{{Role: "user", Content: []transcript.Block{{"type": "text", "text": fmt.Sprintf("prompt %d", i)}}}}
+		engine.Plan("claude", "", "claude-test", messages, false)
+	}
+	if got := engine.Conversations(); got > maxConversations {
+		t.Fatalf("%d conversations kept, cap is %d", got, maxConversations)
+	}
+}

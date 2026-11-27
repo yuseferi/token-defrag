@@ -1,0 +1,173 @@
+package shadow
+
+import (
+	"bufio"
+	"encoding/json"
+	"fmt"
+	"io"
+	"os"
+	"sort"
+	"strings"
+	"time"
+)
+
+// AgentStats aggregates one agent's ledger records.
+type AgentStats struct {
+	Requests     int              `json:"requests"`
+	Sessions     int              `json:"sessions"`
+	Priced       int              `json:"priced_requests"`
+	BeforeUSD    float64          `json:"measured_usd"`
+	AfterUSD     float64          `json:"would_be_usd"`
+	SavingsPct   float64          `json:"savings_percent"`
+	TokensSaved  int64            `json:"approx_tokens_saved"`
+	Prunes       int              `json:"old_turn_summaries"`
+	HistoryEdits int              `json:"history_edits"`
+	Errors       int              `json:"errors"`
+	PlanP50MS    float64          `json:"plan_p50_ms"`
+	PlanP95MS    float64          `json:"plan_p95_ms"`
+	Rules        map[string]int64 `json:"rule_tokens"`
+	RecallHits   int              `json:"recall_hits"`
+	RecallMisses int              `json:"recall_misses"`
+}
+
+// Stats is the `tokendefrag stats` report.
+type Stats struct {
+	Schema string                 `json:"schema"`
+	Since  string                 `json:"since,omitempty"`
+	Mode   string                 `json:"mode"`
+	Agents map[string]*AgentStats `json:"agents"`
+}
+
+// ReadStats aggregates the ledger at path, keeping records at or after since.
+func ReadStats(path string, since time.Time) (Stats, error) {
+	stats := Stats{Schema: "tokendefrag.stats.v1", Mode: ReadMode(), Agents: map[string]*AgentStats{}}
+	file, err := os.Open(path)
+	if os.IsNotExist(err) {
+		return stats, nil
+	}
+	if err != nil {
+		return stats, err
+	}
+	defer file.Close()
+	scanner := bufio.NewScanner(file)
+	scanner.Buffer(make([]byte, 64*1024), 4<<20)
+	sessions := map[string]map[string]bool{}
+	recall := map[string][2]int{}
+	latencies := map[string][]float64{}
+	for scanner.Scan() {
+		var record Record
+		if json.Unmarshal(scanner.Bytes(), &record) != nil || record.Time.Before(since) {
+			continue
+		}
+		agent := stats.Agents[record.Agent]
+		if agent == nil {
+			agent = &AgentStats{Rules: map[string]int64{}}
+			stats.Agents[record.Agent] = agent
+			sessions[record.Agent] = map[string]bool{}
+		}
+		agent.Requests++
+		sessions[record.Agent][record.Session] = true
+		if record.Error != "" {
+			agent.Errors++
+		}
+		if record.Priced {
+			agent.Priced++
+			agent.BeforeUSD += record.BeforeUSD
+			agent.AfterUSD += record.AfterUSD
+		}
+		agent.TokensSaved += record.Saved
+		if record.NewPrune {
+			agent.Prunes++
+		}
+		if record.Edit && !record.NewPrune {
+			agent.HistoryEdits++
+		}
+		for rule, tokens := range record.Rules {
+			agent.Rules[rule] += tokens
+		}
+		if record.Recall != nil {
+			recall[record.Agent+":"+record.Session] = [2]int{record.Recall.Hits, record.Recall.Misses}
+		}
+		latencies[record.Agent] = append(latencies[record.Agent], record.PlanMS)
+	}
+	for key, value := range recall {
+		agent, _, _ := strings.Cut(key, ":")
+		stats.Agents[agent].RecallHits += value[0]
+		stats.Agents[agent].RecallMisses += value[1]
+	}
+	for name, agent := range stats.Agents {
+		agent.Sessions = len(sessions[name])
+		if agent.BeforeUSD > 0 {
+			agent.SavingsPct = 100 * (agent.BeforeUSD - agent.AfterUSD) / agent.BeforeUSD
+		}
+		values := latencies[name]
+		sort.Float64s(values)
+		if len(values) > 0 {
+			agent.PlanP50MS = values[len(values)/2]
+			agent.PlanP95MS = values[min(len(values)-1, len(values)*95/100)]
+		}
+	}
+	return stats, scanner.Err()
+}
+
+// WriteText renders stats for people.
+func WriteText(w io.Writer, stats Stats) error {
+	var b strings.Builder
+	p := func(format string, args ...any) { fmt.Fprintf(&b, format+"\n", args...) }
+	p("TokenDefrag · shadow measurements · mode: %s", stats.Mode)
+	if len(stats.Agents) == 0 {
+		p("")
+		p("No shadow measurements yet. Start a session with `tokendefrag claude`, or install the")
+		p("OpenCode plugin with `tokendefrag opencode install`. Requests are forwarded unchanged.")
+		_, err := io.WriteString(w, b.String())
+		return err
+	}
+	names := make([]string, 0, len(stats.Agents))
+	for name := range stats.Agents {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	for _, name := range names {
+		a := stats.Agents[name]
+		p("")
+		p("%s · %d sessions · %d requests", label(name), a.Sessions, a.Requests)
+		row := func(name, value string) { p("  %-48s %14s", name, value) }
+		if a.Priced > 0 {
+			row("Measured cost (recorded usage, list prices)", money(a.BeforeUSD))
+			row("Would have cost with TokenDefrag", money(a.AfterUSD))
+			row("Would-be saving", fmt.Sprintf("%s  %5.1f%%", money(a.BeforeUSD-a.AfterUSD), a.SavingsPct))
+		} else {
+			p("  Usage is not visible to the plugin; for dollars run `tokendefrag estimate --agent %s`.", name)
+		}
+		row("Approximate tokens that would be removed", fmt.Sprint(a.TokensSaved))
+		row("Old-turn summaries", fmt.Sprint(a.Prunes))
+		if total := a.RecallHits + a.RecallMisses; total > 0 {
+			row("Summary recall", fmt.Sprintf("%.1f%% of %d", 100*float64(a.RecallHits)/float64(total), total))
+		}
+		row("Planning time p50 / p95, off the request path", fmt.Sprintf("%.1f / %.1f ms", a.PlanP50MS, a.PlanP95MS))
+		if a.Errors > 0 {
+			row("Shadow errors (requests still went out unchanged)", fmt.Sprint(a.Errors))
+		}
+	}
+	p("")
+	p("Shadow mode forwards every request unchanged; these are what TokenDefrag would have done.")
+	_, err := io.WriteString(w, b.String())
+	return err
+}
+
+func money(value float64) string {
+	if value != 0 && value < 1 && value > -1 {
+		return fmt.Sprintf("$%.4f", value)
+	}
+	return fmt.Sprintf("$%.2f", value)
+}
+
+func label(agent string) string {
+	switch agent {
+	case "claude":
+		return "Claude Code"
+	case "opencode":
+		return "OpenCode"
+	}
+	return agent
+}

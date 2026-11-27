@@ -1,0 +1,37 @@
+name: Bug report
+description: Something does not work as documented
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Please never paste prompts, code, transcripts, credentials, or project names.
+        Numbers from `tokendefrag estimate --json` or `tokendefrag stats --json` are fine.
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened, and what did you expect?
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      description: A synthetic fixture (see testdata/README.md) is the best reproduction.
+  - type: input
+    id: version
+    attributes:
+      label: tokendefrag version
+      placeholder: output of `tokendefrag version`
+    validations:
+      required: true
+  - type: dropdown
+    id: agent
+    attributes:
+      label: Agent
+      options: [Claude Code, OpenCode, Both, Not agent-specific]
+  - type: input
+    id: platform
+    attributes:
+      label: OS and CPU
+      placeholder: macOS 26 arm64

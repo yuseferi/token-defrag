@@ -1,0 +1,172 @@
+package cli
+
+import (
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"os"
+	"os/exec"
+	"os/signal"
+	"path/filepath"
+	"strings"
+	"syscall"
+	"time"
+
+	opencodeplugin "github.com/yuseferi/token-defrag/plugins/opencode"
+
+	"github.com/yuseferi/token-defrag/internal/proxy"
+	"github.com/yuseferi/token-defrag/internal/rules"
+	"github.com/yuseferi/token-defrag/internal/shadow"
+)
+
+// runClaude starts Claude Code with ANTHROPIC_BASE_URL pointing at a shadow
+// proxy that lives as long as the child. Every argument passes through.
+func runClaude(args []string, stderr io.Writer) int {
+	binary := os.Getenv("TOKENDEFRAG_CLAUDE")
+	if binary == "" {
+		binary = "claude"
+	}
+	path, err := exec.LookPath(binary)
+	if err != nil {
+		fmt.Fprintln(stderr, "tokendefrag: claude was not found on PATH")
+		return 127
+	}
+	command := exec.Command(path, args...)
+	command.Stdin, command.Stdout, command.Stderr = os.Stdin, os.Stdout, os.Stderr
+	command.Env = os.Environ()
+	var server *proxy.Server
+	switch {
+	case shadow.ReadMode() == shadow.ModeOff:
+	case os.Getenv("CLAUDE_CODE_USE_BEDROCK") != "" || os.Getenv("CLAUDE_CODE_USE_VERTEX") != "":
+		fmt.Fprintln(stderr, "tokendefrag: Bedrock and Vertex sessions are not supported by the proxy yet; starting Claude Code unchanged.")
+	default:
+		table, err := loadPrices("")
+		if err != nil {
+			fmt.Fprintln(stderr, "tokendefrag:", err)
+			return 1
+		}
+		upstream := strings.TrimRight(os.Getenv("ANTHROPIC_BASE_URL"), "/")
+		if upstream == "" {
+			upstream = proxy.DefaultUpstream
+		}
+		server, err = proxy.Start(proxy.Options{Upstream: upstream, Engine: shadow.New(table, rules.DefaultConfig()), Mode: cachedMode()})
+		if err != nil {
+			fmt.Fprintln(stderr, "tokendefrag: could not start the shadow proxy; starting Claude Code unchanged.")
+		} else {
+			command.Env = append(command.Env, "ANTHROPIC_BASE_URL="+server.URL)
+			fmt.Fprintln(stderr, "tokendefrag: shadow mode, requests are forwarded unchanged. Run `tokendefrag stats` afterwards.")
+		}
+	}
+	// The terminal delivers Ctrl-C to Claude Code directly; this process stays
+	// alive to finish the shadow records and pass on termination requests.
+	signals := make(chan os.Signal, 1)
+	signal.Notify(signals, os.Interrupt, syscall.SIGTERM, syscall.SIGHUP)
+	defer signal.Stop(signals)
+	if err := command.Start(); err != nil {
+		fmt.Fprintln(stderr, "tokendefrag: could not start claude")
+		return 1
+	}
+	go func() {
+		for sig := range signals {
+			if sig != os.Interrupt && command.Process != nil {
+				_ = command.Process.Signal(sig)
+			}
+		}
+	}()
+	err = command.Wait()
+	if server != nil {
+		_ = server.Close()
+	}
+	var exit *exec.ExitError
+	if errors.As(err, &exit) {
+		return exit.ExitCode()
+	}
+	if err != nil {
+		return 1
+	}
+	return 0
+}
+
+// cachedMode rereads the mode file at most once a second.
+func cachedMode() func() string {
+	var mode string
+	var checked time.Time
+	return func() string {
+		if time.Since(checked) > time.Second {
+			mode, checked = shadow.ReadMode(), time.Now()
+		}
+		return mode
+	}
+}
+
+func runStats(args []string, stdout, stderr io.Writer) error {
+	flags := flag.NewFlagSet("stats", flag.ContinueOnError)
+	flags.SetOutput(stderr)
+	sinceText := flags.String("since", "30d", "date or duration; 0d for everything")
+	machine := flags.Bool("json", false, "JSON report")
+	if err := flags.Parse(args); err != nil {
+		return err
+	}
+	since := time.Time{}
+	if *sinceText != "0d" {
+		parsed, err := parseSince(*sinceText, time.Now())
+		if err != nil {
+			return err
+		}
+		since = parsed
+	}
+	stats, err := shadow.ReadStats(filepath.Join(shadow.Home(), "stats", "ledger.jsonl"), since)
+	if err != nil {
+		return fmt.Errorf("could not read the local ledger")
+	}
+	stats.Since = *sinceText
+	if *machine {
+		return writeJSON(stdout, stats)
+	}
+	return shadow.WriteText(stdout, stats)
+}
+
+// OpenCodePluginDir is where `opencode install` writes the plugin.
+func OpenCodePluginDir() string {
+	base := os.Getenv("XDG_CONFIG_HOME")
+	if base == "" {
+		home, _ := os.UserHomeDir()
+		base = filepath.Join(home, ".config")
+	}
+	return filepath.Join(base, "opencode", "plugins", "tokendefrag")
+}
+
+func runOpenCode(args []string, stdout io.Writer) error {
+	if len(args) != 1 || (args[0] != "install" && args[0] != "uninstall") {
+		return fmt.Errorf("usage: tokendefrag opencode install|uninstall")
+	}
+	dir := OpenCodePluginDir()
+	target := filepath.Join(dir, "index.ts")
+	if args[0] == "uninstall" {
+		if err := os.Remove(target); err != nil && !os.IsNotExist(err) {
+			return err
+		}
+		_ = os.Remove(dir)
+		fmt.Fprintln(stdout, "Removed the TokenDefrag OpenCode plugin. OpenCode reloads plugins on its own.")
+		return nil
+	}
+	executable, err := os.Executable()
+	if err != nil {
+		return err
+	}
+	if resolved, err := filepath.EvalSymlinks(executable); err == nil {
+		executable = resolved
+	}
+	source := strings.Replace(opencodeplugin.Source, `defaultBinary = "tokendefrag"`, fmt.Sprintf("defaultBinary = %q", executable), 1)
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return err
+	}
+	if err := os.WriteFile(target, []byte(source), 0o644); err != nil {
+		return err
+	}
+	fmt.Fprintf(stdout, "Installed the TokenDefrag OpenCode plugin (shadow mode) at %s\n", target)
+	fmt.Fprintln(stdout, "OpenCode loads it on its next reload. It never changes requests; see `tokendefrag stats`.")
+	fmt.Fprintln(stdout, "If it does not load, add that directory to \"plugins\" in opencode.json.")
+	return nil
+}

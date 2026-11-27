@@ -1,0 +1,611 @@
+// Package estimate replays recorded conversations and prices conservative counterfactuals.
+package estimate
+
+import (
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"fmt"
+	"sort"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/yuseferi/token-defrag/internal/opencode"
+	"github.com/yuseferi/token-defrag/internal/pricing"
+	"github.com/yuseferi/token-defrag/internal/rules"
+	"github.com/yuseferi/token-defrag/internal/transcript"
+)
+
+// Options selects local inputs and simulation thresholds.
+type Options struct {
+	// Agent selects transcripts: "claude" (the default), "opencode", or
+	// "all", which skips agents whose history is absent.
+	Agent        string
+	OpenCodeDB   string
+	Root         string
+	Since        *time.Time
+	SinceLabel   string
+	Project      string
+	Provider     string
+	Enforced     bool
+	ScenarioOnly bool
+	// NoInferPrices disables pricing unknown OpenCode models from its
+	// recorded per-call costs.
+	NoInferPrices bool
+	Prices        *pricing.Table
+	Rules         rules.Config
+}
+
+// RuleReport describes one rule. AvoidedCost is the gross effect at the calls
+// where the rule first fired. NetSavings is the rule's share of every call it
+// shaped, including frozen replays and cache rebuilds; it sums to the total.
+// Neither is a causal claim about later model behavior.
+type RuleReport struct {
+	Firings       int     `json:"firings"`
+	AvoidedCost   float64 `json:"avoided_cost_usd"`
+	NetSavings    float64 `json:"net_savings_usd"`
+	TokensRemoved int64   `json:"approx_tokens_removed"`
+}
+
+// SessionReport contains counts and costs only.
+type SessionReport struct {
+	ID             string        `json:"id"`
+	Project        string        `json:"project"`
+	Calls          int           `json:"calls"`
+	Before         pricing.Costs `json:"before"`
+	After          pricing.Costs `json:"after"`
+	SavingsUSD     float64       `json:"savings_usd"`
+	SavingsPercent float64       `json:"savings_percent"`
+	Condensations  int           `json:"condensations"`
+	UnpricedCalls  int           `json:"unpriced_calls"`
+	Agent          string        `json:"agent"`
+}
+
+// AgentSummary totals one harness's sessions.
+type AgentSummary struct {
+	Sessions       int     `json:"sessions"`
+	Calls          int     `json:"calls"`
+	BeforeUSD      float64 `json:"before_usd"`
+	AfterUSD       float64 `json:"after_usd"`
+	SavingsPercent float64 `json:"savings_percent"`
+	// RecordedCostUSD is the agent's own cost for the priced calls, when it
+	// records one (OpenCode does), as a cross-check of the price table.
+	RecordedCostUSD float64 `json:"recorded_cost_usd,omitempty"`
+	// RecordedPricedUSD is TokenDefrag's baseline for those same calls.
+	RecordedPricedUSD float64 `json:"recorded_priced_usd,omitempty"`
+}
+
+// Recall summarizes later references to content condensed by old-turn
+// summaries: hits are still in context, misses were only in dropped turns.
+type Recall struct {
+	Hits    int     `json:"hits"`
+	Misses  int     `json:"misses"`
+	Percent float64 `json:"percent"`
+}
+
+// Summary is the aggregate report.
+type Summary struct {
+	Files                   int            `json:"files"`
+	Sessions                int            `json:"sessions"`
+	Calls                   int            `json:"calls"`
+	DuplicateCalls          int            `json:"duplicate_calls"`
+	Before                  pricing.Costs  `json:"before"`
+	After                   pricing.Costs  `json:"after"`
+	SavingsUSD              float64        `json:"savings_usd"`
+	SavingsPercent          float64        `json:"savings_percent"`
+	SessionsAffected        int            `json:"sessions_affected"`
+	Prunes                  int            `json:"prunes"`
+	Condensations           int            `json:"condensations"`
+	CacheRewriteOverheadUSD float64        `json:"cache_rewrite_overhead_usd"`
+	HistoryRewriteCalls     int            `json:"history_rewrite_calls"`
+	UnpricedCalls           int            `json:"unpriced_calls"`
+	Skipped                 map[string]int `json:"skipped"`
+}
+
+// Report is the stable JSON schema emitted by tokendefrag estimate --json.
+type Report struct {
+	Schema           string                  `json:"schema"`
+	Provider         string                  `json:"provider"`
+	PricesAsOf       string                  `json:"prices_as_of"`
+	Since            string                  `json:"since,omitempty"`
+	ProjectFilterSet bool                    `json:"project_filter_set"`
+	Config           rules.Config            `json:"config"`
+	Summary          Summary                 `json:"summary"`
+	Rules            map[string]RuleReport   `json:"rules"`
+	SessionLength    []LengthBucket          `json:"session_length"`
+	Agents           map[string]AgentSummary `json:"agents"`
+	InferredPrices   []InferredPrice         `json:"inferred_prices,omitempty"`
+	Recall           Recall                  `json:"summary_recall"`
+	AllowsEdits      *Report                 `json:"allows_edits,omitempty"`
+	Scenario         string                  `json:"scenario"`
+	Sessions         []SessionReport         `json:"sessions"`
+	Assumptions      []string                `json:"assumptions"`
+}
+
+// Assumptions explains the estimator's reach and deliberate conservatism.
+func Assumptions() []string {
+	return []string{
+		"USD values are API-equivalent list-price estimates, not invoices or subscription bills.",
+		"Each baseline call uses its recorded input, output, cache-read, and 5m/1h cache-write usage; raw tool output is never used as the counterfactual.",
+		"Output tokens and subsequent agent behavior are held unchanged; quality and extra recovery reads require a paired live eval.",
+		"Rewritten text is approximated at about four Unicode characters per token; the context trigger uses adjusted API-reported usage.",
+		"A new prune preserves the first prompt's stable floor and writes the shortened suffix once; other history edits charge the invalidated suffix, preserving the original 5m/1h write share.",
+		"The enforcing-account scenario skips smaller history edits before thinking; the enforcing-account scenario prunes with the documented drop_block behavior, trading retained reasoning for a smaller context.",
+		"The first recorded prompt approximates the immutable system/tools floor. System prompts and tools are absent from transcripts; their unchanged cost is carried by recorded usage.",
+		"Fresh-output trimming reduces that call's cache write; stored edits reduce later cache reads. No model-written summary is requested or charged.",
+		"Repeated response IDs across resumed transcript files are counted once. Transcript reconstruction may differ from the exact wire request.",
+		"Unknown model prices are excluded from dollar totals and counted as unpriced, never treated as free.",
+		"Server-tool fees, fast mode, batch discounts, inference-geography premiums, and negotiated prices are not modelled.",
+		"The --since filter selects transcripts by file modification time and retains their full request sequences; the report contains pseudonyms, never project names or content.",
+		"OpenCode sessions are read from its local database, read-only, using only the session and message tables. Its cache writes carry no lifetime split and are priced as 5-minute writes; Bedrock and other resellers are priced at Anthropic list prices, without regional premiums. Its own recorded cost is reported alongside as a cross-check.",
+		"Summary recall counts later references (paths and distinctive identifiers in prompts, replies, and tool inputs) to content an old-turn summary dropped. A miss means the name was only in the dropped turns; it suggests, but does not prove, that the agent needed condensed detail.",
+	}
+}
+
+// Run performs both isolated account scenarios against one read-only local
+// transcript set. Each scenario has independent frozen rewrite state.
+func Run(options Options) (Report, error) {
+	if options.Prices == nil {
+		return Report{}, fmt.Errorf("price table is required")
+	}
+	if strings.ToLower(options.Provider) != "anthropic" {
+		return Report{}, fmt.Errorf("only provider anthropic is supported in Phase 0")
+	}
+	if options.Rules.ThresholdTokens <= 0 {
+		return Report{}, fmt.Errorf("threshold must be positive")
+	}
+	files, err := discover(options)
+	if err != nil {
+		return Report{}, err
+	}
+	options.Prices = options.Prices.Clone()
+	inferred := inferPrices(options, files)
+	var scenarios []*scenario
+	if !options.Enforced && !options.ScenarioOnly {
+		enforced := options
+		enforced.Enforced = true
+		permissive := options
+		scenarios = []*scenario{newScenario(enforced, len(files)), newScenario(permissive, len(files))}
+	} else {
+		scenarios = []*scenario{newScenario(options, len(files))}
+	}
+	// Transcripts are parsed once; every scenario keeps independent frozen
+	// state and only reads the shared call, so scenarios run concurrently.
+	read := func(file transcript.File) ([]transcript.Call, error) {
+		if file.Agent == opencode.Agent {
+			return opencode.Read(file)
+		}
+		return transcript.Read(file)
+	}
+	_, problems, err := transcript.ReadAllWith(files, read, func(file transcript.File, call transcript.Call) error {
+		var wg sync.WaitGroup
+		for _, s := range scenarios[1:] {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				s.visit(file, call)
+			}()
+		}
+		scenarios[0].visit(file, call)
+		wg.Wait()
+		return nil
+	})
+	if err != nil {
+		return Report{}, fmt.Errorf("cannot estimate transcripts")
+	}
+	reports := make([]Report, len(scenarios))
+	for i, s := range scenarios {
+		reports[i] = s.finish(problems)
+	}
+	for i := range reports {
+		reports[i].InferredPrices = inferred
+	}
+	if len(reports) == 2 {
+		reports[0].AllowsEdits = &reports[1]
+	}
+	return reports[0], nil
+}
+
+// InferredPrice records a model priced from the agent's own recorded costs.
+type InferredPrice struct {
+	Provider string        `json:"provider"`
+	Model    string        `json:"model"`
+	Calls    int           `json:"calls"`
+	Price    pricing.Model `json:"price_per_million"`
+	FitError float64       `json:"fit_error"`
+}
+
+// inferPrices adds OpenCode models the pinned table does not know, using the
+// per-call costs OpenCode recorded. The pinned table always wins.
+func inferPrices(options Options, files []transcript.File) []InferredPrice {
+	if options.NoInferPrices {
+		return nil
+	}
+	hasOpenCode := false
+	for _, file := range files {
+		hasOpenCode = hasOpenCode || file.Agent == opencode.Agent
+	}
+	if !hasOpenCode {
+		return nil
+	}
+	path := options.OpenCodeDB
+	if path == "" {
+		path = opencode.DefaultDB()
+	}
+	rates, err := opencode.InferRates(path, options.Since)
+	if err != nil {
+		return nil
+	}
+	var out []InferredPrice
+	for _, rate := range rates {
+		if options.Prices.AddInferred(rate.Model, rate.Price) {
+			out = append(out, InferredPrice{Provider: rate.Provider, Model: rate.Model, Calls: rate.Calls, Price: rate.Price, FitError: rate.Residual})
+		}
+	}
+	return out
+}
+
+// discover lists the selected agents' sessions. With "all", an agent whose
+// history is absent is skipped; naming it explicitly makes absence an error.
+func discover(options Options) ([]transcript.File, error) {
+	agent := strings.ToLower(options.Agent)
+	if agent == "" {
+		agent = transcript.AgentClaude
+	}
+	if agent != "all" && agent != transcript.AgentClaude && agent != opencode.Agent {
+		return nil, fmt.Errorf("--agent must be claude, opencode, or all")
+	}
+	var files []transcript.File
+	found := false
+	if agent == "all" || agent == transcript.AgentClaude {
+		claude, err := transcript.Discover(options.Root, options.Since, options.Project)
+		if err == nil {
+			files, found = append(files, claude...), true
+		} else if agent != "all" {
+			return nil, fmt.Errorf("cannot discover Claude Code transcripts (use --root)")
+		}
+	}
+	if agent == "all" || agent == opencode.Agent {
+		path := options.OpenCodeDB
+		if path == "" {
+			path = opencode.DefaultDB()
+		}
+		sessions, err := opencode.Discover(path, options.Since, options.Project)
+		if err == nil {
+			files, found = append(files, sessions...), true
+		} else if agent != "all" {
+			return nil, fmt.Errorf("cannot read the OpenCode database (use --opencode-db)")
+		}
+	}
+	if !found {
+		return nil, fmt.Errorf("no Claude Code transcripts or OpenCode database found (use --root or --opencode-db)")
+	}
+	return files, nil
+}
+
+type scenario struct {
+	options   Options
+	report    Report
+	sessions  map[string]*SessionReport
+	states    map[string]*rules.Session
+	seenCalls map[string]bool
+	recorded  map[string]float64
+	// recordedPriced is TokenDefrag's baseline for the calls in recorded.
+	recordedPriced map[string]float64
+}
+
+func newScenario(options Options, files int) *scenario {
+	report := Report{Schema: "tokendefrag.estimate.v1", Provider: "anthropic", PricesAsOf: options.Prices.AsOf,
+		Scenario: "allows_edits",
+		Since:    options.SinceLabel, ProjectFilterSet: options.Project != "", Config: options.Rules,
+		Rules: make(map[string]RuleReport), Summary: Summary{Files: files, Skipped: make(map[string]int)}, Assumptions: Assumptions()}
+	if options.Enforced {
+		report.Scenario = "enforcing_thinking_prefix"
+	}
+	for _, name := range rules.Names() {
+		report.Rules[name] = RuleReport{}
+	}
+	return &scenario{options: options, report: report, sessions: make(map[string]*SessionReport), recorded: map[string]float64{}, recordedPriced: map[string]float64{},
+		states: make(map[string]*rules.Session), seenCalls: make(map[string]bool)}
+}
+
+func (s *scenario) visit(file transcript.File, call transcript.Call) {
+	options, report := s.options, &s.report
+	if s.seenCalls[call.ID] {
+		report.Summary.DuplicateCalls++
+		return
+	}
+	s.seenCalls[call.ID] = true
+	// --since selects sessions by transcript modification time, as Lightfoot
+	// does. Keep every call in a selected session to preserve its history.
+	stateKey := file.ID + ":" + pseudonym(call.Messages[0].Role+canonicalCallPrefix(call.Messages[0]))
+	state := s.states[stateKey]
+	if state == nil {
+		state = &rules.Session{FloorTokens: call.Usage.PromptTokens()}
+		s.states[stateKey] = state
+		report.Summary.Sessions++
+	}
+	session := s.sessions[stateKey]
+	if session == nil {
+		session = &SessionReport{ID: pseudonym(call.Root), Project: file.Project, Agent: file.Agent}
+		s.sessions[stateKey] = session
+	}
+	before, priced := options.Prices.Price(call.Model, call.Usage)
+	readMultiplier, writeMultiplier := 0.1, 1.25
+	if model, _, found := options.Prices.Lookup(call.Model); found && model.Input > 0 {
+		readMultiplier = model.CacheRead / model.Input
+		fiveMinute, oneHour := options.Prices.WriteMultipliers(model)
+		if call.Usage.Cache1h > 0 || call.Usage.Cache5m == 0 {
+			writeMultiplier = oneHour
+		} else {
+			writeMultiplier = fiveMinute
+		}
+	}
+	plan := rules.ApplyRequest(state, rules.Request{Messages: call.Messages, ContextTokens: state.PreviousPrompt,
+		At: call.At, CacheTTL: cacheTTL(call.Usage), WriteMultiplier: writeMultiplier, ReadMultiplier: readMultiplier, Enforced: options.Enforced}, options.Rules)
+	afterUsage := counterfactual(call.Usage, plan, state.FloorTokens)
+	after, afterPriced := options.Prices.Price(call.Model, afterUsage)
+	if !priced || !afterPriced {
+		session.UnpricedCalls++
+		report.Summary.UnpricedCalls++
+		before = pricing.Costs{}
+		after = pricing.Costs{}
+	}
+	if priced && afterPriced && call.HasRecordedCost && call.RecordedCost > 0 {
+		s.recorded[file.Agent] += call.RecordedCost
+		s.recordedPriced[file.Agent] += before.Total()
+	}
+	state.PreviousPrompt = afterUsage.PromptTokens()
+	state.LastRequest = call.At
+	session.Calls++
+	report.Summary.Calls++
+	session.Before.Add(before)
+	session.After.Add(after)
+	report.Summary.Before.Add(before)
+	report.Summary.After.Add(after)
+	created := make(map[string]bool)
+	var changedTokens int64
+	for _, change := range plan.Changes {
+		if change.Created {
+			created[change.Rule] = true
+		}
+		rule := report.Rules[change.Rule]
+		rule.TokensRemoved += change.Tokens
+		report.Rules[change.Rule] = rule
+		if change.Tokens > 0 {
+			changedTokens += change.Tokens
+		}
+	}
+	// The call's net effect (including any cache rebuild) is shared between
+	// the rules that shaped it, in proportion to the tokens each removed, so
+	// per-rule net savings always add up to the total.
+	if net := before.Total() - after.Total(); changedTokens > 0 && net != 0 {
+		for _, change := range plan.Changes {
+			if change.Tokens <= 0 {
+				continue
+			}
+			rule := report.Rules[change.Rule]
+			rule.NetSavings += net * float64(change.Tokens) / float64(changedTokens)
+			report.Rules[change.Rule] = rule
+		}
+	}
+	gross := 0.0
+	for name := range created {
+		without := counterfactual(call.Usage, withoutPlan(plan, name), state.FloorTokens)
+		withoutCost, ok := options.Prices.Price(call.Model, without)
+		if !ok {
+			continue
+		}
+		value := withoutCost.Total() - after.Total()
+		rule := report.Rules[name]
+		rule.Firings++
+		rule.AvoidedCost += value
+		report.Rules[name] = rule
+		gross += value
+		session.Condensations++
+		report.Summary.Condensations++
+	}
+	if plan.NewPrune {
+		report.Summary.Prunes++
+	}
+	if plan.NewPrune || plan.HistoryEdit {
+		if priced && afterPriced {
+			report.Summary.CacheRewriteOverheadUSD += after.Total() + gross - before.Total()
+			report.Summary.HistoryRewriteCalls++
+		}
+	}
+	for note, count := range plan.Skipped {
+		report.Summary.Skipped[note] += count
+	}
+}
+
+func (s *scenario) finish(problems map[string]int) Report {
+	report := s.report
+	for name, count := range problems {
+		report.Summary.Skipped[name] += count
+	}
+	report.SessionLength = lengthBuckets()
+	report.Agents = map[string]AgentSummary{}
+	for _, state := range s.states {
+		hits, misses := state.Recall()
+		report.Recall.Hits += hits
+		report.Recall.Misses += misses
+	}
+	if total := report.Recall.Hits + report.Recall.Misses; total > 0 {
+		report.Recall.Percent = 100 * float64(report.Recall.Hits) / float64(total)
+	}
+	for _, session := range s.sessions {
+		agent := report.Agents[session.Agent]
+		agent.Sessions++
+		agent.Calls += session.Calls
+		agent.BeforeUSD += session.Before.Total()
+		agent.AfterUSD += session.After.Total()
+		report.Agents[session.Agent] = agent
+		session.SavingsUSD = session.Before.Total() - session.After.Total()
+		session.SavingsPercent = percent(session.Before.Total(), session.After.Total())
+		if session.Condensations > 0 {
+			report.Summary.SessionsAffected++
+		}
+		for i := range report.SessionLength {
+			bucket := &report.SessionLength[i]
+			if session.Calls >= bucket.MinCalls && (bucket.MaxCalls == 0 || session.Calls <= bucket.MaxCalls) {
+				bucket.Sessions++
+				bucket.Calls += session.Calls
+				bucket.BeforeUSD += session.Before.Total()
+				bucket.AfterUSD += session.After.Total()
+				break
+			}
+		}
+		report.Sessions = append(report.Sessions, *session)
+	}
+	for name, agent := range report.Agents {
+		agent.SavingsPercent = percent(agent.BeforeUSD, agent.AfterUSD)
+		agent.RecordedCostUSD = s.recorded[name]
+		agent.RecordedPricedUSD = s.recordedPriced[name]
+		report.Agents[name] = agent
+	}
+	total := report.Summary.Before.Total()
+	for i := range report.SessionLength {
+		bucket := &report.SessionLength[i]
+		bucket.SpendShare = share(bucket.BeforeUSD, total)
+		bucket.SavingsPercent = percent(bucket.BeforeUSD, bucket.AfterUSD)
+	}
+	sort.Slice(report.Sessions, func(i, j int) bool {
+		if report.Sessions[i].Before.Total() == report.Sessions[j].Before.Total() {
+			return report.Sessions[i].ID < report.Sessions[j].ID
+		}
+		return report.Sessions[i].Before.Total() > report.Sessions[j].Before.Total()
+	})
+	report.Summary.SavingsUSD = report.Summary.Before.Total() - report.Summary.After.Total()
+	report.Summary.SavingsPercent = percent(report.Summary.Before.Total(), report.Summary.After.Total())
+	return report
+}
+
+// LengthBucket groups sessions by their number of API calls.
+type LengthBucket struct {
+	Label          string  `json:"label"`
+	MinCalls       int     `json:"min_calls"`
+	MaxCalls       int     `json:"max_calls,omitempty"`
+	Sessions       int     `json:"sessions"`
+	Calls          int     `json:"calls"`
+	BeforeUSD      float64 `json:"before_usd"`
+	AfterUSD       float64 `json:"after_usd"`
+	SpendShare     float64 `json:"spend_share_percent"`
+	SavingsPercent float64 `json:"savings_percent"`
+}
+
+func lengthBuckets() []LengthBucket {
+	return []LengthBucket{
+		{Label: "1-49 calls", MinCalls: 1, MaxCalls: 49},
+		{Label: "50-199 calls", MinCalls: 50, MaxCalls: 199},
+		{Label: "200+ calls", MinCalls: 200},
+	}
+}
+
+func share(part, total float64) float64 {
+	if total == 0 {
+		return 0
+	}
+	return 100 * part / total
+}
+
+// counterfactual ports Lightfoot's cache accounting for frozen rewrites and a
+// new prune. Output usage is held unchanged; a prune pays to write its suffix.
+func canonicalCallPrefix(message transcript.Message) string {
+	data, _ := json.Marshal(message.Content)
+	return string(data)
+}
+
+func counterfactual(base pricing.Usage, plan rules.Plan, floor int64) pricing.Usage {
+	out := base
+	if plan.NewPrune {
+		newPrompt := max64(base.PromptTokens()-plan.SavedTokens, base.Input)
+		out.CacheRead = min64(out.CacheRead, floor)
+		writes := max64(newPrompt-out.Input-out.CacheRead, 0)
+		out.Cache5m, out.Cache1h = pricing.WriteSplits(base, writes)
+		return out
+	}
+	rest := take(&out.CacheRead, plan.ReplaySaved)
+	writes := base.Cache5m + base.Cache1h
+	writes -= min64(writes, rest)
+	writes = max64(writes-plan.FreshSaved, 0)
+	if plan.HistoryEdit {
+		epochSaved := max64(plan.SavedTokens-plan.ReplaySaved-plan.FreshSaved, 0)
+		// A history edit invalidates the suffix after the first edit. Charge that
+		// suffix as a write, rather than pretending it remains a cached read.
+		moved := min64(out.CacheRead, max64(base.PromptTokens()-floor-plan.ReplaySaved, 0))
+		out.CacheRead -= moved
+		writes += max64(moved-epochSaved, 0)
+	}
+	out.Cache5m, out.Cache1h = pricing.WriteSplits(base, writes)
+	return out
+}
+
+func withoutPlan(plan rules.Plan, rule string) rules.Plan {
+	out := plan
+	out.Changes = nil
+	out.NewPrune = false
+	out.HistoryEdit = false
+	out.SavedTokens = 0
+	out.ReplaySaved = 0
+	out.FreshSaved = 0
+	for _, change := range plan.Changes {
+		if change.Rule == rule {
+			continue
+		}
+		out.Changes = append(out.Changes, change)
+		out.SavedTokens += change.Tokens
+		if change.Created && !change.Fresh {
+			out.HistoryEdit = true
+		}
+		if change.Fresh {
+			out.FreshSaved += change.Tokens
+		} else {
+			out.ReplaySaved += change.Tokens
+		}
+	}
+	return out
+}
+
+func take(value *int64, amount int64) int64 {
+	removed := min64(*value, max64(amount, 0))
+	*value -= removed
+	return amount - removed
+}
+
+func cacheTTL(usage pricing.Usage) time.Duration {
+	if usage.Cache1h > 0 || usage.Cache5m == 0 {
+		return time.Hour
+	}
+	return 5 * time.Minute
+}
+
+func pseudonym(value string) string {
+	sum := sha256.Sum256([]byte(value))
+	return hex.EncodeToString(sum[:])[:12]
+}
+func percent(before, after float64) float64 {
+	if before == 0 {
+		return 0
+	}
+	return 100 * (before - after) / before
+}
+func min64(a, b int64) int64 {
+	if a < b {
+		return a
+	}
+	return b
+}
+func max64(a, b int64) int64 {
+	if a > b {
+		return a
+	}
+	return b
+}
+
+// Counterfactual prices a plan against recorded usage the same way estimate
+// does, for live shadow measurement.
+func Counterfactual(base pricing.Usage, plan rules.Plan, floor int64) pricing.Usage {
+	return counterfactual(base, plan, floor)
+}

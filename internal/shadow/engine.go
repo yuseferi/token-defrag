@@ -1,0 +1,288 @@
+// Package shadow runs TokenDefrag's rules on live requests without changing
+// them. It records what each request would have cost with the rules applied,
+// as numbers only, in a local ledger that `tokendefrag stats` reads.
+//
+// Nothing here may block, alter, or fail a request: callers forward the
+// original bytes regardless of what the engine does.
+package shadow
+
+import (
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/yuseferi/token-defrag/internal/estimate"
+	"github.com/yuseferi/token-defrag/internal/pricing"
+	"github.com/yuseferi/token-defrag/internal/rules"
+	"github.com/yuseferi/token-defrag/internal/transcript"
+)
+
+// Home is TokenDefrag's data directory: $TOKENDEFRAG_HOME or ~/.tokendefrag.
+func Home() string {
+	if dir := os.Getenv("TOKENDEFRAG_HOME"); dir != "" {
+		return dir
+	}
+	home, _ := os.UserHomeDir()
+	return filepath.Join(home, ".tokendefrag")
+}
+
+// Mode values. Live rewriting does not exist yet, so shadow is the only mode
+// that does anything; off bypasses TokenDefrag entirely.
+const (
+	ModeShadow = "shadow"
+	ModeOff    = "off"
+)
+
+// ReadMode returns the configured mode, defaulting to shadow.
+func ReadMode() string {
+	data, err := os.ReadFile(filepath.Join(Home(), "mode"))
+	if err != nil {
+		return ModeShadow
+	}
+	if strings.TrimSpace(string(data)) == ModeOff {
+		return ModeOff
+	}
+	return ModeShadow
+}
+
+// WriteMode stores the mode for every running and future session.
+func WriteMode(mode string) error {
+	if err := os.MkdirAll(Home(), 0o700); err != nil {
+		return err
+	}
+	return os.WriteFile(filepath.Join(Home(), "mode"), []byte(mode+"\n"), 0o600)
+}
+
+// Record is one ledger line. It holds counts, costs, and pseudonyms only.
+type Record struct {
+	Version   int                         `json:"v"`
+	Time      time.Time                   `json:"t"`
+	Agent     string                      `json:"agent"`
+	Session   string                      `json:"session"`
+	Model     string                      `json:"model"`
+	Messages  int                         `json:"messages"`
+	Usage     *pricing.Usage              `json:"usage,omitempty"`
+	After     *pricing.Usage              `json:"after,omitempty"`
+	BeforeUSD float64                     `json:"before_usd,omitempty"`
+	AfterUSD  float64                     `json:"after_usd,omitempty"`
+	Priced    bool                        `json:"priced"`
+	Rules     map[string]int64            `json:"rules,omitempty"`
+	Saved     int64                       `json:"approx_tokens_saved"`
+	NewPrune  bool                        `json:"new_prune,omitempty"`
+	Edit      bool                        `json:"history_edit,omitempty"`
+	Skipped   map[string]int              `json:"skipped,omitempty"`
+	PlanMS    float64                     `json:"plan_ms"`
+	Error     string                      `json:"error,omitempty"`
+	Recall    *struct{ Hits, Misses int } `json:"recall,omitempty"`
+}
+
+// Engine holds per-conversation frozen state for one process.
+type Engine struct {
+	prices *pricing.Table
+	config rules.Config
+	ledger string
+
+	mu       sync.Mutex
+	sessions map[string]*conversation
+	writeMu  sync.Mutex
+}
+
+type conversation struct {
+	mu       sync.Mutex
+	lastUsed time.Time
+	state    *rules.Session
+	// lastSaved is the previous plan's reduction, for agents whose usage is
+	// not visible to the engine.
+	lastSaved int64
+}
+
+// New creates an engine writing to the default ledger.
+func New(prices *pricing.Table, config rules.Config) *Engine {
+	return &Engine{prices: prices, config: config, ledger: filepath.Join(Home(), "stats", "ledger.jsonl"), sessions: map[string]*conversation{}}
+}
+
+// Conversation state is kept for idle sessions only this long, and for at
+// most this many sessions, so a long-running proxy or plugin stays bounded.
+// Prompt caches expire within an hour, so older state has no cache to keep warm.
+const (
+	maxIdle          = 6 * time.Hour
+	maxConversations = 512
+)
+
+// evictLocked drops idle conversations, then the least recently used ones
+// when over the cap. The caller holds e.mu.
+func (e *Engine) evictLocked(now time.Time) {
+	if len(e.sessions) < maxConversations/2 {
+		return
+	}
+	for key, conv := range e.sessions {
+		if now.Sub(conv.lastUsed) > maxIdle {
+			delete(e.sessions, key)
+		}
+	}
+	for len(e.sessions) >= maxConversations {
+		oldest, oldestAt := "", now
+		for key, conv := range e.sessions {
+			if conv.lastUsed.Before(oldestAt) || oldest == "" {
+				oldest, oldestAt = key, conv.lastUsed
+			}
+		}
+		delete(e.sessions, oldest)
+	}
+}
+
+// Conversations reports how many conversations hold state, for tests.
+func (e *Engine) Conversations() int {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return len(e.sessions)
+}
+
+// LedgerPath is where records are appended.
+func (e *Engine) LedgerPath() string { return e.ledger }
+
+// Pending is a planned request awaiting its recorded usage.
+type Pending struct {
+	engine *Engine
+	conv   *conversation
+	model  string
+	plan   rules.Plan
+	record Record
+}
+
+// Plan runs the rules on one request in the conversation identified by
+// agent, hint (a session ID when the agent sends one), and the first message.
+//
+// When approximate is set, the agent's usage is not visible, so the context
+// size comes from the request itself (about four characters per token).
+func (e *Engine) Plan(agent, hint, model string, messages []transcript.Message, approximate bool) (pending *Pending) {
+	start := time.Now()
+	record := Record{Version: 1, Time: start.UTC(), Agent: agent, Model: model, Messages: len(messages)}
+	pending = &Pending{engine: e, model: model, record: record}
+	defer func() {
+		if recovered := recover(); recovered != nil {
+			pending.record.Error = "plan_panic"
+			pending.conv = nil
+		}
+		pending.record.PlanMS = float64(time.Since(start).Microseconds()) / 1000
+	}()
+	if len(messages) == 0 || messages[0].Role != "user" {
+		pending.record.Error = "unsupported_request_shape"
+		return pending
+	}
+	key := agent + ":" + hint + ":" + fingerprint(messages[0])
+	pending.record.Session = pseudonym(key)
+	e.mu.Lock()
+	conv := e.sessions[key]
+	if conv == nil {
+		e.evictLocked(start)
+		conv = &conversation{}
+		e.sessions[key] = conv
+	}
+	conv.lastUsed = start
+	e.mu.Unlock()
+	conv.mu.Lock()
+	defer conv.mu.Unlock()
+	first := conv.state == nil
+	if first {
+		conv.state = &rules.Session{}
+	}
+	state := conv.state
+	readMultiplier, writeMultiplier := 0.1, 1.25
+	if price, _, found := e.prices.Lookup(model); found && price.Input > 0 {
+		readMultiplier = price.CacheRead / price.Input
+		_, writeMultiplier = e.prices.WriteMultipliers(price)
+	}
+	context := state.PreviousPrompt
+	if approximate {
+		context = max(rules.MessagesTokens(messages)-conv.lastSaved, 0)
+		if state.LastRequest.IsZero() {
+			state.FloorTokens = context
+		}
+		defer func() { state.LastRequest = start }()
+	}
+	pending.plan = rules.ApplyRequest(state, rules.Request{Messages: messages, ContextTokens: context,
+		At: start, CacheTTL: time.Hour, WriteMultiplier: writeMultiplier, ReadMultiplier: readMultiplier, Enforced: true}, e.config)
+	pending.conv = conv
+	pending.record.Rules = map[string]int64{}
+	for _, change := range pending.plan.Changes {
+		pending.record.Rules[change.Rule] += change.Tokens
+	}
+	pending.record.Saved = pending.plan.SavedTokens
+	conv.lastSaved = pending.plan.SavedTokens
+	pending.record.NewPrune = pending.plan.NewPrune
+	pending.record.Edit = pending.plan.HistoryEdit
+	if len(pending.plan.Skipped) > 0 {
+		pending.record.Skipped = pending.plan.Skipped
+	}
+	return pending
+}
+
+// Complete prices the request with the usage the API reported and appends the
+// ledger record. A nil usage records the plan alone.
+func (p *Pending) Complete(usage *pricing.Usage, at time.Time) {
+	if p == nil {
+		return
+	}
+	defer func() {
+		if recover() != nil {
+			p.record.Error = "complete_panic"
+		}
+		p.engine.append(p.record)
+	}()
+	if usage == nil || p.conv == nil {
+		return
+	}
+	p.conv.mu.Lock()
+	state := p.conv.state
+	if state.FloorTokens == 0 {
+		state.FloorTokens = usage.PromptTokens()
+	}
+	after := estimate.Counterfactual(*usage, p.plan, state.FloorTokens)
+	state.PreviousPrompt = after.PromptTokens()
+	state.LastRequest = at
+	hits, misses := state.Recall()
+	p.conv.mu.Unlock()
+	p.record.Usage, p.record.After = usage, &after
+	if hits+misses > 0 {
+		p.record.Recall = &struct{ Hits, Misses int }{hits, misses}
+	}
+	before, okBefore := p.engine.prices.Price(p.model, *usage)
+	cost, okAfter := p.engine.prices.Price(p.model, after)
+	if okBefore && okAfter {
+		p.record.Priced, p.record.BeforeUSD, p.record.AfterUSD = true, before.Total(), cost.Total()
+	}
+}
+
+func (e *Engine) append(record Record) {
+	data, err := json.Marshal(record)
+	if err != nil {
+		return
+	}
+	e.writeMu.Lock()
+	defer e.writeMu.Unlock()
+	if err := os.MkdirAll(filepath.Dir(e.ledger), 0o700); err != nil {
+		return
+	}
+	file, err := os.OpenFile(e.ledger, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
+	if err != nil {
+		return
+	}
+	defer file.Close()
+	_, _ = file.Write(append(data, '\n'))
+}
+
+func fingerprint(message transcript.Message) string {
+	data, _ := json.Marshal(message.Content)
+	return pseudonym(message.Role + string(data))
+}
+
+func pseudonym(value string) string {
+	sum := sha256.Sum256([]byte(value))
+	return hex.EncodeToString(sum[:])[:12]
+}

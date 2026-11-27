@@ -1,0 +1,62 @@
+# Release builds: `git tag v0.1.0 && git push --tags` runs this through
+# .github/workflows/release.yml. Test locally with `goreleaser release --snapshot --clean`.
+version: 2
+
+project_name: tokendefrag
+
+before:
+  hooks:
+    - go mod tidy
+    - go test ./...
+
+builds:
+  - id: tokendefrag
+    main: ./cmd/tokendefrag
+    binary: tokendefrag
+    env:
+      - CGO_ENABLED=0
+    goos: [linux, darwin]
+    goarch: [amd64, arm64]
+    flags: [-trimpath]
+    ldflags:
+      - -s -w -X github.com/yuseferi/token-defrag/internal/cli.Version={{ .Version }}
+
+archives:
+  - id: default
+    formats: [tar.gz]
+    name_template: "{{ .ProjectName }}_{{ .Version }}_{{ .Os }}_{{ .Arch }}"
+    files:
+      - LICENSE
+      - NOTICE
+      - README.md
+
+checksum:
+  name_template: SHA256SUMS
+  algorithm: sha256
+
+changelog:
+  use: github-native
+
+release:
+  github:
+    owner: yuseferi
+    name: token-defrag
+  draft: true
+
+homebrew_casks:
+  - name: tokendefrag
+    binaries: [tokendefrag]
+    homepage: https://github.com/yuseferi/token-defrag
+    description: See and cut what coding agents spend re-reading their own context
+    repository:
+      owner: yuseferi
+      name: homebrew-tap
+      token: "{{ .Env.HOMEBREW_TAP_TOKEN }}"
+    skip_upload: auto
+    hooks:
+      post:
+        # The binary is not notarized; this keeps macOS from refusing to run it.
+        install: |
+          if OS.mac?
+            system_command "/usr/bin/xattr", args: ["-dr", "com.apple.quarantine", "#{staged_path}/tokendefrag"]
+          end

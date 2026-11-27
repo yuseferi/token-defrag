@@ -1,0 +1,89 @@
+# Privacy
+
+TokenDefrag has no account, no telemetry, no hosted service, and makes no model
+requests of its own. This page lists exactly what it reads and writes.
+
+## `estimate`
+
+`tokendefrag estimate` reads local history and prints counts, costs,
+pseudonymous identifiers, configuration, and assumptions. It has no network
+client.
+
+- **Claude Code:** `~/.claude/projects` (or `$CLAUDE_CONFIG_DIR/projects`, or
+  `--root`), recursively discovering `*.jsonl`, opened read-only. File
+  modification time selects transcripts for `--since`.
+- **OpenCode:** `~/.local/share/opencode/opencode.db` (or
+  `$XDG_DATA_HOME/opencode/opencode.db`, or `--opencode-db`), opened read-only
+  with `query_only`. Only the `session_v2` and `session_message` tables are
+  queried. The same database holds `credential`, `account`, and other tables;
+  TokenDefrag never reads them. Session update time selects sessions for
+  `--since`.
+- **Inferred prices:** for OpenCode models the pinned table does not price,
+  TokenDefrag reads only the token counts and recorded cost of each call to fit
+  per-token prices. `--no-infer-prices` turns this off.
+
+It does not print or persist prompt text, assistant responses, source code, tool
+output, absolute paths, project names, session IDs, or credentials. Parse errors
+are generic rather than echoing paths or content. Model IDs are printed (for
+example in the inferred-price table); they are not content.
+
+Reports use 12-character SHA-256 prefixes as pseudonyms for projects and
+sessions. They correlate runs but are not anonymization against someone who
+already knows the original low-entropy identifiers.
+
+## Shadow mode: `tokendefrag claude`
+
+`tokendefrag claude` starts a proxy on `127.0.0.1` for the lifetime of the
+Claude Code process and points `ANTHROPIC_BASE_URL` at it. If
+`ANTHROPIC_BASE_URL` was already set (for example to an LLM gateway), that
+gateway stays the upstream.
+
+- Every request and response is forwarded **byte for byte**, headers and
+  credentials included. Credentials are never read into the shadow engine,
+  stored, or logged.
+- Requests with a foreign `Host` header, or with an `Origin` header (a browser),
+  are refused.
+- A copy of each `/v1/messages` request body is parsed in memory to plan what
+  TokenDefrag would condense, then discarded. From the response, only the usage
+  fields are read.
+- Bedrock and Vertex sessions (`CLAUDE_CODE_USE_BEDROCK`, `CLAUDE_CODE_USE_VERTEX`)
+  are started without the proxy.
+
+## Shadow mode: the OpenCode plugin
+
+`tokendefrag opencode install` writes one file,
+`~/.config/opencode/plugins/tokendefrag/index.ts`. The plugin starts
+`tokendefrag engine --stdio` as a child process and, before each model request,
+writes a copy of the outgoing messages to the child's standard input. Binary
+media is dropped from the copy. The copy never leaves the machine, is never
+written to disk, and the request itself is not changed or delayed.
+`tokendefrag opencode uninstall` removes the file.
+
+## What TokenDefrag writes
+
+Everything lives under `~/.tokendefrag` (or `$TOKENDEFRAG_HOME`), created with
+owner-only permissions:
+
+| Path | Contents |
+|---|---|
+| `mode` | `shadow` or `off` |
+| `stats/ledger.jsonl` | One line per request: time, agent, pseudonymous session, model ID, message count, token usage, would-be usage and cost, approximate tokens per rule, summary-recall counts, planning time, and an error code. Never content, paths, or credentials. |
+
+Nothing condensed is stored: shadow mode changes nothing, so it needs no
+recovery files. Live mode, when it exists, will store originals for recovery
+under the same directory with a documented retention policy.
+
+`tokendefrag purge --yes` deletes `~/.tokendefrag`. It never removes an agent
+transcript, and an environment variable never decides what it deletes.
+
+## Accounts managed by an organization
+
+Shadow mode forwards requests unchanged, but `tokendefrag claude` still adds a
+local hop to the request path. If your account is managed by an organization,
+check its policy on local tooling first. `estimate` and the OpenCode plugin add
+no network hop.
+
+## Reporting a privacy issue
+
+Do not include prompts, code, credentials, or original transcripts in a public
+issue. Provide a synthetic reproduction and numeric environment details instead.

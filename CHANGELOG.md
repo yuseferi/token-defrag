@@ -1,0 +1,98 @@
+# Changelog
+
+All notable changes to TokenDefrag are documented here. The format follows
+[Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
+[Semantic Versioning](https://semver.org/).
+
+## Unreleased
+
+### Added
+
+- **OpenCode support in `estimate`**: reads OpenCode's local database read-only
+  (session and message tables only), rebuilds each call's request, and handles
+  compactions, tool errors, and injected notes. `--agent claude|opencode|all`
+  (default: all that exist) and `--opencode-db`. A per-agent table compares
+  TokenDefrag's baseline with the cost the agent recorded.
+- **Inferred prices** for models outside the pinned table, fitted from
+  OpenCode's own per-call costs and accepted only on an exact linear fit.
+  `--no-infer-prices` disables it.
+- **Summary recall**: the share of later references to condensed turns that are
+  still in context, in `estimate`, `stats`, and JSON.
+- **Shadow mode for Claude Code**: `tokendefrag claude [args]` runs Claude Code
+  through a loopback proxy that forwards everything byte for byte, reads usage
+  from the response, and records would-be savings in a numeric ledger. An
+  existing `ANTHROPIC_BASE_URL` stays the upstream.
+- **Shadow mode for OpenCode**: a plugin (`tokendefrag opencode install`) that
+  hands a copy of each request to `tokendefrag engine --stdio` without waiting,
+  verified end to end against OpenCode 2.4.2 with a mock provider.
+- `tokendefrag stats`, `tokendefrag off` / `on`, `tokendefrag shadow on`.
+- GoReleaser releases with checksums, a Homebrew cask, and a checksum-verifying
+  install script.
+- Logo, concept illustrations, and a social preview image.
+
+- `json_minify` and `noise_strip` rules for fresh tool output: lossless JSON
+  compaction, ANSI and progress-redraw removal, and collapsed runs of identical
+  lines. They run before the large-output trim and skip results with images.
+- Per-rule `net_savings_usd`, which includes frozen replays and cache rebuilds
+  and adds up to the total saving; the text report now ranks rules by it.
+- `session_length` buckets (1-49, 50-199, 200+ calls) with spend share and saving.
+- `estimate --top N` and `estimate --verbose`. Safety counters, gross per-rule
+  effects, and the assumptions list moved behind `--verbose`; JSON is unchanged
+  apart from the new fields.
+- A reproducible synthetic benchmark corpus (`internal/synth`), `make bench`
+  generating `docs/benchmarks.md` (with an optional Lightfoot comparison), and
+  `make perf`.
+
+### Changed
+
+- Shadow-mode state is bounded: idle conversations are dropped after six hours
+  and at most 512 are kept, so long-running proxies and plugins stay small.
+- Redesigned text report: cost shares with bars, thousands separators, and a
+  clear before/after block.
+- Older tool-result rewrites (stale reads, repeated searches, old large outputs)
+  are now gated by cache break-even on warm caches, like prunes. Without the gate
+  the permissive scenario could lose money on long sessions.
+- The estimator is about 6x faster and uses about 14x less memory on a month of
+  real transcripts: each journal entry is decoded once, transcripts are parsed
+  once for both scenarios, scenarios run concurrently, the next file is parsed
+  in the background, and blocks are copied only when rewritten.
+- `doctor` reads the price date and model count from the embedded table.
+- Docs graphics render real CLI output on the synthetic corpus.
+
+### Fixed
+
+- Replaced the incorrect absolute thinking-block pruning ban with independent
+  permissive and enforcing-account scenarios using documented `drop_block`
+  pruning behavior.
+- Corrected prune scaling, warm/cold triggers, frozen prune replay, and
+  cache-rewrite accounting to follow the pinned Lightfoot reference design.
+- Kept new prune boundaries and structural fingerprints in original request
+  coordinates; replacement prunes replay byte-identically on later requests.
+- Corrected prune sizing to use raw request history while replaying frozen output
+  rewrites, eliminating an incorrect extra cold-trigger prune.
+- Ported extractive-summary ordering/clipping and structured tool-result image
+  sizing; aligned tool-input JSON token counting with the reference heuristic.
+- Aligned session state with per-journal first-prompt identity and carried the
+  previous transformed prompt size into subsequent prune decisions.
+- Prevented replacement-prune calls from counting the previous dropped span
+  twice, and prevented inactive prune records or changed resumed suffixes from
+  manufacturing replay savings.
+- Selected at most one history rewrite per result and attributed frozen output
+  savings only when their tool result survives the active prune boundary.
+- Kept already-pruned resumed suffixes intact while allowing new turns, instead of
+  reapplying original raw-message boundaries to the shorter request. Recorded usage
+  already includes that shorter prompt, so no second old-turn reduction is claimed.
+- Kept complete request sequences for recently modified transcripts instead of
+  truncating their history by individual assistant timestamps.
+
+### Added
+
+- Offline `tokendefrag estimate` with text and JSON reports.
+- Reconstruction of Claude Code conversation branches from JSONL transcripts.
+- Recorded-usage pricing with separate five-minute and one-hour cache writes.
+- Frozen-rule simulation for old-turn summaries, stale reads, repeated searches,
+  and large tool output, including history-edit cache rewrite charges.
+- Pinned local pricing table, pseudonymous reports, filters, and validation tests.
+- Local `doctor` and explicit `purge` commands.
+- Design, prior-art, methodology, and privacy documentation.
+- Cross-platform CI and checksum-producing release workflows.

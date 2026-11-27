@@ -1,0 +1,257 @@
+package proxy
+
+import (
+	"bufio"
+	"bytes"
+	"compress/gzip"
+	"encoding/json"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/yuseferi/token-defrag/internal/pricing"
+	"github.com/yuseferi/token-defrag/internal/rules"
+	"github.com/yuseferi/token-defrag/internal/shadow"
+)
+
+const requestBody = `{"model":"claude-test","max_tokens":10,"stream":true,"metadata":{"user_id":"user_x_account_y_session_abc"},"messages":[{"role":"user","content":"synthetic prompt"}]}`
+
+const sseResponse = "event: message_start\n" +
+	`data: {"type":"message_start","message":{"id":"msg_1","usage":{"input_tokens":12,"cache_creation_input_tokens":3000,"cache_read_input_tokens":0,"cache_creation":{"ephemeral_5m_input_tokens":0,"ephemeral_1h_input_tokens":3000},"output_tokens":1}}}` + "\n\n" +
+	"event: content_block_delta\n" +
+	`data: {"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"synthetic answer"}}` + "\n\n" +
+	"event: message_delta\n" +
+	`data: {"type":"message_delta","delta":{"stop_reason":"end_turn"},"usage":{"output_tokens":42}}` + "\n\n" +
+	"event: message_stop\n" + `data: {"type":"message_stop"}` + "\n\n"
+
+func testPrices(t *testing.T) *pricing.Table {
+	t.Helper()
+	table, err := pricing.Load(strings.NewReader(`version: 1
+provider: anthropic
+as_of: "2026-11-26"
+currency: USD
+cache_write: {five_minute_multiplier: 1.25, one_hour_multiplier: 2.0}
+models:
+  claude-test: {input: 3, output: 15, cache_read: 0.30}
+`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return table
+}
+
+type seen struct {
+	body    []byte
+	headers http.Header
+	path    string
+}
+
+func upstream(t *testing.T, respond func(w http.ResponseWriter)) (*httptest.Server, chan seen) {
+	t.Helper()
+	requests := make(chan seen, 4)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		requests <- seen{body: body, headers: r.Header.Clone(), path: r.URL.RequestURI()}
+		respond(w)
+	}))
+	t.Cleanup(server.Close)
+	return server, requests
+}
+
+func start(t *testing.T, upstreamURL string, mode func() string) (*Server, string) {
+	t.Helper()
+	home := t.TempDir()
+	t.Setenv("TOKENDEFRAG_HOME", home)
+	engine := shadow.New(testPrices(t), rules.DefaultConfig())
+	server, err := Start(Options{Upstream: upstreamURL, Engine: engine, Mode: mode})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = server.Close() })
+	return server, filepath.Join(home, "stats", "ledger.jsonl")
+}
+
+func post(t *testing.T, url, body string, headers map[string]string) *http.Response {
+	t.Helper()
+	request, _ := http.NewRequest(http.MethodPost, url+"/v1/messages?beta=true", strings.NewReader(body))
+	request.Header.Set("Content-Type", "application/json")
+	for key, value := range headers {
+		request.Header.Set(key, value)
+	}
+	response, err := http.DefaultClient.Do(request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return response
+}
+
+func TestForwardsRequestAndStreamUnchangedAndRecordsUsage(t *testing.T) {
+	api, requests := upstream(t, func(w http.ResponseWriter) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		w.WriteHeader(http.StatusOK)
+		_, _ = io.WriteString(w, sseResponse)
+	})
+	server, ledger := start(t, api.URL, nil)
+	response := post(t, server.URL, requestBody, map[string]string{"x-api-key": "sk-synthetic-secret", "Authorization": "Bearer synthetic-token", "anthropic-beta": "x"})
+	body, _ := io.ReadAll(response.Body)
+	response.Body.Close()
+	if string(body) != sseResponse {
+		t.Fatal("response stream changed")
+	}
+	got := <-requests
+	if string(got.body) != requestBody || got.path != "/v1/messages?beta=true" {
+		t.Fatalf("request changed: %s %s", got.path, got.body)
+	}
+	if got.headers.Get("x-api-key") != "sk-synthetic-secret" || got.headers.Get("Authorization") != "Bearer synthetic-token" || got.headers.Get("anthropic-beta") != "x" {
+		t.Fatal("headers were not forwarded unchanged")
+	}
+	_ = server.Close()
+	data, err := os.ReadFile(ledger)
+	if err != nil {
+		t.Fatal("no ledger record")
+	}
+	for _, secret := range []string{"sk-synthetic-secret", "synthetic-token", "synthetic prompt", "synthetic answer"} {
+		if bytes.Contains(data, []byte(secret)) {
+			t.Fatalf("ledger leaked %q", secret)
+		}
+	}
+	var record shadow.Record
+	if json.Unmarshal(bytes.TrimSpace(data), &record) != nil || record.Usage == nil {
+		t.Fatalf("bad record: %s", data)
+	}
+	if record.Usage.Input != 12 || record.Usage.Cache1h != 3000 || record.Usage.Output != 42 || !record.Priced || record.Agent != "claude" {
+		t.Fatalf("usage not captured: %#v", record.Usage)
+	}
+}
+
+func TestStreamIsFlushedIncrementally(t *testing.T) {
+	release := make(chan struct{})
+	api, _ := upstream(t, func(w http.ResponseWriter) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		w.WriteHeader(http.StatusOK)
+		_, _ = io.WriteString(w, "event: ping\ndata: {}\n\n")
+		w.(http.Flusher).Flush()
+		<-release
+	})
+	server, _ := start(t, api.URL, nil)
+	response := post(t, server.URL, requestBody, nil)
+	defer response.Body.Close()
+	line := make(chan string, 1)
+	go func() {
+		text, _ := bufio.NewReader(response.Body).ReadString('\n')
+		line <- text
+	}()
+	select {
+	case text := <-line:
+		if text != "event: ping\n" {
+			t.Fatalf("got %q", text)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("first event was buffered")
+	}
+	close(release)
+}
+
+func TestGzipJSONUsageIsCaptured(t *testing.T) {
+	api, _ := upstream(t, func(w http.ResponseWriter) {
+		w.Header().Set("Content-Type", "application/json")
+		w.Header().Set("Content-Encoding", "gzip")
+		w.WriteHeader(http.StatusOK)
+		zipped := gzip.NewWriter(w)
+		_, _ = io.WriteString(zipped, `{"id":"msg","usage":{"input_tokens":5,"cache_read_input_tokens":7,"output_tokens":9}}`)
+		_ = zipped.Close()
+	})
+	server, ledger := start(t, api.URL, nil)
+	response := post(t, server.URL, strings.Replace(requestBody, `"stream":true`, `"stream":false`, 1), map[string]string{"Accept-Encoding": "gzip"})
+	_, _ = io.ReadAll(response.Body)
+	response.Body.Close()
+	_ = server.Close()
+	data, _ := os.ReadFile(ledger)
+	var record shadow.Record
+	if json.Unmarshal(bytes.TrimSpace(data), &record) != nil || record.Usage == nil || record.Usage.CacheRead != 7 || record.Usage.Output != 9 {
+		t.Fatalf("gzip usage not captured: %s", data)
+	}
+}
+
+func TestRejectsForeignHostsAndBrowsers(t *testing.T) {
+	api, requests := upstream(t, func(w http.ResponseWriter) { w.WriteHeader(http.StatusOK) })
+	server, _ := start(t, api.URL, nil)
+	response := post(t, server.URL, requestBody, map[string]string{"Origin": "https://evil.example"})
+	response.Body.Close()
+	if response.StatusCode != http.StatusForbidden {
+		t.Fatalf("browser request allowed: %d", response.StatusCode)
+	}
+	request, _ := http.NewRequest(http.MethodPost, server.URL+"/v1/messages", strings.NewReader(requestBody))
+	request.Host = "attacker.example"
+	response, err := http.DefaultClient.Do(request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	response.Body.Close()
+	if response.StatusCode != http.StatusForbidden {
+		t.Fatalf("foreign host allowed: %d", response.StatusCode)
+	}
+	select {
+	case <-requests:
+		t.Fatal("rejected request reached the upstream")
+	default:
+	}
+}
+
+func TestOffModeAndOtherEndpointsPassThroughWithoutRecords(t *testing.T) {
+	api, requests := upstream(t, func(w http.ResponseWriter) {
+		w.WriteHeader(http.StatusOK)
+		_, _ = io.WriteString(w, `{"input_tokens":5}`)
+	})
+	mode := shadow.ModeOff
+	server, ledger := start(t, api.URL, func() string { return mode })
+	response := post(t, server.URL, requestBody, nil)
+	response.Body.Close()
+	<-requests
+	request, _ := http.NewRequest(http.MethodPost, server.URL+"/v1/messages/count_tokens", strings.NewReader(requestBody))
+	mode = shadow.ModeShadow
+	response, err := http.DefaultClient.Do(request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	response.Body.Close()
+	if got := <-requests; got.path != "/v1/messages/count_tokens" || string(got.body) != requestBody {
+		t.Fatal("count_tokens not forwarded unchanged")
+	}
+	_ = server.Close()
+	if _, err := os.Stat(ledger); !os.IsNotExist(err) {
+		t.Fatal("off mode or count_tokens wrote a record")
+	}
+}
+
+func TestMalformedBodyStillForwards(t *testing.T) {
+	api, requests := upstream(t, func(w http.ResponseWriter) { w.WriteHeader(http.StatusBadRequest) })
+	server, _ := start(t, api.URL, nil)
+	response := post(t, server.URL, `{not json`, nil)
+	response.Body.Close()
+	if got := <-requests; string(got.body) != `{not json` || response.StatusCode != http.StatusBadRequest {
+		t.Fatal("malformed request must pass through untouched")
+	}
+}
+
+func TestUpstreamFailureIsBadGateway(t *testing.T) {
+	api := httptest.NewServer(http.NotFoundHandler())
+	api.Close()
+	server, _ := start(t, api.URL, nil)
+	response := post(t, server.URL, requestBody, nil)
+	response.Body.Close()
+	if response.StatusCode != http.StatusBadGateway {
+		t.Fatalf("got %d", response.StatusCode)
+	}
+}
+
+func TestSessionHint(t *testing.T) {
+	if sessionHint("user_abc_account_def_session_1234-uuid") != "1234-uuid" || sessionHint("plain") != "" {
+		t.Fatal("session hint")
+	}
+}

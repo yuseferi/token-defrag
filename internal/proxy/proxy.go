@@ -1,0 +1,372 @@
+// Package proxy is a loopback-only shadow proxy for the Anthropic Messages
+// API. It forwards every request byte for byte, streams every response back
+// unchanged, and hands a copy of each /v1/messages exchange to the shadow
+// engine. Credentials and content are never stored or logged.
+package proxy
+
+import (
+	"bufio"
+	"bytes"
+	"compress/gzip"
+	"encoding/json"
+	"errors"
+	"io"
+	"net"
+	"net/http"
+	"net/http/httputil"
+	"net/url"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/yuseferi/token-defrag/internal/pricing"
+	"github.com/yuseferi/token-defrag/internal/shadow"
+	"github.com/yuseferi/token-defrag/internal/transcript"
+)
+
+// DefaultUpstream is used when ANTHROPIC_BASE_URL was not already set.
+const DefaultUpstream = "https://api.anthropic.com"
+
+// maxShadowBody bounds the request copy the shadow engine may parse.
+const maxShadowBody = 64 << 20
+
+// Server is a running proxy.
+type Server struct {
+	URL      string
+	listener net.Listener
+	server   *http.Server
+	pending  *tracker
+}
+
+// Options configure a proxy.
+type Options struct {
+	Upstream string
+	Engine   *shadow.Engine
+	// Mode is consulted on every request so `tokendefrag off` applies at once.
+	Mode func() string
+}
+
+// Start listens on a random loopback port.
+func Start(options Options) (*Server, error) {
+	upstream, err := url.Parse(options.Upstream)
+	if err != nil || upstream.Scheme == "" || upstream.Host == "" {
+		return nil, errors.New("invalid upstream URL")
+	}
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		return nil, err
+	}
+	pending := &tracker{}
+	handler := newHandler(upstream, options, listener.Addr().String(), pending)
+	server := &http.Server{Handler: handler, ReadHeaderTimeout: 30 * time.Second}
+	go func() { _ = server.Serve(listener) }()
+	return &Server{URL: "http://" + listener.Addr().String(), listener: listener, server: server, pending: pending}, nil
+}
+
+// Close stops accepting requests and waits briefly for shadow records.
+func (s *Server) Close() error {
+	err := s.server.Close()
+	s.pending.wait(5 * time.Second)
+	return err
+}
+
+// tracker counts shadow records still being written. Unlike a WaitGroup it
+// tolerates new work arriving while Close is waiting.
+type tracker struct {
+	mu sync.Mutex
+	n  int
+}
+
+func (t *tracker) add()  { t.mu.Lock(); t.n++; t.mu.Unlock() }
+func (t *tracker) done() { t.mu.Lock(); t.n--; t.mu.Unlock() }
+
+func (t *tracker) wait(limit time.Duration) {
+	deadline := time.Now().Add(limit)
+	for time.Now().Before(deadline) {
+		t.mu.Lock()
+		n := t.n
+		t.mu.Unlock()
+		if n <= 0 {
+			return
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+}
+
+// Handler returns the proxy handler for an address, for tests.
+func Handler(options Options, address string) (http.Handler, error) {
+	upstream, err := url.Parse(options.Upstream)
+	if err != nil || upstream.Scheme == "" || upstream.Host == "" {
+		return nil, errors.New("invalid upstream URL")
+	}
+	return newHandler(upstream, options, address, &tracker{}), nil
+}
+
+func newHandler(upstream *url.URL, options Options, address string, pending *tracker) http.Handler {
+	reverse := &httputil.ReverseProxy{
+		Rewrite: func(r *httputil.ProxyRequest) {
+			r.SetURL(upstream)
+			r.Out.Host = upstream.Host
+			// The agent's own headers, credentials included, pass unchanged.
+			r.Out.Header.Del("X-Forwarded-For")
+		},
+		FlushInterval: -1,
+		ErrorHandler: func(w http.ResponseWriter, _ *http.Request, _ error) {
+			w.WriteHeader(http.StatusBadGateway)
+		},
+	}
+	allowed := map[string]bool{address: true, strings.Replace(address, "127.0.0.1", "localhost", 1): true}
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		// Only the local agent may use the proxy: no other Host headers, and
+		// nothing a browser could send cross-origin.
+		if !allowed[r.Host] || r.Header.Get("Origin") != "" {
+			http.Error(w, "forbidden", http.StatusForbidden)
+			return
+		}
+		if options.Engine == nil || r.Method != http.MethodPost || !isMessages(r.URL.Path) || (options.Mode != nil && options.Mode() == shadow.ModeOff) {
+			reverse.ServeHTTP(w, r)
+			return
+		}
+		body, err := io.ReadAll(io.LimitReader(r.Body, maxShadowBody+1))
+		_ = r.Body.Close()
+		if err != nil {
+			http.Error(w, "could not read request", http.StatusBadGateway)
+			return
+		}
+		r.Body = io.NopCloser(bytes.NewReader(body))
+		r.ContentLength = int64(len(body))
+		if len(body) > maxShadowBody {
+			reverse.ServeHTTP(w, r)
+			return
+		}
+		// Planning runs beside the upstream call, so it adds no latency.
+		pending.add()
+		planned := make(chan *shadow.Pending, 1)
+		go func() { planned <- planRequest(options.Engine, body) }()
+		capture := &responseCapture{ResponseWriter: w}
+		reverse.ServeHTTP(capture, r)
+		usage := capture.usage()
+		go func() {
+			defer pending.done()
+			if pending := <-planned; pending != nil {
+				pending.Complete(usage, time.Now())
+			}
+		}()
+	})
+}
+
+func isMessages(path string) bool {
+	return strings.HasSuffix(strings.TrimRight(path, "/"), "/v1/messages")
+}
+
+type wireRequest struct {
+	Model    string `json:"model"`
+	Messages []struct {
+		Role    string          `json:"role"`
+		Content json.RawMessage `json:"content"`
+	} `json:"messages"`
+	Metadata struct {
+		UserID string `json:"user_id"`
+	} `json:"metadata"`
+}
+
+// planRequest parses a copy of the request. Any failure means no shadow plan;
+// the request itself is unaffected.
+func planRequest(engine *shadow.Engine, body []byte) (pending *shadow.Pending) {
+	defer func() {
+		if recover() != nil {
+			pending = nil
+		}
+	}()
+	var request wireRequest
+	if json.Unmarshal(body, &request) != nil || len(request.Messages) == 0 {
+		return nil
+	}
+	messages := make([]transcript.Message, 0, len(request.Messages))
+	for _, message := range request.Messages {
+		var blocks []transcript.Block
+		if json.Unmarshal(message.Content, &blocks) != nil {
+			var text string
+			if json.Unmarshal(message.Content, &text) != nil {
+				return nil
+			}
+			blocks = []transcript.Block{{"type": "text", "text": text}}
+		}
+		messages = append(messages, transcript.Message{Role: message.Role, Content: blocks})
+	}
+	return engine.Plan("claude", sessionHint(request.Metadata.UserID), request.Model, messages, false)
+}
+
+// sessionHint extracts Claude Code's session UUID from metadata.user_id, so
+// separate sessions with the same first prompt keep separate state.
+func sessionHint(userID string) string {
+	if index := strings.LastIndex(userID, "_session_"); index >= 0 {
+		return userID[index+len("_session_"):]
+	}
+	return ""
+}
+
+// responseCapture passes every byte through and keeps only the usage fields.
+type responseCapture struct {
+	http.ResponseWriter
+	status  int
+	scanner usageScanner
+}
+
+func (c *responseCapture) WriteHeader(status int) {
+	c.status = status
+	c.scanner.gzip = strings.EqualFold(c.Header().Get("Content-Encoding"), "gzip")
+	c.ResponseWriter.WriteHeader(status)
+}
+
+func (c *responseCapture) Write(data []byte) (int, error) {
+	if c.status == 0 {
+		c.status = http.StatusOK
+	}
+	c.scanner.feed(data)
+	return c.ResponseWriter.Write(data)
+}
+
+func (c *responseCapture) Flush() {
+	if flusher, ok := c.ResponseWriter.(http.Flusher); ok {
+		flusher.Flush()
+	}
+}
+
+func (c *responseCapture) usage() *pricing.Usage {
+	if c.status != http.StatusOK {
+		return nil
+	}
+	return c.scanner.usage()
+}
+
+// usageScanner reads usage from an SSE stream or a JSON body without
+// retaining the response text.
+type usageScanner struct {
+	line    []byte
+	json    bytes.Buffer
+	gzip    bool
+	stream  bool
+	decided bool
+	found   bool
+	value   pricing.Usage
+}
+
+type wireUsage struct {
+	InputTokens   *int64 `json:"input_tokens"`
+	OutputTokens  *int64 `json:"output_tokens"`
+	CacheRead     *int64 `json:"cache_read_input_tokens"`
+	CacheCreation *int64 `json:"cache_creation_input_tokens"`
+	Split         *struct {
+		FiveMinute int64 `json:"ephemeral_5m_input_tokens"`
+		OneHour    int64 `json:"ephemeral_1h_input_tokens"`
+	} `json:"cache_creation"`
+}
+
+const maxJSONResponse = 8 << 20
+
+func (s *usageScanner) feed(data []byte) {
+	if s.gzip {
+		if s.json.Len()+len(data) <= maxJSONResponse {
+			s.json.Write(data)
+		}
+		return
+	}
+	if !s.decided {
+		trimmed := bytes.TrimLeft(data, " \r\n\t")
+		if len(trimmed) == 0 {
+			return
+		}
+		s.decided = true
+		s.stream = trimmed[0] != '{'
+	}
+	if !s.stream {
+		if s.json.Len()+len(data) <= maxJSONResponse {
+			s.json.Write(data)
+		}
+		return
+	}
+	reader := bufio.NewReader(bytes.NewReader(data))
+	for {
+		chunk, err := reader.ReadSlice('\n')
+		s.line = append(s.line, chunk...)
+		if err != nil {
+			if len(s.line) > 1<<20 {
+				s.line = s.line[:0]
+			}
+			return
+		}
+		s.event(bytes.TrimSpace(s.line))
+		s.line = s.line[:0]
+	}
+}
+
+func (s *usageScanner) event(line []byte) {
+	if !bytes.HasPrefix(line, []byte("data:")) || !bytes.Contains(line, []byte(`"usage"`)) {
+		return
+	}
+	var event struct {
+		Type    string `json:"type"`
+		Message struct {
+			Usage wireUsage `json:"usage"`
+		} `json:"message"`
+		Usage wireUsage `json:"usage"`
+	}
+	if json.Unmarshal(bytes.TrimSpace(line[len("data:"):]), &event) != nil {
+		return
+	}
+	switch event.Type {
+	case "message_start":
+		s.apply(event.Message.Usage)
+	case "message_delta":
+		s.apply(event.Usage)
+	}
+}
+
+func (s *usageScanner) apply(u wireUsage) {
+	if u.InputTokens != nil {
+		s.value.Input, s.found = *u.InputTokens, true
+	}
+	if u.OutputTokens != nil {
+		s.value.Output = *u.OutputTokens
+	}
+	if u.CacheRead != nil {
+		s.value.CacheRead = *u.CacheRead
+	}
+	if u.Split != nil && u.Split.FiveMinute+u.Split.OneHour > 0 {
+		s.value.Cache5m, s.value.Cache1h = u.Split.FiveMinute, u.Split.OneHour
+	} else if u.CacheCreation != nil {
+		s.value.Cache5m, s.value.Cache1h = *u.CacheCreation, 0
+	}
+}
+
+func (s *usageScanner) usage() *pricing.Usage {
+	if s.gzip {
+		reader, err := gzip.NewReader(&s.json)
+		if err != nil {
+			return nil
+		}
+		plain, err := io.ReadAll(io.LimitReader(reader, maxJSONResponse))
+		if err != nil && !errors.Is(err, io.ErrUnexpectedEOF) {
+			return nil
+		}
+		s.gzip, s.decided, s.json = false, false, bytes.Buffer{}
+		s.feed(plain)
+		if s.stream {
+			s.feed([]byte("\n"))
+		}
+	}
+	if !s.stream && s.json.Len() > 0 {
+		var body struct {
+			Usage wireUsage `json:"usage"`
+		}
+		if json.Unmarshal(s.json.Bytes(), &body) == nil {
+			s.apply(body.Usage)
+		}
+	}
+	if !s.found {
+		return nil
+	}
+	value := s.value
+	return &value
+}

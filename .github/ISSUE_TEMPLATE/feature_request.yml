@@ -1,0 +1,20 @@
+name: Feature or rule idea
+description: A new rule, agent, or report
+labels: [enhancement]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: What cost or problem would it address?
+      description: Numbers from `tokendefrag estimate` help a lot.
+    validations:
+      required: true
+  - type: textarea
+    id: idea
+    attributes:
+      label: Proposed behaviour
+  - type: textarea
+    id: risk
+    attributes:
+      label: What could it make worse?
+      description: For example, condensed detail the agent later needs, or a cache rebuild.

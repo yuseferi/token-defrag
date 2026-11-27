@@ -1,0 +1,14 @@
+{
+  "name": "tokendefrag-docs-assets",
+  "version": "0.0.0",
+  "license": "MIT",
+  "description": "Reproducible synthetic documentation graphics for TokenDefrag",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "render": "node render-assets.mjs"
+  },
+  "devDependencies": {
+    "sharp": "^0.35.5"
+  }
+}

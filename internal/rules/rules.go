@@ -1,0 +1,1062 @@
+// Package rules simulates TokenDefrag's deterministic conversation transformations.
+// It never writes condensed content and never calls a model or a network service.
+//
+// The extractive summary and head/tail/error-line selection adapt Lightfoot's MIT
+// design. See NOTICE and docs/prior-art.md.
+package rules
+
+import (
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"fmt"
+	"regexp"
+	"sort"
+	"strings"
+	"time"
+	"unicode/utf8"
+
+	"github.com/yuseferi/token-defrag/internal/transcript"
+)
+
+const (
+	OldTurns         = "old_turn_summary"
+	StaleReads       = "stale_reads"
+	RepeatedSearches = "repeated_searches"
+	LargeOutputs     = "large_output_trim"
+	JSONMinify       = "json_minify"
+	NoiseStrip       = "noise_strip"
+)
+
+// Names lists every rule in report order.
+func Names() []string {
+	return []string{OldTurns, StaleReads, RepeatedSearches, LargeOutputs, JSONMinify, NoiseStrip}
+}
+
+// Config controls simulation. Token counts are approximations except the trigger,
+// which is checked against adjusted API-reported prompt usage.
+type Config struct {
+	ThresholdTokens   int64   `json:"threshold_tokens"`
+	KeepRecentTokens  int64   `json:"keep_recent_tokens"`
+	MinKeptPrompts    int     `json:"min_kept_prompts"`
+	MaxSummaryTokens  int     `json:"max_summary_tokens"`
+	LargeOutputTokens int     `json:"large_output_tokens"`
+	HeadLines         int     `json:"head_lines"`
+	TailLines         int     `json:"tail_lines"`
+	ErrorContext      int     `json:"error_context"`
+	ProtectedPrompts  int     `json:"protected_prompts"`
+	HistoryMinSaving  int64   `json:"history_min_saving_tokens"`
+	ColdTriggerTokens int64   `json:"cold_trigger_tokens"`
+	MinDropTokens     int64   `json:"min_drop_tokens"`
+	PruneSafetyFactor float64 `json:"prune_safety_factor"`
+	LosslessMinTokens int64   `json:"lossless_min_tokens"`
+}
+
+// DefaultConfig is deliberately conservative about history edits.
+func DefaultConfig() Config {
+	return Config{ThresholdTokens: 200000, KeepRecentTokens: 100000, MinKeptPrompts: 3,
+		MaxSummaryTokens: 8000, LargeOutputTokens: 4000, HeadLines: 60, TailLines: 80,
+		ErrorContext: 2, ProtectedPrompts: 3, HistoryMinSaving: 10000,
+		ColdTriggerTokens: 150000, MinDropTokens: 20000, PruneSafetyFactor: 2, LosslessMinTokens: 50}
+}
+
+type rewrite struct {
+	Hash, Text, Rule string
+	OriginalTokens   int64
+	// original lets replays skip rehashing when the text is unchanged.
+	original string
+	// textTokens caches tokens(Text); zero means not yet computed.
+	textTokens int64
+	// Parts splits the saving between rules when more than one shaped the
+	// rewrite, for example noise stripping followed by a large-output trim.
+	Parts []part
+}
+
+func (r rewrite) changes(id string, fresh, created bool) []Change {
+	if len(r.Parts) == 0 {
+		textTokens := r.textTokens
+		if textTokens == 0 {
+			textTokens = tokens(r.Text)
+		}
+		total := r.OriginalTokens - textTokens
+		return []Change{{Rule: r.Rule, Tokens: total, Fresh: fresh, Created: created, Count: 1, ToolID: id}}
+	}
+	out := make([]Change, 0, len(r.Parts))
+	for _, item := range r.Parts {
+		out = append(out, Change{Rule: item.Rule, Tokens: item.Tokens, Fresh: fresh, Created: created, Count: 1, ToolID: id})
+	}
+	return out
+}
+
+type prune struct {
+	PrefixHash, SuffixHash, Summary string
+	Boundary, KeptMessages          int
+	DroppedTokens                   int64
+}
+
+// Session holds frozen transformations for one reconstructed conversation.
+// State is per estimator run and is not persisted.
+type Session struct {
+	Rewrites       map[string]rewrite
+	Prunes         []prune
+	FloorTokens    int64
+	PreviousPrompt int64
+	LastRequest    time.Time
+	recall         *recall
+}
+
+// Request supplies the live signals available to an offline replay.
+type Request struct {
+	Messages        []transcript.Message
+	ContextTokens   int64
+	At              time.Time
+	CacheTTL        time.Duration
+	WriteMultiplier float64
+	ReadMultiplier  float64
+	Enforced        bool
+}
+
+// Change is a non-overlapping token reduction attributed to one rule.
+type Change struct {
+	Rule    string `json:"rule"`
+	Tokens  int64  `json:"tokens"`
+	Fresh   bool   `json:"fresh"`
+	Created bool   `json:"created"`
+	Count   int    `json:"count"`
+	ToolID  string `json:"-"`
+}
+
+// Plan is a validated transformed request and its accounting metadata.
+type Plan struct {
+	Messages         []transcript.Message
+	Changes          []Change
+	NewPrune         bool
+	HistoryEdit      bool
+	DropThinking     bool
+	FirstHistoryEdit int
+	Skipped          map[string]int
+	SavedTokens      int64
+	ReplaySaved      int64
+	FreshSaved       int64
+}
+
+// TotalSaved returns non-overlapping approximate prompt tokens removed.
+func (p Plan) TotalSaved() int64 {
+	var total int64
+	for _, change := range p.Changes {
+		if change.Tokens > 0 {
+			total += change.Tokens
+		}
+	}
+	return total
+}
+
+// FreshTokens returns tokens condensed before their first model response.
+func (p Plan) FreshTokens() int64 { return p.FreshSaved }
+
+// Apply replays stored transformations, then considers new deterministic rules.
+// The legacy wrapper is kept for unit tests that do not need cache economics.
+func Apply(session *Session, messages []transcript.Message, contextTokens int64, cfg Config) Plan {
+	return ApplyRequest(session, Request{Messages: messages, ContextTokens: contextTokens, CacheTTL: time.Hour}, cfg)
+}
+
+// ApplyRequest replays one request using the same live-visible context that a
+// proxy would have seen after its previous transformed response.
+func ApplyRequest(session *Session, request Request, cfg Config) Plan {
+	if session.Rewrites == nil {
+		session.Rewrites = make(map[string]rewrite)
+	}
+	plan := Plan{Messages: shareMessages(request.Messages), FirstHistoryEdit: -1, Skipped: make(map[string]int)}
+	storedPruneMatches, alreadyPruned := false, false
+	if len(session.Prunes) > 0 {
+		stored := session.Prunes[len(session.Prunes)-1]
+		if stored.Boundary < len(request.Messages) && fingerprintMessages(request.Messages[:stored.Boundary]) == stored.PrefixHash {
+			storedPruneMatches = true
+		} else if stored.Boundary > 1 && len(request.Messages) > 1 && len(request.Messages[1].Content) > 0 && stringField(request.Messages[1].Content[0], "text") == stored.Summary {
+			// The client already contains the frozen summary. Its retained prefix
+			// must match, but ordinary new turns may extend the suffix.
+			alreadyPruned = true
+			storedPruneMatches = stored.KeptMessages > 0 && len(request.Messages) >= stored.KeptMessages &&
+				fingerprintMessages(request.Messages[2:stored.KeptMessages]) == stored.SuffixHash
+			if !storedPruneMatches {
+				plan.Skipped["pruned_resume_suffix_mismatch"]++
+				return plan
+			}
+		}
+	}
+	if storedPruneMatches && !alreadyPruned {
+		session.observeRecall(request.Messages)
+	}
+	plan.applyStoredRewrites(session)
+	replayMessages := shareMessages(plan.Messages)
+	if storedPruneMatches && !alreadyPruned {
+		stored := session.Prunes[len(session.Prunes)-1]
+		plan.Changes = visibleRewrites(plan.Changes, request.Messages, stored.Boundary)
+		plan.Messages = appendPrune(plan.Messages, stored.Boundary, stored.Summary)
+		plan.Changes = append(plan.Changes, Change{Rule: OldTurns, Tokens: stored.DroppedTokens, Count: 1})
+	}
+	plan.ReplaySaved = plan.TotalSaved()
+	plan.SavedTokens = plan.TotalSaved()
+	replayPruned := shareMessages(plan.Messages)
+	if request.Enforced && storedPruneMatches && len(session.Prunes) > 0 {
+		plan.DropThinking = true
+	}
+	isPrompt := len(plan.Messages) > 0 && userPrompt(plan.Messages[len(plan.Messages)-1])
+
+	if isPrompt && request.ContextTokens > 0 {
+		cold := session.LastRequest.IsZero() || (!request.At.IsZero() && request.At.Sub(session.LastRequest) > request.CacheTTL)
+		trigger := cfg.ThresholdTokens
+		if cold && cfg.ColdTriggerTokens > 0 && cfg.ColdTriggerTokens < trigger {
+			trigger = cfg.ColdTriggerTokens
+		}
+		droppedBefore := int64(0)
+		if storedPruneMatches && len(session.Prunes) > 0 {
+			droppedBefore = session.Prunes[len(session.Prunes)-1].DroppedTokens
+		}
+		unpruned := max64(request.ContextTokens-session.FloorTokens, 0) + droppedBefore
+		if unpruned-droppedBefore > trigger && !alreadyPruned {
+			originalPlan := Plan{Messages: shareMessages(request.Messages), Skipped: plan.Skipped}
+			if originalPlan.newPrune(session, request, cfg, cold, unpruned, storedPruneMatches) {
+				latest := session.Prunes[len(session.Prunes)-1]
+				plan.Changes = visibleRewrites(plan.Changes, request.Messages, latest.Boundary)
+				plan.ReplaySaved = plan.TotalSaved()
+				plan.Changes = append(plan.Changes, originalPlan.Changes...)
+				plan.Messages = appendPrune(replayMessages, latest.Boundary, latest.Summary)
+				plan.NewPrune = true
+				plan.HistoryEdit = true
+				plan.DropThinking = originalPlan.DropThinking
+				plan.SavedTokens = plan.TotalSaved()
+				plan.validatePairing()
+				return plan
+			}
+			plan.Messages = replayPruned
+		}
+	}
+
+	plan.addFreshTrims(session, cfg)
+	plan.FreshSaved = 0
+	for _, change := range plan.Changes {
+		if change.Fresh {
+			plan.FreshSaved += change.Tokens
+		}
+	}
+	if isPrompt {
+		plan.addHistoryBatch(session, cfg, request)
+	}
+	plan.SavedTokens = plan.TotalSaved()
+	plan.validatePairing()
+	return plan
+}
+
+func (p *Plan) applyStoredRewrites(session *Session) {
+	for mi := range p.Messages {
+		for bi := range p.Messages[mi].Content {
+			block := p.Messages[mi].Content[bi]
+			if kind(block) != "tool_result" {
+				continue
+			}
+			id := stringField(block, "tool_use_id")
+			stored, ok := session.Rewrites[id]
+			if !ok {
+				continue
+			}
+			text, ok := resultText(block)
+			if !ok || (text != stored.original && hashText(text) != stored.Hash) {
+				p.Skipped["rewrite_fingerprint_mismatch"]++
+				continue
+			}
+			setContent(&p.Messages[mi].Content[bi], replacementContent(block, stored.Text))
+			if stored.OriginalTokens == 0 {
+				stored.OriginalTokens = tokens(text)
+				session.Rewrites[id] = stored
+			}
+			p.Changes = append(p.Changes, stored.changes(id, false, false)...)
+		}
+	}
+}
+
+func visibleRewrites(changes []Change, messages []transcript.Message, boundary int) []Change {
+	visible := make(map[string]bool)
+	if boundary < len(messages) {
+		visible = visibleToolResults(messages[boundary:])
+	}
+	kept := make([]Change, 0, len(changes))
+	for _, change := range changes {
+		if change.ToolID != "" && visible[change.ToolID] {
+			kept = append(kept, change)
+		}
+	}
+	return kept
+}
+
+func visibleToolResults(messages []transcript.Message) map[string]bool {
+	visible := make(map[string]bool)
+	for _, message := range messages {
+		for _, block := range message.Content {
+			if kind(block) == "tool_result" {
+				visible[stringField(block, "tool_use_id")] = true
+			}
+		}
+	}
+	return visible
+}
+
+func (p *Plan) newPrune(session *Session, request Request, cfg Config, cold bool, unpruned int64, storedPruneMatches bool) bool {
+	after := 1
+	if storedPruneMatches && len(session.Prunes) > 0 {
+		after = session.Prunes[len(session.Prunes)-1].Boundary
+	}
+	boundary := chooseBoundaryAfter(p.Messages, cfg, after, unpruned)
+	if boundary < 2 {
+		return false
+	}
+	if request.Enforced && hasThinking(p.Messages[boundary:]) {
+		p.DropThinking = true
+	}
+	if p.Messages[0].Role != "user" || p.Messages[boundary].Role != "user" || !userPrompt(p.Messages[boundary]) {
+		return false
+	}
+	digest := fingerprintMessages(p.Messages[:boundary])
+	summary := buildSummary(p.Messages, boundary, cfg.MaxSummaryTokens, digest[:16])
+	candidate := appendPrune(p.Messages, boundary, summary)
+	dropped := int64(float64(messageTokens(p.Messages[1:boundary]))*pruneScale(p.Messages, unpruned)) - tokens(summary)
+	if dropped <= 0 {
+		return false
+	}
+	droppedBefore := int64(0)
+	if storedPruneMatches && len(session.Prunes) > 0 {
+		droppedBefore = session.Prunes[len(session.Prunes)-1].DroppedTokens
+	}
+	gain := dropped - droppedBefore
+	if gain < cfg.MinDropTokens {
+		p.Skipped["prune_below_min_drop"]++
+		return false
+	}
+	kept := max64(unpruned-dropped, 0)
+	if !cold && request.ReadMultiplier > 0 && gain > 0 {
+		nStar := (request.WriteMultiplier*float64(kept) - request.ReadMultiplier*float64(kept+gain)) / (request.ReadMultiplier * float64(gain))
+		if float64(countPrompts(p.Messages)) < cfg.PruneSafetyFactor*nStar {
+			p.Skipped["prune_deferred_break_even"]++
+			return false
+		}
+	}
+	session.startRecall(p.Messages, boundary, summary)
+	session.Prunes = []prune{{PrefixHash: digest, SuffixHash: fingerprintMessages(p.Messages[boundary:]), Summary: summary, Boundary: boundary, KeptMessages: len(p.Messages) - boundary + 2, DroppedTokens: dropped}}
+	p.Messages = candidate
+	// Keep the attribution non-overlapping with output rewrites inside the prune.
+	p.SavedTokens = dropped
+	p.Changes = []Change{{Rule: OldTurns, Tokens: dropped, Created: true, Count: 1}}
+	p.NewPrune = true
+	p.HistoryEdit = true
+	p.FirstHistoryEdit = after
+	return true
+}
+
+func (p *Plan) addFreshTrims(session *Session, cfg Config) {
+	if len(p.Messages) == 0 {
+		return
+	}
+	last := len(p.Messages) - 1
+	if userPrompt(p.Messages[last]) {
+		return
+	}
+	for bi := range p.Messages[last].Content {
+		p.considerTrim(session, last, bi, true, cfg)
+	}
+}
+
+func (p *Plan) addHistoryBatch(session *Session, cfg Config, request Request) {
+	enforced := request.Enforced
+	calls := toolCalls(p.Messages)
+	latestRead := make(map[string]int)
+	latestSearch := make(map[string]int)
+	for mi, message := range p.Messages {
+		for _, block := range message.Content {
+			if kind(block) != "tool_use" {
+				continue
+			}
+			name := stringField(block, "name")
+			path := toolPath(name, block)
+			if isRead(name) && path != "" {
+				latestRead[path] = mi
+			}
+			if isSearch(name) {
+				latestSearch[name+canonical(block["input"])] = mi
+			}
+		}
+	}
+	protected := protectedBoundary(p.Messages, cfg.ProtectedPrompts)
+	type candidate struct {
+		mi, bi                   int
+		text, rule, id, original string
+	}
+	var candidates []candidate
+	var savings int64
+	for mi, message := range p.Messages {
+		for bi, block := range message.Content {
+			if kind(block) != "tool_result" || mi >= protected {
+				continue
+			}
+			id := stringField(block, "tool_use_id")
+			if _, done := session.Rewrites[id]; done {
+				continue
+			}
+			original, ok := resultText(block)
+			if !ok || (enforced && hasThinking(p.Messages[mi+1:])) {
+				continue
+			}
+			call := calls[id]
+			name := stringField(call, "name")
+			path := toolPath(name, call)
+			var replacement, rule string
+			if isRead(name) && path != "" && latestRead[path] > mi && tokens(original) >= 200 {
+				replacement = fmt.Sprintf("[TokenDefrag: superseded read of %s. A newer read of the same file is retained at message %d.]", path, latestRead[path]+1)
+				rule = StaleReads
+			} else if isSearch(name) && latestSearch[name+canonical(call["input"])] > mi && tokens(original) >= 50 {
+				replacement = fmt.Sprintf("[TokenDefrag: repeated %s with identical arguments. The newest result is retained at message %d.]", name, latestSearch[name+canonical(call["input"])]+1)
+				rule = RepeatedSearches
+			}
+			if replacement == "" {
+				continue
+			}
+			if tokens(original)-tokens(replacement) > 0 {
+				candidates = append(candidates, candidate{mi, bi, replacement, rule, id, original})
+				savings += tokens(original) - tokens(replacement)
+			}
+		}
+	}
+	// Trimming old output is batched with stale results; fresh trimming is separate.
+	selected := make(map[string]bool, len(candidates))
+	for _, item := range candidates {
+		selected[item.id] = true
+	}
+	for mi, message := range p.Messages {
+		for bi, block := range message.Content {
+			if kind(block) != "tool_result" || mi >= protected || (enforced && hasThinking(p.Messages[mi+1:])) {
+				continue
+			}
+			id := stringField(block, "tool_use_id")
+			if _, done := session.Rewrites[id]; done || selected[id] {
+				continue
+			}
+			original, ok := resultText(block)
+			if !ok || tokens(original) <= int64(cfg.LargeOutputTokens) {
+				continue
+			}
+			replacement := trimOutput(original, cfg, id)
+			if tokens(replacement)*4 <= tokens(original)*3 {
+				candidates = append(candidates, candidate{mi, bi, replacement, LargeOutputs, id, original})
+				savings += tokens(original) - tokens(replacement)
+			}
+		}
+	}
+	if savings < cfg.HistoryMinSaving {
+		p.Skipped["history_batch_below_break_even"]++
+		return
+	}
+	if !historyEditPays(session, request, cfg, savings, countPrompts(p.Messages)) {
+		p.Skipped["history_batch_deferred_break_even"]++
+		return
+	}
+	for _, item := range candidates {
+		p.replaceResult(session, item.mi, item.bi, item.original, item.text, item.rule, false)
+	}
+}
+
+// historyEditPays applies the same cache economics as a prune to a batch of
+// older tool-result rewrites. Editing history invalidates the cached prefix
+// after the system floor, so the edit call writes the whole conversation once
+// instead of reading it. It pays only if enough later calls read the shorter
+// prefix. A cold cache is rewritten anyway, so the edit is then free.
+func historyEditPays(session *Session, request Request, cfg Config, saved int64, calls int) bool {
+	if request.ReadMultiplier <= 0 || request.WriteMultiplier <= 0 || cfg.PruneSafetyFactor <= 0 {
+		return true
+	}
+	cold := session.LastRequest.IsZero() || (!request.At.IsZero() && request.At.Sub(session.LastRequest) > request.CacheTTL)
+	if cold {
+		return true
+	}
+	history := max64(request.ContextTokens-session.FloorTokens, 0)
+	once := request.WriteMultiplier*float64(max64(history-saved, 0)) - request.ReadMultiplier*float64(history)
+	if once <= 0 {
+		return true
+	}
+	breakEven := once / (request.ReadMultiplier * float64(saved))
+	return float64(calls) >= cfg.PruneSafetyFactor*breakEven
+}
+
+func (p *Plan) considerTrim(session *Session, mi, bi int, fresh bool, cfg Config) {
+	block := p.Messages[mi].Content[bi]
+	if kind(block) != "tool_result" {
+		return
+	}
+	id := stringField(block, "tool_use_id")
+	if _, done := session.Rewrites[id]; done {
+		return
+	}
+	original, ok := resultText(block)
+	if !ok {
+		return
+	}
+	replacement, parts := original, []part(nil)
+	if fresh && cfg.LosslessMinTokens > 0 && textOnlyResult(block) {
+		replacement, parts = losslessRewrite(original, cfg.LosslessMinTokens, int64(cfg.LargeOutputTokens))
+	}
+	if tokens(replacement) > int64(cfg.LargeOutputTokens) {
+		trimmed := trimOutput(replacement, cfg, id)
+		if tokens(trimmed)*4 <= tokens(replacement)*3 {
+			parts = append(parts, part{Rule: LargeOutputs, Tokens: tokens(replacement) - tokens(trimmed)})
+			replacement = trimmed
+		}
+	}
+	if len(parts) == 0 {
+		return
+	}
+	p.replaceParts(session, mi, bi, original, replacement, parts, fresh)
+}
+
+func (p *Plan) replaceResult(session *Session, mi, bi int, original, replacement, rule string, fresh bool) {
+	p.replaceParts(session, mi, bi, original, replacement, []part{{Rule: rule, Tokens: tokens(original) - tokens(replacement)}}, fresh)
+}
+
+func (p *Plan) replaceParts(session *Session, mi, bi int, original, replacement string, parts []part, fresh bool) {
+	id := stringField(p.Messages[mi].Content[bi], "tool_use_id")
+	if id == "" || replacement == "" || tokens(replacement) >= tokens(original) {
+		return
+	}
+	setContent(&p.Messages[mi].Content[bi], replacementContent(p.Messages[mi].Content[bi], replacement))
+	stored := rewrite{Hash: hashText(original), Text: replacement, Rule: parts[len(parts)-1].Rule, OriginalTokens: tokens(original), original: original, textTokens: tokens(replacement)}
+	if len(parts) > 1 {
+		stored.Parts = parts
+	}
+	session.Rewrites[id] = stored
+	p.Changes = append(p.Changes, stored.changes(id, fresh, true)...)
+	if !fresh {
+		p.HistoryEdit = true
+		if p.FirstHistoryEdit < 0 || mi < p.FirstHistoryEdit {
+			p.FirstHistoryEdit = mi
+		}
+	}
+}
+
+func (p *Plan) validatePairing() {
+	calls := make(map[string]bool)
+	for _, message := range p.Messages {
+		for _, block := range message.Content {
+			if kind(block) == "tool_use" {
+				calls[stringField(block, "id")] = true
+			}
+			if kind(block) == "tool_result" {
+				id := stringField(block, "tool_use_id")
+				if id != "" && !calls[id] {
+					p.Skipped["orphaned_tool_result_in_transcript"]++
+				}
+			}
+		}
+	}
+}
+
+func chooseBoundary(messages []transcript.Message, cfg Config) int {
+	return chooseBoundaryAfter(messages, cfg, 1, messageTokens(messages[1:]))
+}
+
+func chooseBoundaryAfter(messages []transcript.Message, cfg Config, after int, unpruned int64) int {
+	if after < 1 {
+		after = 1
+	}
+	var prompts []int
+	for i := after + 1; i < len(messages); i++ {
+		if userPrompt(messages[i]) {
+			prompts = append(prompts, i)
+		}
+	}
+	if len(prompts) < cfg.MinKeptPrompts {
+		return -1
+	}
+	candidates := prompts[:len(prompts)-cfg.MinKeptPrompts+1]
+	sizes := make([]int64, len(messages))
+	estimated := int64(0)
+	for i := range messages {
+		sizes[i] = messageToken(messages[i])
+		if i > 0 {
+			estimated += sizes[i]
+		}
+	}
+	scale := 1.0
+	if estimated > 0 {
+		scale = maxFloat(1, float64(unpruned)/float64(estimated))
+	}
+	suffix := make([]int64, len(messages)+1)
+	for i := len(messages) - 1; i >= 0; i-- {
+		suffix[i] = suffix[i+1] + sizes[i]
+	}
+	for _, boundary := range candidates {
+		if float64(suffix[boundary])*scale <= float64(cfg.KeepRecentTokens) {
+			return boundary
+		}
+	}
+	return candidates[len(candidates)-1]
+}
+
+func pruneScale(messages []transcript.Message, unpruned int64) float64 {
+	estimated := messageTokens(messages[1:])
+	if estimated <= 0 {
+		return 1
+	}
+	return maxFloat(1, float64(unpruned)/float64(estimated))
+}
+
+func countPrompts(messages []transcript.Message) int {
+	count := 0
+	for _, message := range messages {
+		if message.Role == "user" {
+			count++
+		}
+	}
+	return count
+}
+
+func maxFloat(a, b float64) float64 {
+	if a > b {
+		return a
+	}
+	return b
+}
+
+func appendPrune(messages []transcript.Message, boundary int, summary string) []transcript.Message {
+	out := make([]transcript.Message, 0, len(messages)-boundary+2)
+	out = append(out, shareMessage(messages[0]), transcript.Message{Role: "assistant", Content: []transcript.Block{{"type": "text", "text": summary}}})
+	for _, message := range messages[boundary:] {
+		out = append(out, shareMessage(message))
+	}
+	return out
+}
+
+func trimOutput(original string, cfg Config, id string) string {
+	lines := strings.Split(original, "\n")
+	keep := make(map[int]bool)
+	for i := 0; i < len(lines) && i < cfg.HeadLines; i++ {
+		keep[i] = true
+	}
+	for i := max(0, len(lines)-cfg.TailLines); i < len(lines); i++ {
+		keep[i] = true
+	}
+	for i, line := range lines {
+		if errorLine(line) {
+			for j := max(0, i-cfg.ErrorContext); j <= min(len(lines)-1, i+cfg.ErrorContext); j++ {
+				keep[j] = true
+			}
+		}
+	}
+	indices := make([]int, 0, len(keep))
+	for i := range keep {
+		indices = append(indices, i)
+	}
+	sort.Ints(indices)
+	var out []string
+	previous := -2
+	for _, i := range indices {
+		if i != previous+1 && previous >= 0 {
+			out = append(out, fmt.Sprintf("… [TokenDefrag: lines %d-%d omitted] …", previous+2, i))
+		}
+		out = append(out, lines[i])
+		previous = i
+	}
+	if previous+1 < len(lines) {
+		out = append(out, fmt.Sprintf("… [TokenDefrag: lines %d-%d omitted] …", previous+2, len(lines)))
+	}
+	digest := sha256.Sum256([]byte(original))
+	out = append(out, fmt.Sprintf("[TokenDefrag: kept head, tail, and every error line from %d lines. Full output in live mode: ~/.tokendefrag/condensed/%s.txt (tool result %s).]", len(lines), hex.EncodeToString(digest[:])[:16], id))
+	return strings.Join(out, "\n")
+}
+
+var errorPattern = regexp.MustCompile(`(?i)(?:\berrors?\b|\bexception\b|\btraceback\b|\bfail(?:ed|ure|ing|s)?\b|\bfatal\b|\bpanic(?:ked)?\b|\bassert(?:ion)?\b|\bdenied\b|\bcannot\b|\bunable\b|not found|✗|✘|❌)`)
+
+var errorKeywords = []string{"error", "exception", "traceback", "fail", "fatal", "panic", "assert", "denied", "cannot", "unable"}
+
+// errorWords lists each keyword's allowed endings; the whole word must be one
+// of these, bounded by non-word characters, as in errorPattern.
+var errorWords = map[string][]string{
+	"error": {"", "s"}, "exception": {""}, "traceback": {""}, "fail": {"", "ed", "ure", "ing", "s"},
+	"fatal": {""}, "panic": {"", "ked"}, "assert": {"", "ion"}, "denied": {""}, "cannot": {""}, "unable": {""},
+}
+
+// errorLine is an allocation-free equivalent of errorPattern for ASCII text.
+// Lines with non-ASCII letters fall back to the regex, which also handles
+// Unicode case folding.
+func errorLine(line string) bool {
+	if strings.Contains(line, "✗") || strings.Contains(line, "✘") || strings.Contains(line, "❌") {
+		return true
+	}
+	for i := 0; i < len(line); i++ {
+		if line[i] >= 0x80 {
+			return errorPattern.MatchString(line)
+		}
+	}
+	if containsFold(line, "not found") {
+		return true
+	}
+	for i := 0; i < len(line); i++ {
+		if i > 0 && wordByte(line[i-1]) {
+			continue
+		}
+		for _, keyword := range errorKeywords {
+			if !hasPrefixFold(line[i:], keyword) {
+				continue
+			}
+			rest := line[i+len(keyword):]
+			for _, ending := range errorWords[keyword] {
+				if hasPrefixFold(rest, ending) && (len(rest) == len(ending) || !wordByte(rest[len(ending)])) {
+					return true
+				}
+			}
+		}
+	}
+	return false
+}
+
+func wordByte(c byte) bool {
+	return c == '_' || ('0' <= c && c <= '9') || ('a' <= c && c <= 'z') || ('A' <= c && c <= 'Z')
+}
+
+func hasPrefixFold(s, lowerPrefix string) bool {
+	if len(s) < len(lowerPrefix) {
+		return false
+	}
+	for j := 0; j < len(lowerPrefix); j++ {
+		c := s[j]
+		if 'A' <= c && c <= 'Z' {
+			c += 'a' - 'A'
+		}
+		if c != lowerPrefix[j] {
+			return false
+		}
+	}
+	return true
+}
+
+func containsFold(s, lowerSub string) bool {
+	for i := 0; i+len(lowerSub) <= len(s); i++ {
+		if hasPrefixFold(s[i:], lowerSub) {
+			return true
+		}
+	}
+	return false
+}
+
+func toolCalls(messages []transcript.Message) map[string]transcript.Block {
+	out := make(map[string]transcript.Block)
+	for _, message := range messages {
+		for _, block := range message.Content {
+			if kind(block) == "tool_use" {
+				out[stringField(block, "id")] = block
+			}
+		}
+	}
+	return out
+}
+
+var systemReminderPattern = regexp.MustCompile(`(?s)<system-reminder>.*?</system-reminder>`)
+
+func userPrompt(message transcript.Message) bool {
+	if message.Role != "user" {
+		return false
+	}
+	found := false
+	for _, block := range message.Content {
+		if kind(block) == "tool_result" {
+			return false
+		}
+		if !found && kind(block) == "text" {
+			found = hasPromptText(stringField(block, "text"))
+		}
+	}
+	return found
+}
+
+// hasPromptText reports whether text has anything outside system reminders.
+func hasPromptText(text string) bool {
+	if !strings.Contains(text, "<system-reminder>") {
+		return strings.TrimSpace(text) != ""
+	}
+	return strings.TrimSpace(systemReminderPattern.ReplaceAllString(text, "")) != ""
+}
+
+func protectedBoundary(messages []transcript.Message, count int) int {
+	seen := 0
+	for i := len(messages) - 1; i >= 0; i-- {
+		if userPrompt(messages[i]) {
+			seen++
+			if seen == count {
+				return i
+			}
+		}
+	}
+	return 0
+}
+
+func hasThinking(messages []transcript.Message) bool {
+	for _, message := range messages {
+		for _, block := range message.Content {
+			if kind(block) == "thinking" || kind(block) == "redacted_thinking" {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func isRead(name string) bool {
+	return strings.EqualFold(name, "read") || strings.EqualFold(name, "notebookread")
+}
+func isEdit(name string) bool {
+	return strings.EqualFold(name, "edit") || strings.EqualFold(name, "write") || strings.EqualFold(name, "multiedit")
+}
+func isSearch(name string) bool {
+	return strings.EqualFold(name, "grep") || strings.EqualFold(name, "glob") || strings.Contains(strings.ToLower(name), "search")
+}
+func isShell(name string) bool {
+	return strings.EqualFold(name, "bash") || strings.EqualFold(name, "shell")
+}
+
+func toolPath(name string, block transcript.Block) string {
+	input, _ := block["input"].(map[string]any)
+	for _, key := range []string{"file_path", "filePath", "path", "notebook_path"} {
+		if value, ok := input[key].(string); ok && (isRead(name) || isEdit(name)) {
+			return value
+		}
+	}
+	return ""
+}
+
+func replacementContent(block transcript.Block, text string) any {
+	if _, ok := block["content"].(string); ok {
+		return text
+	}
+	content, ok := block["content"].([]any)
+	if !ok {
+		return text
+	}
+	result := map[string]any{"type": "text", "text": text}
+	for _, inner := range content {
+		if item, ok := inner.(map[string]any); ok {
+			if marker, found := item["cache_control"]; found {
+				result["cache_control"] = marker
+			}
+		}
+	}
+	return []any{result}
+}
+
+func resultText(block transcript.Block) (string, bool) {
+	switch content := block["content"].(type) {
+	case string:
+		return content, true
+	case []any:
+		var parts []string
+		for _, item := range content {
+			if inner, ok := item.(map[string]any); ok && kind(inner) == "text" {
+				parts = append(parts, stringField(inner, "text"))
+			}
+		}
+		if len(parts) > 0 {
+			return strings.Join(parts, "\n"), true
+		}
+	}
+	return "", false
+}
+
+func messageTokens(messages []transcript.Message) int64 {
+	var total int64
+	for _, m := range messages {
+		total += messageToken(m)
+	}
+	return total
+}
+func messageToken(message transcript.Message) int64 {
+	var total int64
+	for _, block := range message.Content {
+		switch kind(block) {
+		case "text":
+			total += tokens(stringField(block, "text"))
+		case "thinking":
+			total += tokens(stringField(block, "thinking"))
+		case "tool_use":
+			total += tokens(toolInputJSON(block))
+		case "tool_result":
+			total += resultTokens(block)
+		case "image":
+			total += imageTokens(block)
+		}
+	}
+	return total
+}
+
+// MessagesTokens approximates the prompt size of messages.
+func MessagesTokens(messages []transcript.Message) int64 { return messageTokens(messages) }
+
+// Tokens is the estimator's documented ~4 Unicode characters/token heuristic.
+func Tokens(text string) int64 { return tokens(text) }
+func tokens(text string) int64 {
+	if text == "" {
+		return 0
+	}
+	return int64((utf8.RuneCountInString(text) + 3) / 4)
+}
+
+// shareMessages copies the message and content slices but shares block maps.
+// Blocks are never mutated in place: setContent replaces a block with a copy,
+// so the transcript and every earlier plan keep their original bytes.
+func shareMessages(messages []transcript.Message) []transcript.Message {
+	out := make([]transcript.Message, len(messages))
+	for i, message := range messages {
+		out[i] = shareMessage(message)
+	}
+	return out
+}
+
+func shareMessage(message transcript.Message) transcript.Message {
+	return transcript.Message{Role: message.Role, Content: append([]transcript.Block(nil), message.Content...)}
+}
+
+// setContent swaps *slot for a copy whose content field is replaced.
+func setContent(slot *transcript.Block, content any) transcript.Block {
+	block := make(transcript.Block, len(*slot))
+	for key, value := range *slot {
+		block[key] = value
+	}
+	block["content"] = content
+	*slot = block
+	return block
+}
+
+func cloneMessages(messages []transcript.Message) []transcript.Message {
+	out := make([]transcript.Message, len(messages))
+	for i, message := range messages {
+		out[i] = cloneMessage(message)
+	}
+	return out
+}
+func cloneMessage(message transcript.Message) transcript.Message {
+	out := transcript.Message{Role: message.Role, Content: make([]transcript.Block, len(message.Content))}
+	for i, block := range message.Content {
+		out.Content[i] = make(transcript.Block, len(block))
+		for key, value := range block {
+			out.Content[i][key] = value
+		}
+	}
+	return out
+}
+
+func kind(block map[string]any) string { return stringField(block, "type") }
+func stringField(block map[string]any, key string) string {
+	value, _ := block[key].(string)
+	return value
+}
+func boolField(block map[string]any, key string) bool { value, _ := block[key].(bool); return value }
+func canonical(value any) string                      { encoded, _ := json.Marshal(value); return string(encoded) }
+func hashText(text string) string {
+	digest := sha256.Sum256([]byte(text))
+	return hex.EncodeToString(digest[:])
+}
+func hashMessages(messages []transcript.Message) string {
+	digest := sha256.Sum256([]byte(canonical(messages)))
+	return hex.EncodeToString(digest[:])
+}
+
+// fingerprintMessages ports Lightfoot's structural prune identity. Rewritten
+// tool text must not change the identity of the original history being replayed.
+func fingerprintMessages(messages []transcript.Message) string {
+	hash := sha256.New()
+	for _, message := range messages {
+		hash.Write([]byte(message.Role))
+		for _, block := range message.Content {
+			kind := kind(block)
+			hash.Write([]byte(kind))
+			switch kind {
+			case "text":
+				text := stringField(block, "text")
+				hash.Write([]byte(fmt.Sprintf("%d|%s|%s", len(text), prefixRunes(text, 96), suffixRunes(text, 96))))
+			case "tool_use":
+				hash.Write([]byte(stringField(block, "id")))
+			case "tool_result":
+				hash.Write([]byte(fmt.Sprintf("%s|%t", stringField(block, "tool_use_id"), boolField(block, "is_error"))))
+			case "thinking", "redacted_thinking":
+				identity := stringField(block, "signature")
+				if identity == "" {
+					identity = stringField(block, "data")
+				}
+				hash.Write([]byte(prefixRunes(identity, 64)))
+			}
+		}
+		hash.Write([]byte{0})
+	}
+	return hex.EncodeToString(hash.Sum(nil))
+}
+
+func prefixRunes(text string, count int) string {
+	runes := []rune(text)
+	if len(runes) <= count {
+		return text
+	}
+	return string(runes[:count])
+}
+func suffixRunes(text string, count int) string {
+	runes := []rune(text)
+	if len(runes) <= count {
+		return text
+	}
+	return string(runes[len(runes)-count:])
+}
+func clip(text string, limit int) string {
+	runes := []rune(strings.TrimSpace(text))
+	if len(runes) <= limit {
+		return string(runes)
+	}
+	return string(runes[:limit]) + " …"
+}
+func clipLines(text string, limit int) string {
+	lines := strings.Split(text, "\n")
+	if len(text) <= limit {
+		return text
+	}
+	return clip(strings.Join(lines[:min(len(lines), 30)], "\n"), limit)
+}
+func appendUnique(items []string, value string, limit int) []string {
+	if value == "" {
+		return items
+	}
+	for _, existing := range items {
+		if existing == value {
+			return items
+		}
+	}
+	if len(items) >= limit {
+		items = items[1:]
+	}
+	return append(items, value)
+}
+func min(a, b int) int {
+	if a < b {
+		return a
+	}
+	return b
+}
+func max(a, b int) int {
+	if a > b {
+		return a
+	}
+	return b
+}
+func max64(a, b int64) int64 {
+	if a > b {
+		return a
+	}
+	return b
+}
+func min64(a, b int64) int64 {
+	if a < b {
+		return a
+	}
+	return b
+}
