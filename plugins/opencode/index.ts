@@ -51,7 +51,9 @@ export default {
           failures++
           child = undefined
         })
-        proc.on("exit", () => {
+        proc.on("exit", (code) => {
+          // An engine that keeps crashing is given up on, like a missing one.
+          if (code !== 0) failures++
           child = undefined
         })
         proc.stdin?.on("error", () => {
@@ -64,21 +66,25 @@ export default {
     }
     start()
 
-    const registration = await ctx.session.hook("context", (event) => {
+    const send = (sessionID: string, model: unknown, messages: unknown[]) => {
       try {
         start()
         const stdin = child?.stdin
         // Skip rather than queue when the engine falls behind.
         if (!stdin || !stdin.writable || stdin.writableLength > maxBytes) return
-        const line = JSON.stringify(
-          { id: next++, op: "context", session: event.sessionID, model: event.model, messages: event.messages },
-          replacer,
-        )
+        const line = JSON.stringify({ id: next++, op: "context", session: sessionID, model, messages }, replacer)
         if (line.length > maxBytes) return
         stdin.write(line + "\n")
       } catch {
         // Measuring must never affect the session.
       }
+    }
+
+    const registration = await ctx.session.hook("context", (event) => {
+      // Copy the array now (later hooks may replace it), serialize after the
+      // request has gone out so the hook itself costs nothing.
+      const messages = [...event.messages]
+      setImmediate(() => send(event.sessionID, event.model, messages))
     })
 
     return async () => {

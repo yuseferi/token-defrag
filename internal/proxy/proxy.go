@@ -27,8 +27,9 @@ import (
 // DefaultUpstream is used when ANTHROPIC_BASE_URL was not already set.
 const DefaultUpstream = "https://api.anthropic.com"
 
-// maxShadowBody bounds the request copy the shadow engine may parse.
-const maxShadowBody = 64 << 20
+// maxShadowBody bounds the request copy the shadow engine may parse. Larger
+// requests are forwarded untouched and not measured.
+var maxShadowBody int64 = 64 << 20
 
 // Server is a running proxy.
 type Server struct {
@@ -108,7 +109,6 @@ func newHandler(upstream *url.URL, options Options, address string, pending *tra
 			r.SetURL(upstream)
 			r.Out.Host = upstream.Host
 			// The agent's own headers, credentials included, pass unchanged.
-			r.Out.Header.Del("X-Forwarded-For")
 		},
 		FlushInterval: -1,
 		ErrorHandler: func(w http.ResponseWriter, _ *http.Request, _ error) {
@@ -127,18 +127,26 @@ func newHandler(upstream *url.URL, options Options, address string, pending *tra
 			reverse.ServeHTTP(w, r)
 			return
 		}
-		body, err := io.ReadAll(io.LimitReader(r.Body, maxShadowBody+1))
-		_ = r.Body.Close()
+		original := r.Body
+		body, err := io.ReadAll(io.LimitReader(original, maxShadowBody+1))
 		if err != nil {
+			_ = original.Close()
 			http.Error(w, "could not read request", http.StatusBadGateway)
 			return
 		}
-		r.Body = io.NopCloser(bytes.NewReader(body))
-		r.ContentLength = int64(len(body))
-		if len(body) > maxShadowBody {
+		if int64(len(body)) > maxShadowBody {
+			// Too large to measure: forward the bytes already read followed by
+			// the rest of the original body, unchanged.
+			r.Body = struct {
+				io.Reader
+				io.Closer
+			}{io.MultiReader(bytes.NewReader(body), original), original}
 			reverse.ServeHTTP(w, r)
 			return
 		}
+		_ = original.Close()
+		r.Body = io.NopCloser(bytes.NewReader(body))
+		r.ContentLength = int64(len(body))
 		// Planning runs beside the upstream call, so it adds no latency.
 		pending.add()
 		planned := make(chan *shadow.Pending, 1)
@@ -223,9 +231,26 @@ func (c *responseCapture) Write(data []byte) (int, error) {
 	if c.status == 0 {
 		c.status = http.StatusOK
 	}
-	c.scanner.feed(data)
+	c.scan(data)
 	return c.ResponseWriter.Write(data)
 }
+
+// scan feeds the usage scanner. A scanner panic only stops measuring; it can
+// never abort the response.
+func (c *responseCapture) scan(data []byte) {
+	if c.scanner.failed {
+		return
+	}
+	defer func() {
+		if recover() != nil {
+			c.scanner.failed = true
+		}
+	}()
+	c.scanner.feed(data)
+}
+
+// Unwrap lets http.ResponseController reach the underlying writer.
+func (c *responseCapture) Unwrap() http.ResponseWriter { return c.ResponseWriter }
 
 func (c *responseCapture) Flush() {
 	if flusher, ok := c.ResponseWriter.(http.Flusher); ok {
@@ -233,10 +258,15 @@ func (c *responseCapture) Flush() {
 	}
 }
 
-func (c *responseCapture) usage() *pricing.Usage {
-	if c.status != http.StatusOK {
+func (c *responseCapture) usage() (usage *pricing.Usage) {
+	if c.status != http.StatusOK || c.scanner.failed {
 		return nil
 	}
+	defer func() {
+		if recover() != nil {
+			usage = nil
+		}
+	}()
 	return c.scanner.usage()
 }
 
@@ -249,6 +279,7 @@ type usageScanner struct {
 	stream  bool
 	decided bool
 	found   bool
+	failed  bool
 	value   pricing.Usage
 }
 

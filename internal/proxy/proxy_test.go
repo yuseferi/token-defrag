@@ -255,3 +255,30 @@ func TestSessionHint(t *testing.T) {
 		t.Fatal("session hint")
 	}
 }
+
+func TestOversizedBodyIsForwardedWhole(t *testing.T) {
+	previous := maxShadowBody
+	maxShadowBody = 16
+	t.Cleanup(func() { maxShadowBody = previous })
+	api, requests := upstream(t, func(w http.ResponseWriter) { w.WriteHeader(http.StatusOK) })
+	server, ledger := start(t, api.URL, nil)
+	response := post(t, server.URL, requestBody, nil)
+	response.Body.Close()
+	if got := <-requests; string(got.body) != requestBody {
+		t.Fatalf("oversized body truncated: %d of %d bytes", len(got.body), len(requestBody))
+	}
+	_ = server.Close()
+	if _, err := os.Stat(ledger); !os.IsNotExist(err) {
+		t.Fatal("oversized request should not be measured")
+	}
+}
+
+func TestClientForwardedForHeaderPassesThrough(t *testing.T) {
+	api, requests := upstream(t, func(w http.ResponseWriter) { w.WriteHeader(http.StatusOK) })
+	server, _ := start(t, api.URL, nil)
+	response := post(t, server.URL, requestBody, map[string]string{"X-Custom-Gateway": "team-a"})
+	response.Body.Close()
+	if got := <-requests; got.headers.Get("X-Custom-Gateway") != "team-a" {
+		t.Fatal("custom header dropped")
+	}
+}
