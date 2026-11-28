@@ -38,10 +38,19 @@ var rejectedStatuses = map[int]bool{http.StatusBadRequest: true, http.StatusRequ
 // except the messages array is forwarded unchanged.
 func serveLive(w http.ResponseWriter, r *http.Request, upstream *url.URL, body []byte, engine *shadow.Engine, pending *tracker, meter func([]byte, *pricing.Usage)) {
 	pending.add()
+	defer pending.done()
 	if meter == nil {
 		meter = func([]byte, *pricing.Usage) {}
 	}
 	plan, originals := planRequest(engine, body, true)
+	var usage *pricing.Usage
+	accepted := false
+	defer func() {
+		if !accepted {
+			plan.Abandon()
+		}
+		plan.Complete(usage, time.Now())
+	}()
 	send := body
 	rewritten := false
 	if messages, ok := plan.Rewritten(); ok {
@@ -66,7 +75,6 @@ func serveLive(w http.ResponseWriter, r *http.Request, upstream *url.URL, body [
 		response, err = forward(r, upstream, body)
 	}
 	if err != nil {
-		pending.done()
 		w.WriteHeader(http.StatusBadGateway)
 		return
 	}
@@ -93,14 +101,9 @@ func serveLive(w http.ResponseWriter, r *http.Request, upstream *url.URL, body [
 			break
 		}
 	}
-	usage := capture.usage()
+	usage = capture.usage()
 	meter(send, usage)
-	go func() {
-		defer pending.done()
-		if plan != nil {
-			plan.Complete(usage, time.Now())
-		}
-	}()
+	accepted = response.StatusCode >= 200 && response.StatusCode < 300
 }
 
 func forward(r *http.Request, upstream *url.URL, body []byte) (*http.Response, error) {

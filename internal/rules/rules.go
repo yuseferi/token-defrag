@@ -71,7 +71,9 @@ func (c Config) recoveryDir() string {
 type RecoveryFile struct {
 	// Path is relative to Config.RecoveryDir.
 	Path string
-	Data []byte
+	// A nil Data means a replay needs the existing file.
+	Data   []byte
+	toolID string
 }
 
 // DefaultConfig is deliberately conservative about history edits.
@@ -85,6 +87,7 @@ func DefaultConfig() Config {
 type rewrite struct {
 	Hash, Text, Rule string
 	OriginalTokens   int64
+	RecoveryPath     string `json:",omitempty"`
 	// quick is a fast in-process fingerprint of the original (maphash plus
 	// length), so replays need not rehash it with SHA-256 or keep its text.
 	quick uint64
@@ -177,9 +180,6 @@ type Plan struct {
 	Applied []AppliedRewrite
 	// Prune describes the old-turn summary in this plan, new or replayed.
 	Prune *PruneInfo
-	// Created lists the tool results this plan rewrote for the first time, so
-	// a rejected plan forgets those and nothing a concurrent request made.
-	Created []string
 }
 
 // AppliedRewrite is one tool result's replacement text.
@@ -251,6 +251,7 @@ func ApplyRequest(session *Session, request Request, cfg Config) Plan {
 	if storedPruneMatches && !alreadyPruned {
 		stored := session.Prunes[len(session.Prunes)-1]
 		plan.Changes = visibleRewrites(plan.Changes, request.Messages, stored.Boundary)
+		plan.keepVisibleRecovery(request.Messages[stored.Boundary:])
 		stripEnd := stored.Boundary + stored.KeptMessages - 2
 		plan.Messages = appendPrune(plan.Messages, stored.Boundary, stored.Summary, request.StripThinking, stripEnd)
 		plan.Prune = &PruneInfo{Boundary: stored.Boundary, Summary: stored.Summary, StripEnd: stripEnd}
@@ -280,10 +281,10 @@ func ApplyRequest(session *Session, request Request, cfg Config) Plan {
 			if originalPlan.newPrune(session, request, cfg, cold, unpruned, storedPruneMatches) {
 				latest := session.Prunes[len(session.Prunes)-1]
 				plan.Changes = visibleRewrites(plan.Changes, request.Messages, latest.Boundary)
+				plan.keepVisibleRecovery(request.Messages[latest.Boundary:])
 				plan.ReplaySaved = plan.TotalSaved()
 				plan.Changes = append(plan.Changes, originalPlan.Changes...)
 				plan.Recovery = append(plan.Recovery, originalPlan.Recovery...)
-				plan.Created = append(plan.Created, originalPlan.Created...)
 				plan.Messages = appendPrune(replayMessages, latest.Boundary, latest.Summary, request.StripThinking, len(request.Messages))
 				plan.Prune = &PruneInfo{Boundary: latest.Boundary, Summary: latest.Summary, StripEnd: len(request.Messages)}
 				plan.NewPrune = true
@@ -297,6 +298,10 @@ func ApplyRequest(session *Session, request Request, cfg Config) Plan {
 		}
 	}
 
+	if cfg.CollectRecovery && plan.Prune != nil {
+		stored := session.Prunes[len(session.Prunes)-1]
+		plan.Recovery = append(plan.Recovery, RecoveryFile{Path: historyPath(stored.PrefixHash)})
+	}
 	if request.ReplayOnly {
 		plan.SavedTokens = plan.TotalSaved()
 		plan.validatePairing()
@@ -343,6 +348,9 @@ func (p *Plan) applyStoredRewrites(session *Session) {
 			setContent(&p.Messages[mi].Content[bi], replacementContent(block, stored.Text))
 			p.Messages[mi].Edited = true
 			p.Applied = append(p.Applied, AppliedRewrite{ToolID: id, Text: stored.Text})
+			if stored.RecoveryPath != "" {
+				p.Recovery = append(p.Recovery, RecoveryFile{Path: stored.RecoveryPath, toolID: id})
+			}
 			if stored.OriginalTokens == 0 {
 				stored.OriginalTokens = tokens(text)
 				session.Rewrites[id] = stored
@@ -350,6 +358,20 @@ func (p *Plan) applyStoredRewrites(session *Session) {
 			p.Changes = append(p.Changes, stored.changes(id, false, false)...)
 		}
 	}
+}
+
+func (p *Plan) keepVisibleRecovery(messages []transcript.Message) {
+	if len(p.Recovery) == 0 {
+		return
+	}
+	visible := visibleToolResults(messages)
+	kept := p.Recovery[:0]
+	for _, file := range p.Recovery {
+		if visible[file.toolID] {
+			kept = append(kept, file)
+		}
+	}
+	p.Recovery = kept
 }
 
 func visibleRewrites(changes []Change, messages []transcript.Message, boundary int) []Change {
@@ -423,7 +445,7 @@ func (p *Plan) newPrune(session *Session, request Request, cfg Config, cold bool
 			line, _ := json.Marshal(message)
 			history.Write(append(line, '\n'))
 		}
-		p.Recovery = append(p.Recovery, RecoveryFile{Path: "history/" + digest[:16] + ".jsonl", Data: history.Bytes()})
+		p.Recovery = append(p.Recovery, RecoveryFile{Path: historyPath(digest), Data: history.Bytes()})
 	}
 	session.startRecall(p.Messages, boundary, summary)
 	session.Prunes = []prune{{PrefixHash: digest, SuffixHash: fingerprintMessages(p.Messages[boundary:]), Summary: summary, Boundary: boundary, KeptMessages: len(p.Messages) - boundary + 2, DroppedTokens: dropped}}
@@ -544,10 +566,12 @@ func (p *Plan) addHistoryBatch(session *Session, cfg Config, request Request) {
 		return
 	}
 	for _, item := range candidates {
+		var recoveryPath string
 		if item.rule == LargeOutputs {
-			p.recover(cfg, item.original, item.original)
+			recoveryPath = p.recover(cfg, item.original, item.original)
 		}
-		p.replaceResult(session, item.mi, item.bi, item.original, item.text, item.rule, false)
+		parts := []part{{Rule: item.rule, Tokens: tokens(item.original) - tokens(item.text)}}
+		p.replaceParts(session, item.mi, item.bi, item.original, item.text, parts, false, recoveryPath)
 	}
 }
 
@@ -589,13 +613,14 @@ func (p *Plan) considerTrim(session *Session, mi, bi int, fresh bool, cfg Config
 		return
 	}
 	replacement, parts := original, []part(nil)
+	var recoveryPath string
 	if fresh && cfg.LosslessMinTokens > 0 {
 		replacement, parts = losslessRewrite(original, cfg.LosslessMinTokens, int64(cfg.LargeOutputTokens))
 	}
 	if tokens(replacement) > int64(cfg.LargeOutputTokens) {
 		trimmed := trimOutput(replacement, cfg, id)
 		if tokens(trimmed)*4 <= tokens(replacement)*3 {
-			p.recover(cfg, replacement, original)
+			recoveryPath = p.recover(cfg, replacement, original)
 			parts = append(parts, part{Rule: LargeOutputs, Tokens: tokens(replacement) - tokens(trimmed)})
 			replacement = trimmed
 		}
@@ -603,14 +628,10 @@ func (p *Plan) considerTrim(session *Session, mi, bi int, fresh bool, cfg Config
 	if len(parts) == 0 {
 		return
 	}
-	p.replaceParts(session, mi, bi, original, replacement, parts, fresh)
+	p.replaceParts(session, mi, bi, original, replacement, parts, fresh, recoveryPath)
 }
 
-func (p *Plan) replaceResult(session *Session, mi, bi int, original, replacement, rule string, fresh bool) {
-	p.replaceParts(session, mi, bi, original, replacement, []part{{Rule: rule, Tokens: tokens(original) - tokens(replacement)}}, fresh)
-}
-
-func (p *Plan) replaceParts(session *Session, mi, bi int, original, replacement string, parts []part, fresh bool) {
+func (p *Plan) replaceParts(session *Session, mi, bi int, original, replacement string, parts []part, fresh bool, recoveryPath string) {
 	id := stringField(p.Messages[mi].Content[bi], "tool_use_id")
 	if id == "" || replacement == "" || tokens(replacement) >= tokens(original) {
 		return
@@ -619,13 +640,13 @@ func (p *Plan) replaceParts(session *Session, mi, bi int, original, replacement 
 	p.Messages[mi].Edited = true
 	p.Applied = append(p.Applied, AppliedRewrite{ToolID: id, Text: replacement})
 	stored := rewrite{Hash: hashText(original), Text: replacement, Rule: parts[len(parts)-1].Rule, OriginalTokens: tokens(original), quick: quickHash(original), textTokens: tokens(replacement)}
+	stored.RecoveryPath = recoveryPath
 	if len(parts) > 1 {
 		stored.Parts = parts
 	}
 	session.nextSeq++
 	stored.Seq = session.nextSeq
 	session.Rewrites[id] = stored
-	p.Created = append(p.Created, id)
 	p.Changes = append(p.Changes, stored.changes(id, fresh, true)...)
 	if !fresh {
 		p.HistoryEdit = true
@@ -742,11 +763,17 @@ func withoutThinking(message transcript.Message) transcript.Message {
 
 // recover records the original of a trim, named by the digest of the text the
 // trim was computed from, which is the name its stub points at.
-func (p *Plan) recover(cfg Config, trimmedFrom, original string) {
+func (p *Plan) recover(cfg Config, trimmedFrom, original string) string {
 	if !cfg.CollectRecovery {
-		return
+		return ""
 	}
-	p.Recovery = append(p.Recovery, RecoveryFile{Path: "condensed/" + trimDigest(trimmedFrom) + ".txt", Data: []byte(original)})
+	path := "condensed/" + trimDigest(trimmedFrom) + ".txt"
+	p.Recovery = append(p.Recovery, RecoveryFile{Path: path, Data: []byte(original)})
+	return path
+}
+
+func historyPath(digest string) string {
+	return "history/" + digest[:16] + ".jsonl"
 }
 
 var quickSeed = maphash.MakeSeed()

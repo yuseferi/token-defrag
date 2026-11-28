@@ -115,6 +115,7 @@ type Engine struct {
 type conversation struct {
 	mu       sync.Mutex
 	lastUsed time.Time
+	active   int // live plans and waiters; guarded by Engine.mu
 	state    *rules.Session
 	// lastSaved is the previous plan's reduction, for agents whose usage is
 	// not visible to the engine.
@@ -162,16 +163,19 @@ func (e *Engine) evictLocked(now time.Time) {
 		return
 	}
 	for key, conv := range e.sessions {
-		if now.Sub(conv.lastUsed) > maxIdle {
+		if conv.active == 0 && now.Sub(conv.lastUsed) > maxIdle {
 			delete(e.sessions, key)
 		}
 	}
 	for len(e.sessions) >= maxConversations {
 		oldest, oldestAt := "", now
 		for key, conv := range e.sessions {
-			if conv.lastUsed.Before(oldestAt) || oldest == "" {
+			if conv.active == 0 && (conv.lastUsed.Before(oldestAt) || oldest == "") {
 				oldest, oldestAt = key, conv.lastUsed
 			}
+		}
+		if oldest == "" {
+			break
 		}
 		delete(e.sessions, oldest)
 	}
@@ -201,7 +205,7 @@ func NewLive(prices *pricing.Table, config rules.Config) *Engine {
 // request, when nothing changed, the model's cache economics are unknown, the
 // result fails validation, or recovery files cannot be written.
 func (p *Pending) Rewritten() ([]transcript.Message, bool) {
-	if p == nil || !p.live || p.conv == nil || len(p.plan.Changes) == 0 {
+	if p == nil || !p.locked || p.abandoned || len(p.plan.Changes) == 0 {
 		return nil, false
 	}
 	if p.conv.level >= 2 {
@@ -240,6 +244,17 @@ func (e *Engine) storeRecovery(file rules.RecoveryFile) error {
 		return os.ErrInvalid
 	}
 	target := filepath.Join(e.home, filepath.FromSlash(file.Path))
+	if file.Data == nil {
+		info, err := os.Lstat(target)
+		if err != nil {
+			return err
+		}
+		if !info.Mode().IsRegular() {
+			return os.ErrInvalid
+		}
+		now := time.Now()
+		return os.Chtimes(target, now, now)
+	}
 	if err := os.MkdirAll(filepath.Dir(target), 0o700); err != nil {
 		return err
 	}
@@ -252,36 +267,34 @@ func (e *Engine) storeRecovery(file rules.RecoveryFile) error {
 // conversation: to replay-only when the plan created something new, and off
 // when only already-accepted rewrites were replayed.
 func (p *Pending) Rejected() {
-	if p == nil || p.conv == nil {
+	if p == nil || !p.locked {
 		return
 	}
 	created := p.plan.NewPrune
 	for _, change := range p.plan.Changes {
 		created = created || change.Created
 	}
-	p.conv.mu.Lock()
-	p.conv.state.Rollback(p.mark, p.plan.Created)
+	p.Abandon()
 	if created {
 		p.conv.level = max(p.conv.level, 1)
 	} else {
 		p.conv.level = 2
 	}
 	p.engine.saveLocked(p.conv, true)
-	p.conv.mu.Unlock()
-	p.plan = rules.Plan{}
-	p.record.Live, p.record.Fallback = false, true
+	p.record.Fallback = true
 }
 
 // Abandon forgets what a plan created when its rewrite was not sent, so the
 // conversation's frozen state only ever holds what the model has seen.
 func (p *Pending) Abandon() {
-	if p == nil || p.conv == nil || !p.live {
+	if p == nil || !p.locked || p.abandoned {
 		return
 	}
-	p.conv.mu.Lock()
-	p.conv.state.Rollback(p.mark, p.plan.Created)
-	p.conv.mu.Unlock()
+	p.state.Rollback(p.mark)
+	p.abandoned = true
 	p.plan = rules.Plan{}
+	p.record.Live, p.record.NewPrune, p.record.Edit = false, false, false
+	p.record.Rules, p.record.Saved = nil, 0
 }
 
 // OnRecord registers a callback for every written record, for example a
@@ -296,14 +309,17 @@ func (e *Engine) LedgerPath() string { return e.ledger }
 
 // Pending is a planned request awaiting its recorded usage.
 type Pending struct {
-	engine *Engine
-	conv   *conversation
-	seq    uint64
-	model  string
-	live   bool
-	mark   rules.Mark
-	plan   rules.Plan
-	record Record
+	engine    *Engine
+	conv      *conversation
+	seq       uint64
+	model     string
+	live      bool
+	locked    bool
+	abandoned bool
+	state     *rules.Session
+	mark      rules.Mark
+	plan      rules.Plan
+	record    Record
 }
 
 // PlanRequest is one request to plan.
@@ -327,7 +343,8 @@ func (e *Engine) Plan(agent, hint, model string, messages []transcript.Message, 
 }
 
 // PlanRequest runs the rules on one request. Nothing it does touches the
-// request: the caller decides whether to send the plan.
+// request: the caller decides whether to send the plan. A live plan reserves
+// the conversation until Complete is called, even on cancellation or failure.
 func (e *Engine) PlanRequest(r PlanRequest) (pending *Pending) {
 	start := time.Now()
 	messages := r.Messages
@@ -335,6 +352,12 @@ func (e *Engine) PlanRequest(r PlanRequest) (pending *Pending) {
 	pending = &Pending{engine: e, model: r.Model, live: r.Live && e.live, record: record}
 	defer func() {
 		if recovered := recover(); recovered != nil {
+			if pending.locked {
+				if pending.state != nil {
+					pending.Abandon()
+				}
+				pending.release()
+			}
 			pending.record.Error = "plan_panic"
 			pending.conv = nil
 		}
@@ -354,9 +377,17 @@ func (e *Engine) PlanRequest(r PlanRequest) (pending *Pending) {
 		e.sessions[key] = conv
 	}
 	conv.lastUsed = start
+	if pending.live {
+		conv.active++
+	}
 	e.mu.Unlock()
 	conv.mu.Lock()
-	defer conv.mu.Unlock()
+	pending.conv = conv
+	if pending.live {
+		pending.locked = true
+	} else {
+		defer conv.mu.Unlock()
+	}
 	// Frozen state describes what the model has seen, so shadow mode's
 	// would-be rewrites and live mode's sent ones never share it.
 	if conv.state == nil || conv.live != pending.live {
@@ -384,28 +415,43 @@ func (e *Engine) PlanRequest(r PlanRequest) (pending *Pending) {
 		defer func() { state.LastRequest = start }()
 	}
 	pending.mark = state.Mark()
+	pending.state = state
 	pending.plan = rules.ApplyRequest(state, rules.Request{Messages: messages, ContextTokens: context,
 		At: start, CacheTTL: time.Hour, WriteMultiplier: writeMultiplier, ReadMultiplier: readMultiplier, Enforced: true,
 		StripThinking: pending.live, ReplayOnly: pending.live && conv.level >= 1}, e.config)
-	pending.conv = conv
 	pending.record.Rules = map[string]int64{}
 	for _, change := range pending.plan.Changes {
 		pending.record.Rules[change.Rule] += change.Tokens
 	}
 	pending.record.Saved = pending.plan.SavedTokens
-	conv.lastSaved = pending.plan.SavedTokens
+	if !pending.live {
+		conv.lastSaved = pending.plan.SavedTokens
+		pending.recordRecall()
+	}
 	conv.planned++
 	pending.seq = conv.planned
-	if hits, misses := state.Recall(); hits+misses > conv.reportedHits+conv.reportedMisses {
-		pending.record.Recall = &struct{ Hits, Misses int }{hits - conv.reportedHits, misses - conv.reportedMisses}
-		conv.reportedHits, conv.reportedMisses = hits, misses
-	}
 	pending.record.NewPrune = pending.plan.NewPrune
 	pending.record.Edit = pending.plan.HistoryEdit
 	if len(pending.plan.Skipped) > 0 {
 		pending.record.Skipped = pending.plan.Skipped
 	}
 	return pending
+}
+
+func (p *Pending) recordRecall() {
+	conv := p.conv
+	if hits, misses := p.state.Recall(); hits+misses > conv.reportedHits+conv.reportedMisses {
+		p.record.Recall = &struct{ Hits, Misses int }{hits - conv.reportedHits, misses - conv.reportedMisses}
+		conv.reportedHits, conv.reportedMisses = hits, misses
+	}
+}
+
+func (p *Pending) release() {
+	p.conv.mu.Unlock()
+	p.engine.mu.Lock()
+	p.conv.active--
+	p.engine.mu.Unlock()
+	p.locked = false
 }
 
 // Complete prices the request with the usage the API reported and appends the
@@ -420,11 +466,24 @@ func (p *Pending) Complete(usage *pricing.Usage, at time.Time) {
 		}
 		p.engine.append(p.record)
 	}()
+	if p.locked {
+		defer p.release()
+		if !p.record.Live {
+			p.Abandon()
+		}
+	}
 	if usage == nil || p.conv == nil {
+		if p.locked && p.record.Live {
+			p.recordRecall()
+			p.engine.saveLocked(p.conv, p.plan.NewPrune)
+		}
 		return
 	}
-	p.conv.mu.Lock()
-	state := p.conv.state
+	if !p.locked {
+		p.conv.mu.Lock()
+		defer p.conv.mu.Unlock()
+	}
+	state := p.state
 	if state.FloorTokens == 0 {
 		state.FloorTokens = usage.PromptTokens()
 	}
@@ -444,14 +503,16 @@ func (p *Pending) Complete(usage *pricing.Usage, at time.Time) {
 	} else {
 		after = estimate.Counterfactual(*usage, p.plan, state.FloorTokens)
 	}
-	if p.seq >= p.conv.applied {
+	if state == p.conv.state && p.seq >= p.conv.applied {
 		state.PreviousPrompt = after.PromptTokens()
 		state.LastRequest = at
 		p.conv.applied = p.seq
 		p.conv.lastOriginal = original
 	}
-	p.engine.saveLocked(p.conv, false)
-	p.conv.mu.Unlock()
+	if p.locked {
+		p.recordRecall()
+		p.engine.saveLocked(p.conv, p.plan.NewPrune)
+	}
 	p.record.Usage, p.record.After = usage, &after
 	p.record.Baseline = baseline
 	reference := *usage

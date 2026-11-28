@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -71,6 +72,64 @@ func TestPlanFailsOpenOnOddShapes(t *testing.T) {
 	}
 	var nilPending *Pending
 	nilPending.Complete(nil, time.Now())
+}
+
+func TestLivePlansWaitForThePreviousRequestOutcome(t *testing.T) {
+	t.Setenv("TOKENDEFRAG_HOME", t.TempDir())
+	engine := NewLive(testPrices(t), rules.DefaultConfig())
+	request := PlanRequest{
+		Agent: "claude", Hint: "session", Model: "claude-test", Live: true,
+		Messages: []transcript.Message{
+			{Role: "user", Content: []transcript.Block{{"type": "text", "text": "build"}}},
+			{Role: "assistant", Content: []transcript.Block{{"type": "tool_use", "id": "t1", "name": "Bash", "input": map[string]any{"command": "build"}}}},
+			{Role: "user", Content: []transcript.Block{{"type": "tool_result", "tool_use_id": "t1", "content": strings.Repeat("synthetic build detail\n", 3000)}}},
+		},
+	}
+	first := engine.PlanRequest(request)
+	t.Cleanup(func() {
+		if first.locked {
+			first.Abandon()
+			first.Complete(nil, time.Now())
+		}
+	})
+	if _, rewritten := first.Rewritten(); !rewritten {
+		t.Fatal("fixture did not rewrite")
+	}
+
+	next := make(chan *Pending, 1)
+	go func() { next <- engine.PlanRequest(request) }()
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		engine.mu.Lock()
+		active := first.conv.active
+		engine.mu.Unlock()
+		if active == 2 {
+			break
+		}
+		select {
+		case pending := <-next:
+			pending.Complete(nil, time.Now())
+			t.Fatal("second request planned before the first request resolved")
+		default:
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("second request did not reach the conversation")
+		}
+		runtime.Gosched()
+	}
+
+	first.Rejected()
+	first.Complete(&pricing.Usage{Input: 100}, time.Now())
+	select {
+	case second := <-next:
+		_, rewritten := second.Rewritten()
+		second.Complete(nil, time.Now())
+		if rewritten {
+			t.Fatal("second request tried the rejected rewrite")
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("second request did not proceed after rejection")
+	}
 }
 
 func hookMessages(turns int) []map[string]any {

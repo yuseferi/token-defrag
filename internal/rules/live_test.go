@@ -72,9 +72,24 @@ func TestRollbackForgetsOnlyWhatThePlanCreated(t *testing.T) {
 	if len(session.Rewrites) != 2 {
 		t.Fatalf("expected a second rewrite, have %d", len(session.Rewrites))
 	}
-	session.Rollback(mark, []string{"call2"})
+	session.Rollback(mark)
 	if _, kept := session.Rewrites["call1"]; !kept || len(session.Rewrites) != 1 {
 		t.Fatalf("rollback must keep earlier rewrites and drop later ones: %v", session.Rewrites)
+	}
+}
+
+func TestRollbackRestoresReplacedSummary(t *testing.T) {
+	session := &Session{
+		Prunes: []prune{{Summary: "accepted"}},
+		recall: &recall{hits: 2, watermark: 5},
+	}
+	mark := session.Mark()
+	session.recall.watermark++
+	session.Prunes = []prune{{Summary: "rejected"}}
+	session.recall = &recall{hits: 3, watermark: 10}
+	session.Rollback(mark)
+	if session.Prunes[0].Summary != "accepted" || session.recall.hits != 2 || session.recall.watermark != 5 {
+		t.Fatal("rollback must restore the accepted summary and its recall state")
 	}
 }
 

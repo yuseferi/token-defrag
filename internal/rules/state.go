@@ -7,7 +7,7 @@ import (
 )
 
 // stateVersion changes when the saved form stops being readable.
-const stateVersion = 1
+const stateVersion = 2
 
 type savedSession struct {
 	Version        int                `json:"v"`
@@ -48,24 +48,29 @@ func RestoreSession(data []byte) (*Session, error) {
 type Mark struct {
 	seq    uint64
 	prunes []prune
+	recall *recall
 }
 
 // Mark captures the current frozen state.
 func (s *Session) Mark() Mark {
-	return Mark{seq: s.nextSeq, prunes: append([]prune(nil), s.Prunes...)}
+	mark := Mark{seq: s.nextSeq, prunes: s.Prunes}
+	if s.recall != nil {
+		previous := *s.recall
+		mark.recall = &previous
+	}
+	return mark
 }
 
-// Rollback forgets what a plan created: the listed rewrites, made since the
-// mark, and any summary added since it. Rewrites made by concurrent requests
-// in the same conversation are left alone.
-func (s *Session) Rollback(mark Mark, created []string) {
-	for _, id := range created {
-		if stored, ok := s.Rewrites[id]; ok && stored.Seq > mark.seq {
-			delete(s.Rewrites, id)
+// Rollback undoes a plan made while the caller has exclusive access to the session.
+func (s *Session) Rollback(mark Mark) {
+	if s.nextSeq != mark.seq {
+		for id, stored := range s.Rewrites {
+			if stored.Seq > mark.seq {
+				delete(s.Rewrites, id)
+			}
 		}
+		s.nextSeq = mark.seq
 	}
-	if len(s.Prunes) > len(mark.prunes) {
-		s.Prunes = mark.prunes
-		s.recall = nil
-	}
+	s.Prunes = mark.prunes
+	s.recall = mark.recall
 }

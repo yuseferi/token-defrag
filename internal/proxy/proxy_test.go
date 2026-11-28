@@ -513,6 +513,9 @@ func TestLiveSurvivesARestartWithTheSameRewrites(t *testing.T) {
 	_, _ = io.ReadAll(response.Body)
 	response.Body.Close()
 	first := (<-requests).body
+	if string(first) == body {
+		t.Fatal("fixture did not rewrite")
+	}
 	_ = server.Close()
 	// A new engine over the same home must replay the stored rewrite.
 	t.Setenv("TOKENDEFRAG_HOME", home)
@@ -527,6 +530,24 @@ func TestLiveSurvivesARestartWithTheSameRewrites(t *testing.T) {
 	response.Body.Close()
 	if second := (<-requests).body; string(second) != string(first) {
 		t.Fatal("a restarted proxy sent different bytes for the same conversation")
+	}
+
+	files, err := filepath.Glob(filepath.Join(home, "condensed", "*.txt"))
+	if err != nil || len(files) != 1 {
+		t.Fatalf("expected one recovery file: %v, %v", files, err)
+	}
+	expired := time.Now().Add(-31 * 24 * time.Hour)
+	if err := os.Chtimes(files[0], expired, expired); err != nil {
+		t.Fatal(err)
+	}
+	if removed := shadow.Retain(home, 30*24*time.Hour); removed != 1 {
+		t.Fatalf("expired recovery files removed: %d", removed)
+	}
+	response = post(t, restarted.URL, body, nil)
+	_, _ = io.ReadAll(response.Body)
+	response.Body.Close()
+	if got := (<-requests).body; string(got) != body {
+		t.Fatal("replay with missing recovery must send the original request")
 	}
 }
 
