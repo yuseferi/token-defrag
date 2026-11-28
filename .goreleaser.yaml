@@ -1,5 +1,6 @@
-# Release builds: `git tag v0.1.0 && git push --tags` runs this through
-# .github/workflows/release.yml. Test locally with `goreleaser release --snapshot --clean`.
+# Run by .github/workflows/release.yml after CI passes on main, when the
+# Conventional Commits since the last tag call for a release. Test locally with
+# `goreleaser release --snapshot --clean`.
 version: 2
 
 project_name: tokendefrag
@@ -7,7 +8,7 @@ project_name: tokendefrag
 before:
   hooks:
     - go mod tidy
-    - go test ./...
+    - go test -short ./...
 
 builds:
   - id: tokendefrag
@@ -35,13 +36,31 @@ checksum:
   algorithm: sha256
 
 changelog:
-  use: github-native
+  use: git
+  sort: asc
+  filters:
+    exclude:
+      - '^(docs|test|ci|chore|build|style|refactor)(\(.*\))?:'
+      - '^Merge '
+  groups:
+    - title: Breaking changes
+      regexp: '^[a-z]+(\(.*\))?!:'
+      order: 0
+    - title: Features
+      regexp: '^feat(\(.*\))?:'
+      order: 1
+    - title: Fixes
+      regexp: '^fix(\(.*\))?:'
+      order: 2
+    - title: Performance
+      regexp: '^perf(\(.*\))?:'
+      order: 3
 
 release:
   github:
     owner: yuseferi
     name: token-defrag
-  draft: true
+  draft: false
 
 homebrew_casks:
   - name: tokendefrag

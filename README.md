@@ -6,6 +6,7 @@
 TokenDefrag shows how much of that you could cut, and measures it live without changing a thing.
 
 [![CI](https://github.com/yuseferi/token-defrag/actions/workflows/ci.yml/badge.svg)](https://github.com/yuseferi/token-defrag/actions/workflows/ci.yml)
+[![Release](https://img.shields.io/github/v/release/yuseferi/token-defrag?color=69e5bd)](https://github.com/yuseferi/token-defrag/releases)
 [![Go version](https://img.shields.io/github/go-mod/go-version/yuseferi/token-defrag)](go.mod)
 [![License: MIT](https://img.shields.io/badge/license-MIT-69e5bd)](LICENSE)
 [![Status](https://img.shields.io/badge/status-shadow_mode-6bb5ff)](#roadmap)

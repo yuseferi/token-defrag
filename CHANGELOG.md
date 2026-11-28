@@ -2,7 +2,9 @@
 
 All notable changes to TokenDefrag are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
-[Semantic Versioning](https://semver.org/).
+[Semantic Versioning](https://semver.org/). Versions are released automatically
+from Conventional Commit messages; each release's notes are on the
+[Releases page](https://github.com/yuseferi/token-defrag/releases).
 
 ## Unreleased
 
@@ -36,7 +38,9 @@ All notable changes to TokenDefrag are documented here. The format follows
   Anthropic-compatible backend (for example Ollama) for free, pricing every
   sent request as `MODEL` with simulated prompt caching.
 - Request validation for condensed conversations (tool-call pairing, shape).
-- GoReleaser releases with checksums, a Homebrew cask, and a checksum-verifying
+- Automatic semantic releases: after CI passes on `main`, Conventional Commit
+  messages decide the next version, and GoReleaser publishes binaries,
+  checksums, grouped release notes, and the Homebrew cask. A checksum-verifying
   install script.
 - Logo, concept illustrations, and a social preview image.
 

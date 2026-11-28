@@ -1,28 +1,71 @@
 name: Release
 
+# Releases are automatic: after CI passes on main, the Conventional Commit
+# messages since the last tag decide the next version (scripts/next-version.sh).
+# feat -> minor, fix/perf -> patch, breaking -> major (minor while 0.x); other
+# commit types release nothing. GoReleaser then builds the binaries, writes
+# the release notes, and updates the Homebrew cask.
+
 on:
-  push:
-    tags: ['v*.*.*']
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Release this exact version (for example v0.3.0) instead of the computed one
+        required: false
 
 permissions:
   contents: write
 
+concurrency:
+  group: release
+  cancel-in-progress: false
+
 jobs:
   release:
+    if: github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
         with:
+          ref: ${{ github.event.workflow_run.head_sha || github.sha }}
           fetch-depth: 0
+      - name: Work out the next version
+        id: version
+        env:
+          REQUESTED: ${{ github.event.inputs.version }}
+        run: |
+          version="${REQUESTED:-$(./scripts/next-version.sh)}"
+          if [ -z "$version" ]; then
+            echo "No feat, fix, perf, or breaking commits since the last release; nothing to release."
+          elif git rev-parse -q --verify "refs/tags/$version" >/dev/null; then
+            echo "$version already exists; nothing to release."
+            version=""
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+      - name: Tag
+        if: steps.version.outputs.version != ''
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git tag -a "$VERSION" -m "TokenDefrag $VERSION"
+          git push origin "$VERSION"
       - uses: actions/setup-go@v6
+        if: steps.version.outputs.version != ''
         with:
           go-version-file: go.mod
       - uses: goreleaser/goreleaser-action@v6
+        if: steps.version.outputs.version != ''
         with:
           version: '~> v2'
           args: release --clean
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          # A token with write access to yuseferi/homebrew-tap. Without it the
-          # release still publishes; only the Homebrew cask update fails.
+          # Fine-grained token with Contents read/write on yuseferi/homebrew-tap.
+          # Without it the release still publishes; only the cask update is skipped.
           HOMEBREW_TAP_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}

@@ -82,6 +82,29 @@ terminal image is real CLI output on the synthetic corpus; the chart reads
   OpenCode (`XDG_CONFIG_HOME`, `XDG_DATA_HOME`, `--standalone`, a custom
   `anthropic-compatible` provider) at a local mock server.
 
+## Commits and releases
+
+Releases are automatic. Pull requests are squash-merged, so the **pull request
+title** becomes the commit message on `main`, and it must follow
+[Conventional Commits](https://www.conventionalcommits.org/) (a check enforces
+it):
+
+| Title starts with | Release |
+|---|---|
+| `feat:` or `feat(scope):` | minor version (`v0.1.0` to `v0.2.0`) |
+| `fix:` or `perf:` | patch version (`v0.1.0` to `v0.1.1`) |
+| `type!:` or a `BREAKING CHANGE:` footer | major version; minor while below 1.0 |
+| `docs:`, `test:`, `ci:`, `chore:`, `refactor:`, `build:` | no release |
+
+After CI passes on `main`, `.github/workflows/release.yml` computes the next
+version with `scripts/next-version.sh` (run it locally to preview), tags it, and
+runs GoReleaser: static binaries for macOS and Linux, `SHA256SUMS`, release notes
+grouped by type, and the Homebrew cask in `yuseferi/homebrew-tap`. A maintainer
+can also run the workflow by hand with an explicit version.
+
+Add user-visible changes to `CHANGELOG.md` under "Unreleased" in the same pull
+request.
+
 ## Scope and safety
 
 Changes that initiate model requests, route credentials, or modify live agent
