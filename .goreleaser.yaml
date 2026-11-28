@@ -52,7 +52,9 @@ homebrew_casks:
       owner: yuseferi
       name: homebrew-tap
       token: "{{ .Env.HOMEBREW_TAP_TOKEN }}"
-    skip_upload: auto
+    # Without the tap token the cask is only written to dist/, and the rest of
+    # the release still publishes.
+    skip_upload: '{{ if eq (envOrDefault "HOMEBREW_TAP_TOKEN" "") "" }}true{{ else }}auto{{ end }}'
     hooks:
       post:
         # The binary is not notarized; this keeps macOS from refusing to run it.
