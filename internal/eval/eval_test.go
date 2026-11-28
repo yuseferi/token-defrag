@@ -2,14 +2,17 @@ package eval
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"io"
+	"math"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/yuseferi/token-defrag/internal/pricing"
+	"github.com/yuseferi/token-defrag/internal/shadow"
 )
 
 func prices(t *testing.T) *pricing.Table {
@@ -35,8 +38,9 @@ func TestMockEvalRunsBothVariantsAndRewritesOnlyTheTreatment(t *testing.T) {
 	}
 	defer api.Close()
 	out := t.TempDir()
+	table := prices(t)
 	results, err := Execute(context.Background(), Options{Tasks: tasks, Agent: ScriptedAgent{}, Upstream: api.URL,
-		Prices: prices(t), Attempts: 1, Out: out, Mock: api})
+		Prices: table, Attempts: 1, Out: out, Mock: api})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -44,6 +48,7 @@ func TestMockEvalRunsBothVariantsAndRewritesOnlyTheTreatment(t *testing.T) {
 		t.Fatalf("expected 6 runs, got %d", len(results.Runs))
 	}
 	costs := map[string]map[string]Run{}
+	var totalObserved float64
 	for _, run := range results.Runs {
 		if !run.Passed || run.Error != "" {
 			t.Fatalf("%s/%s failed: %s", run.Task, run.Variant, run.Error)
@@ -51,10 +56,19 @@ func TestMockEvalRunsBothVariantsAndRewritesOnlyTheTreatment(t *testing.T) {
 		if run.Variant == Baseline && run.Rewritten != 0 {
 			t.Fatalf("baseline %s was rewritten", run.Task)
 		}
+		ledger := filepath.Join(out, "runs", run.Task, run.Variant+"-1", "home", "stats", "ledger.jsonl")
+		observed := priceLedgerUsage(t, table, ledger)
+		if math.Abs(run.CostUSD-observed) > 1e-9 {
+			t.Errorf("%s/%s cost = %.6f, want observed cost %.6f", run.Task, run.Variant, run.CostUSD, observed)
+		}
+		totalObserved += observed
 		if costs[run.Task] == nil {
 			costs[run.Task] = map[string]Run{}
 		}
 		costs[run.Task][run.Variant] = run
+	}
+	if math.Abs(results.Spent-totalObserved) > 1e-9 {
+		t.Errorf("budget spent = %.6f, want observed cost %.6f", results.Spent, totalObserved)
 	}
 	for _, task := range []string{"noisy-build", "json-report"} {
 		base, td := costs[task][Baseline], costs[task][TokenDefrag]
@@ -73,6 +87,33 @@ func TestMockEvalRunsBothVariantsAndRewritesOnlyTheTreatment(t *testing.T) {
 	var report strings.Builder
 	if err := WriteMarkdown(&report, results, true); err != nil || !strings.Contains(report.String(), "| **All** |") {
 		t.Fatalf("report: %v\n%s", err, report.String())
+	}
+}
+
+func priceLedgerUsage(t *testing.T, table *pricing.Table, path string) float64 {
+	t.Helper()
+	file, err := os.Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer file.Close()
+	decoder := json.NewDecoder(file)
+	var total float64
+	for {
+		var record shadow.Record
+		if err := decoder.Decode(&record); err == io.EOF {
+			return total
+		} else if err != nil {
+			t.Fatal(err)
+		}
+		if record.Usage == nil {
+			continue
+		}
+		cost, known := table.Price(record.Model, *record.Usage)
+		if !known {
+			t.Fatalf("no price for model %q", record.Model)
+		}
+		total += cost.Total()
 	}
 }
 

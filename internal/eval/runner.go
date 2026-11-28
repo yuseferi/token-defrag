@@ -147,7 +147,7 @@ func Execute(ctx context.Context, options Options) (Results, error) {
 						unpriced = true
 						return
 					}
-					spent += record.BeforeUSD
+					spent += observedCost(record)
 				})
 				fmt.Fprintf(options.Log, "%-18s %-12s #%d  passed=%-5t cost=$%.4f requests=%d rewritten=%d\n",
 					task.Name, variant, attempt, run.Passed, run.CostUSD, run.Requests, run.Rewritten)
@@ -281,6 +281,15 @@ func worstCase(prices *pricing.Table, body []byte) float64 {
 	return cost.Total()
 }
 
+// A live record prices the request that actually went upstream in AfterUSD.
+// For every other record, AfterUSD is the hypothetical cost.
+func observedCost(record shadow.Record) float64 {
+	if record.Live {
+		return record.AfterUSD
+	}
+	return record.BeforeUSD
+}
+
 func collect(run *Run, ledger string) {
 	file, err := os.Open(ledger)
 	if err != nil {
@@ -295,7 +304,7 @@ func collect(run *Run, ledger string) {
 			continue
 		}
 		run.Requests++
-		run.CostUSD += record.BeforeUSD
+		run.CostUSD += observedCost(record)
 		run.Prompt += record.Usage.PromptTokens()
 		run.CacheRead += record.Usage.CacheRead
 		run.Output += record.Usage.Output
