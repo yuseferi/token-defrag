@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -426,14 +427,15 @@ func TestModeFileDecidesWhetherRequestsAreCondensed(t *testing.T) {
 	api, requests := upstream(t, func(w http.ResponseWriter) {
 		_, _ = io.WriteString(w, `{"usage":{"input_tokens":3,"output_tokens":4}}`)
 	})
-	mode := shadow.ModeShadow
-	server, _ := startMode(t, api.URL, func() string { return mode })
+	var mode atomic.Value
+	mode.Store(shadow.ModeShadow)
+	server, _ := startMode(t, api.URL, func() string { return mode.Load().(string) })
 	body := liveBody(t)
 	for _, want := range []struct {
 		mode      string
 		condensed bool
 	}{{shadow.ModeShadow, false}, {shadow.ModeLive, true}, {shadow.ModeOff, false}} {
-		mode = want.mode
+		mode.Store(want.mode)
 		response := post(t, server.URL, body, nil)
 		_, _ = io.ReadAll(response.Body)
 		response.Body.Close()
