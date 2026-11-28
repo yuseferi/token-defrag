@@ -217,8 +217,8 @@ func runOpenCode(args []string, stdout io.Writer) error {
 	if err := os.WriteFile(target, []byte(source), 0o644); err != nil {
 		return err
 	}
-	fmt.Fprintf(stdout, "Installed the TokenDefrag OpenCode plugin (shadow mode) at %s\n", target)
-	fmt.Fprintln(stdout, "OpenCode loads it on its next reload. It never changes requests; see `tokendefrag stats`.")
+	fmt.Fprintf(stdout, "Installed the TokenDefrag OpenCode plugin at %s\n", target)
+	fmt.Fprintln(stdout, "OpenCode loads it on its next reload. Shadow mode is the default; `tokendefrag live on` enables rewriting.")
 	fmt.Fprintln(stdout, "If it does not load, add that directory to \"plugins\" in opencode.json.")
 	return nil
 }

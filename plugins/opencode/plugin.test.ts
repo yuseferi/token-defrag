@@ -1,6 +1,6 @@
 // Run with: TOKENDEFRAG_BIN=$PWD/bin/tokendefrag bun test plugins/opencode
 import { expect, test } from "bun:test"
-import { mkdtempSync, readFileSync, existsSync } from "node:fs"
+import { mkdtempSync, readFileSync, existsSync, readdirSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import plugin, { payload } from "./index.ts"
@@ -84,3 +84,96 @@ test("the engine payload carries no binary data", () => {
   expect(out).not.toContain("secret")
   expect(out).toContain('"text":"ok"')
 })
+
+test("live mode rewrites fresh text, preserves attachments, and replays after reload", async () => {
+  const home = mkdtempSync(join(tmpdir(), "tokendefrag-live-plugin-"))
+  process.env.TOKENDEFRAG_HOME = home
+  writeFileSync(join(home, "mode"), "live\n")
+
+  let hook: (event: any) => Promise<void>
+  const ctx = {
+    options: { binary },
+    session: { async hook(_name: string, callback: typeof hook) {
+      hook = callback
+      return { async dispose() {} }
+    } },
+  }
+  const original = Array.from({ length: 3000 }, (_, i) => `synthetic build output with context ${i}`).join("\n")
+  const metadata = { provider: { field: "kept" } }
+  const media = { type: "tool-result", id: "t2", name: "read", result: { type: "content", value: [{ type: "file", data: Buffer.from("image") }] } }
+  const messages = [
+    { role: "user", content: [{ type: "text", text: "Run the build" }] },
+    { role: "assistant", content: [
+      { type: "tool-call", id: "t1", name: "bash", input: {} },
+      { type: "tool-call", id: "t2", name: "read", input: {} },
+    ] },
+    { role: "tool", content: [
+      { type: "tool-result", id: "t1", name: "bash", providerMetadata: metadata, result: { type: "text", value: original } },
+      media,
+    ] },
+  ]
+  const event = { sessionID: "synthetic-live", model: { providerID: "test", id: "unpriced" }, messages }
+  const run = async (input: typeof event) => {
+    const cleanup = await plugin.setup(ctx as any)
+    try {
+      await hook!(input)
+      return input.messages
+    } finally {
+      await cleanup()
+    }
+  }
+
+  const cleanup = await plugin.setup(ctx as any)
+  try {
+    await hook!(event)
+    const rewritten = event.messages[2].content[0]
+    expect(rewritten.result?.value).toContain("TokenDefrag")
+    expect((rewritten.result?.value as string).length).toBeLessThan(original.length)
+    expect(rewritten.providerMetadata).toBe(metadata)
+    expect(event.messages[2].content[1]).toBe(media)
+    expect(event.messages[1]).toBe(messages[1])
+    expect(messages[2].content[0].result?.value).toBe(original)
+    const ledger = join(home, "stats", "ledger.jsonl")
+    for (let i = 0; i < 100 && !existsSync(ledger); i++) await Bun.sleep(10)
+    expect(readFileSync(ledger, "utf8")).toContain('"live":true')
+    expect(readFileSync(ledger, "utf8")).not.toContain(original.slice(0, 25))
+  } finally {
+    await cleanup()
+  }
+
+  // Once this tool result is history, only the stored rewrite can change it.
+  const later = [...messages, { role: "assistant", content: [{ type: "text", text: "Done" }] }, { role: "user", content: [{ type: "text", text: "Next" }] }]
+  const replay = { ...event, messages: later }
+  expect((await run(replay))[2].content[0]).toEqual(event.messages[2].content[0])
+  expect(await run({ ...replay, sessionID: "no-frozen-edits", messages: later })).toBe(later)
+
+  const recovery = join(home, "condensed")
+  for (const file of readdirSync(recovery)) await Bun.file(join(recovery, file)).delete()
+  expect(await run({ ...event, messages: later })).toBe(later)
+  writeFileSync(join(home, "mode"), "off\n")
+  expect(await run({ ...event, messages })).toBe(messages)
+})
+
+test("live mode leaves the request untouched when the engine stalls", async () => {
+  const home = mkdtempSync(join(tmpdir(), "tokendefrag-live-timeout-"))
+  process.env.TOKENDEFRAG_HOME = home
+  writeFileSync(join(home, "mode"), "live\n")
+  const stalled = join(home, "stalled-engine")
+  writeFileSync(stalled, "#!/bin/sh\nexec sleep 5\n", { mode: 0o700 })
+  let hook: (event: any) => Promise<void>
+  const cleanup = await plugin.setup({
+    options: { binary: stalled },
+    session: { async hook(_name, callback) {
+      hook = async (event) => { await callback(event) }
+      return { async dispose() {} }
+    } },
+  })
+  try {
+    const messages = longContext(1)
+    const event = { sessionID: "stall", model: { providerID: "test", id: "mock" }, messages }
+    await hook!(event)
+    expect(event.messages).toBe(messages)
+  } finally {
+    await cleanup()
+  }
+}, 2000)

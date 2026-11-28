@@ -236,8 +236,8 @@ func Read(file File) ([]Call, error) {
 		root := item.UUID
 		if len(chain) > 0 {
 			root = chain[0].UUID
-			// The first user turn plus system prompt identifies a request sequence,
-			// matching Lightfoot. Sidechain UUIDs are not a separate rewrite key.
+			// The first user turn plus system prompt identifies a request sequence.
+			// Sidechain UUIDs are not a separate rewrite key.
 		}
 		calls = append(calls, Call{
 			ID: item.Message.ID, Model: item.Message.Model, At: at, Root: root, ParentID: item.ParentUUID,

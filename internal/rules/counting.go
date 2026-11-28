@@ -116,7 +116,7 @@ func resultTokens(block transcript.Block) int64 {
 	return total
 }
 
-// imageTokens ports Lightfoot's approximate API image cost. Base64 length is
+// imageTokens approximates API image cost. Base64 length is
 // not a useful proxy: image cost is based on dimensions, capped at 12k tokens.
 func imageTokens(block map[string]any) int64 {
 	source, ok := block["source"].(map[string]any)

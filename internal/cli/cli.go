@@ -51,7 +51,7 @@ No model calls, no telemetry, nothing leaves this machine.
 Usage:
   tokendefrag estimate [flags]          offline estimate from past sessions
   tokendefrag claude [--live|--shadow] [claude args...]   run Claude Code through the local proxy
-  tokendefrag opencode install          install the OpenCode shadow plugin
+  tokendefrag opencode install          install or update the OpenCode V2 plugin
   tokendefrag opencode uninstall        remove it
   tokendefrag stats [--since 7d] [--json]
   tokendefrag live on | off             condense requests (experimental), or only measure
@@ -78,7 +78,7 @@ Estimate flags:
   --verbose          Add safety counters, cache-rebuild detail, and assumptions
   --json             Machine-readable full report
 
-Live mode (experimental) condenses requests for Claude Code; it is off until you enable it.
+Live mode (experimental) condenses requests for Claude Code and OpenCode; it is off until you enable it.
 `
 
 // Main runs a command and returns a process exit code.
@@ -142,9 +142,9 @@ func Main(args []string, stdout, stderr io.Writer) int {
 				fmt.Fprintln(stderr, "tokendefrag:", err)
 				return 1
 			}
-			fmt.Fprintln(stdout, "Live mode on (experimental). `tokendefrag claude` sessions now send condensed requests:")
-			fmt.Fprintln(stdout, "old turns become one summary and bulky output shrinks, at your next prompt and only when it pays")
-			fmt.Fprintln(stdout, "for its cache rebuild. Originals are kept in "+shadow.Home()+" for 30 days.")
+			fmt.Fprintln(stdout, "Live mode on (experimental): `tokendefrag claude` can condense old turns and tool output.")
+			fmt.Fprintln(stdout, "The updated OpenCode plugin can shorten fresh text tool results.")
+			fmt.Fprintln(stdout, "Recovery files are kept under "+shadow.Home()+".")
 			fmt.Fprintln(stdout, "`tokendefrag live off` returns to measuring only; `tokendefrag off` bypasses everything.")
 			return 0
 		case off:
@@ -167,7 +167,8 @@ func Main(args []string, stdout, stderr io.Writer) int {
 			fmt.Fprintln(stderr, "tokendefrag:", err)
 			return 1
 		}
-		if err := shadow.New(table, rules.DefaultConfig()).ServeStdio(os.Stdin, stdout); err != nil {
+		shadow.Retain(shadow.Home(), retentionDays*24*time.Hour)
+		if err := shadow.NewLive(table, rules.DefaultConfig()).ServeStdio(os.Stdin, stdout); err != nil {
 			return 1
 		}
 		return 0
@@ -298,7 +299,7 @@ func runDoctor(args []string, stdout io.Writer) error {
 	fmt.Fprintf(stdout, "TokenDefrag %s\n", Version)
 	switch mode := shadow.ReadMode(); mode {
 	case shadow.ModeLive:
-		fmt.Fprintln(stdout, "Mode: live (experimental): `tokendefrag claude` sends condensed requests; the OpenCode plugin still only measures")
+		fmt.Fprintln(stdout, "Mode: live (experimental): Claude Code and the OpenCode plugin can condense requests")
 	case shadow.ModeOff:
 		fmt.Fprintln(stdout, "Mode: off (TokenDefrag is bypassed)")
 	default:
@@ -306,9 +307,9 @@ func runDoctor(args []string, stdout io.Writer) error {
 	}
 	fmt.Fprintln(stdout, "Network access during estimate: none")
 	if _, err := os.Stat(filepath.Join(OpenCodePluginDir(), "index.ts")); err == nil {
-		fmt.Fprintln(stdout, "OpenCode shadow plugin: installed")
+		fmt.Fprintln(stdout, "OpenCode plugin: installed")
 	} else {
-		fmt.Fprintln(stdout, "OpenCode shadow plugin: not installed (tokendefrag opencode install)")
+		fmt.Fprintln(stdout, "OpenCode plugin: not installed (tokendefrag opencode install)")
 	}
 	if stats, err := shadow.ReadStats(filepath.Join(shadow.Home(), "stats", "ledger.jsonl"), time.Time{}); err == nil {
 		requests := 0

@@ -322,8 +322,8 @@ func (s *scenario) visit(file transcript.File, call transcript.Call) {
 		return
 	}
 	s.seenCalls[call.ID] = true
-	// --since selects sessions by transcript modification time, as Lightfoot
-	// does. Keep every call in a selected session to preserve its history.
+	// --since selects sessions by transcript modification time. Keep every
+	// call in a selected session to preserve its history.
 	stateKey := file.ID + ":" + pseudonym(call.Messages[0].Role+canonicalCallPrefix(call.Messages[0]))
 	state := s.states[stateKey]
 	if state == nil {
@@ -515,13 +515,13 @@ func share(part, total float64) float64 {
 	return 100 * part / total
 }
 
-// counterfactual ports Lightfoot's cache accounting for frozen rewrites and a
-// new prune. Output usage is held unchanged; a prune pays to write its suffix.
 func canonicalCallPrefix(message transcript.Message) string {
 	data, _ := json.Marshal(message.Content)
 	return string(data)
 }
 
+// counterfactual prices frozen rewrites and new prunes. Output usage is held
+// unchanged; a prune pays to write its suffix. See NOTICE for attribution.
 func counterfactual(base pricing.Usage, plan rules.Plan, floor int64) pricing.Usage {
 	out := base
 	if plan.NewPrune {

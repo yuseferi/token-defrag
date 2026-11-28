@@ -47,11 +47,6 @@
           "net_savings_usd": 0,
           "approx_tokens_removed": 0
         }
-      },
-      "lightfoot": {
-        "before_usd": 1.53,
-        "savings_percent": 0.9,
-        "seconds": 0.204013958
       }
     },
     {
@@ -100,11 +95,6 @@
           "net_savings_usd": 0,
           "approx_tokens_removed": 0
         }
-      },
-      "lightfoot": {
-        "before_usd": 13.64,
-        "savings_percent": 2.5,
-        "seconds": 0.993292625
       }
     },
     {
@@ -153,11 +143,6 @@
           "net_savings_usd": 0,
           "approx_tokens_removed": 0
         }
-      },
-      "lightfoot": {
-        "before_usd": 14.47,
-        "savings_percent": 35.4,
-        "seconds": 1.2164186670000001
       }
     },
     {
@@ -206,11 +191,6 @@
           "net_savings_usd": 0,
           "approx_tokens_removed": 0
         }
-      },
-      "lightfoot": {
-        "before_usd": 19.76,
-        "savings_percent": 62.2,
-        "seconds": 1.611222041
       }
     },
     {
@@ -259,11 +239,6 @@
           "net_savings_usd": 0,
           "approx_tokens_removed": 0
         }
-      },
-      "lightfoot": {
-        "before_usd": 69.33,
-        "savings_percent": 55.4,
-        "seconds": 5.240455166
       }
     }
   ],
@@ -313,23 +288,17 @@
         "net_savings_usd": 0,
         "approx_tokens_removed": 0
       }
-    },
-    "lightfoot": {
-      "before_usd": 118.73,
-      "savings_percent": 47.3,
-      "seconds": 9.434618666
     }
   },
   "performance": {
     "files": 20,
     "megabytes": 18.174118,
     "calls": 1392,
-    "median_ms": 574.217,
-    "calls_per_second": 2424.1678373856093,
-    "allocated_mb_per_run": 621.952008,
-    "cli_seconds": 0.651437833,
-    "lightfoot_seconds": 9.434618666,
-    "go_version": "go1.26.1",
+    "median_ms": 695.385,
+    "calls_per_second": 2001.7677248389068,
+    "allocated_mb_per_run": 680.338992,
+    "cli_seconds": 1.044021458,
+    "go_version": "go1.27.4",
     "platform": "darwin/arm64"
   }
 }

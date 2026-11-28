@@ -1,8 +1,7 @@
 // Package rules simulates TokenDefrag's deterministic conversation transformations.
 // It never writes condensed content and never calls a model or a network service.
 //
-// The extractive summary and head/tail/error-line selection adapt Lightfoot's MIT
-// design. See NOTICE and docs/prior-art.md.
+// See NOTICE for third-party attribution.
 package rules
 
 import (
@@ -150,6 +149,8 @@ type Request struct {
 	// ReplayOnly replays stored rewrites and summaries but creates no new
 	// ones. Live mode uses it after a provider rejected a new rewrite.
 	ReplayOnly bool
+	// FreshOnly permits new edits only to the current tool results.
+	FreshOnly bool
 }
 
 // Change is a non-overlapping token reduction attributed to one rule.
@@ -184,8 +185,8 @@ type Plan struct {
 
 // AppliedRewrite is one tool result's replacement text.
 type AppliedRewrite struct {
-	ToolID string
-	Text   string
+	ToolID string `json:"tool_id"`
+	Text   string `json:"text"`
 }
 
 // PruneInfo locates an old-turn summary in the request the plan was made from.
@@ -265,7 +266,7 @@ func ApplyRequest(session *Session, request Request, cfg Config) Plan {
 	}
 	isPrompt := len(plan.Messages) > 0 && userPrompt(plan.Messages[len(plan.Messages)-1])
 
-	if isPrompt && request.ContextTokens > 0 {
+	if isPrompt && request.ContextTokens > 0 && !request.FreshOnly {
 		cold := session.LastRequest.IsZero() || (!request.At.IsZero() && request.At.Sub(session.LastRequest) > request.CacheTTL)
 		trigger := cfg.ThresholdTokens
 		if cold && cfg.ColdTriggerTokens > 0 && cfg.ColdTriggerTokens < trigger {
@@ -315,6 +316,7 @@ func ApplyRequest(session *Session, request Request, cfg Config) Plan {
 		}
 	}
 	switch {
+	case request.FreshOnly:
 	case isPrompt && request.StripThinking && hasThinking(plan.Messages):
 		// Editing older results would change the history that signed
 		// thinking blocks are bound to. Only a summary (which strips them) is
@@ -1119,7 +1121,7 @@ func hashMessages(messages []transcript.Message) string {
 	return hex.EncodeToString(digest[:])
 }
 
-// fingerprintMessages ports Lightfoot's structural prune identity. Rewritten
+// fingerprintMessages identifies the original prefix of a prune. Rewritten
 // tool text must not change the identity of the original history being replayed.
 func fingerprintMessages(messages []transcript.Message) string {
 	hash := sha256.New()

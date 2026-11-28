@@ -81,8 +81,8 @@ type Record struct {
 	Edit      bool             `json:"history_edit,omitempty"`
 	Skipped   map[string]int   `json:"skipped,omitempty"`
 	PlanMS    float64          `json:"plan_ms"`
-	// Live is set when the rewritten request was actually sent. Usage is then
-	// the billed usage of the shorter request and After equals Usage;
+	// Live marks a rewrite forwarded by the proxy or applied by the plugin.
+	// When visible, Usage is the usage of the shorter request and After equals Usage;
 	// Baseline and BeforeUSD estimate what the original request would have
 	// cost, from the prompt size and how much of it the cache already held.
 	Live     bool           `json:"live,omitempty"`
@@ -213,7 +213,7 @@ func (p *Pending) Rewritten() ([]transcript.Message, bool) {
 		return nil, false
 	}
 	// Break-even and cache-rebuild maths need this model's real prices.
-	if _, _, known := p.engine.prices.Lookup(p.model); !known {
+	if _, _, known := p.engine.prices.Lookup(p.model); !p.freshOnly && !known {
 		p.skip("live_unpriced_model")
 		return nil, false
 	}
@@ -314,6 +314,7 @@ type Pending struct {
 	seq       uint64
 	model     string
 	live      bool
+	freshOnly bool
 	locked    bool
 	abandoned bool
 	state     *rules.Session
@@ -335,6 +336,11 @@ type PlanRequest struct {
 	// signed thinking blocks that a summary would leave bound to history it no
 	// longer has.
 	Live bool
+	// FreshOnly disables history editing for adapters without a provider
+	// fallback. Fresh tool results have no existing cache prefix to rebuild.
+	FreshOnly bool
+	// ReplayOnly is used when the adapter has no fresh tool results.
+	ReplayOnly bool
 }
 
 // Plan runs the rules on one request in shadow mode.
@@ -349,7 +355,7 @@ func (e *Engine) PlanRequest(r PlanRequest) (pending *Pending) {
 	start := time.Now()
 	messages := r.Messages
 	record := Record{Version: 1, Time: start.UTC(), Agent: r.Agent, Model: r.Model, Messages: len(messages)}
-	pending = &Pending{engine: e, model: r.Model, live: r.Live && e.live, record: record}
+	pending = &Pending{engine: e, model: r.Model, live: r.Live && e.live, freshOnly: r.FreshOnly, record: record}
 	defer func() {
 		if recovered := recover(); recovered != nil {
 			if pending.locked {
@@ -418,7 +424,7 @@ func (e *Engine) PlanRequest(r PlanRequest) (pending *Pending) {
 	pending.state = state
 	pending.plan = rules.ApplyRequest(state, rules.Request{Messages: messages, ContextTokens: context,
 		At: start, CacheTTL: time.Hour, WriteMultiplier: writeMultiplier, ReadMultiplier: readMultiplier, Enforced: true,
-		StripThinking: pending.live, ReplayOnly: pending.live && conv.level >= 1}, e.config)
+		StripThinking: pending.live && !r.FreshOnly, ReplayOnly: r.ReplayOnly || pending.live && conv.level >= 1, FreshOnly: r.FreshOnly}, e.config)
 	pending.record.Rules = map[string]int64{}
 	for _, change := range pending.plan.Changes {
 		pending.record.Rules[change.Rule] += change.Tokens

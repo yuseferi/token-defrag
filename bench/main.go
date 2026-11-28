@@ -1,13 +1,11 @@
 // Command bench runs TokenDefrag's reproducible benchmark: it generates the
 // synthetic transcript corpus, estimates every workload, measures estimator
-// speed, and optionally compares with a Lightfoot installation.
+// speed.
 //
 //	go run ./bench -out docs/benchmarks.md
-//	go run ./bench -out docs/benchmarks.md -lightfoot "$(command -v lightfoot)" -bin bin/tokendefrag
 package main
 
 import (
-	"bytes"
 	"encoding/json"
 	"flag"
 	"fmt"
@@ -15,7 +13,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"regexp"
 	"runtime"
 	"sort"
 	"strconv"
@@ -38,13 +35,6 @@ type row struct {
 	Savings     float64                        `json:"savings_percent"`
 	Permissive  float64                        `json:"permissive_savings_percent"`
 	Rules       map[string]estimate.RuleReport `json:"rules"`
-	Lightfoot   *external                      `json:"lightfoot,omitempty"`
-}
-
-type external struct {
-	BeforeUSD float64 `json:"before_usd"`
-	Savings   float64 `json:"savings_percent"`
-	Seconds   float64 `json:"seconds"`
 }
 
 type perf struct {
@@ -55,7 +45,6 @@ type perf struct {
 	CallsPerSec  float64 `json:"calls_per_second"`
 	AllocMB      float64 `json:"allocated_mb_per_run"`
 	CLISeconds   float64 `json:"cli_seconds,omitempty"`
-	LightfootSec float64 `json:"lightfoot_seconds,omitempty"`
 	GoVersion    string  `json:"go_version"`
 	Platform     string  `json:"platform"`
 }
@@ -73,17 +62,16 @@ func main() {
 	jsonOut := flag.String("json", "", "also write JSON results here")
 	runs := flag.Int("runs", 5, "timed estimator runs")
 	keep := flag.String("keep", "", "write the corpus here and keep it")
-	lightfoot := flag.String("lightfoot", "", "optional lightfoot executable for a head-to-head run")
-	bin := flag.String("bin", "", "optional tokendefrag binary, timed as a CLI next to lightfoot")
+	bin := flag.String("bin", "", "optional tokendefrag binary for end-to-end CLI timing")
 	prices := flag.String("prices", "prices.yaml", "price table")
 	flag.Parse()
-	if err := run(*seed, *out, *jsonOut, *runs, *keep, *lightfoot, *bin, *prices); err != nil {
+	if err := run(*seed, *out, *jsonOut, *runs, *keep, *bin, *prices); err != nil {
 		fmt.Fprintln(os.Stderr, "bench:", err)
 		os.Exit(1)
 	}
 }
 
-func run(seed uint64, out, jsonOut string, runs int, keep, lightfoot, bin, pricePath string) error {
+func run(seed uint64, out, jsonOut string, runs int, keep, bin, pricePath string) error {
 	table, err := pricing.LoadFile(pricePath)
 	if err != nil {
 		return err
@@ -108,11 +96,6 @@ func run(seed uint64, out, jsonOut string, runs int, keep, lightfoot, bin, price
 			return err
 		}
 		r.Name, r.Description = workload.Name, workload.Description
-		if lightfoot != "" {
-			if r.Lightfoot, err = runLightfoot(lightfoot, filepath.Join(root, workload.Name)); err != nil {
-				return err
-			}
-		}
 		res.Rows = append(res.Rows, r)
 	}
 	if res.Total, err = estimateRow(root, table); err != nil {
@@ -128,14 +111,6 @@ func run(seed uint64, out, jsonOut string, runs int, keep, lightfoot, bin, price
 			return fmt.Errorf("tokendefrag CLI: %v: %s", err, output)
 		}
 		res.Perf.CLISeconds = time.Since(start).Seconds()
-	}
-	if lightfoot != "" {
-		lf, err := runLightfoot(lightfoot, root)
-		if err != nil {
-			return err
-		}
-		res.Total.Lightfoot = lf
-		res.Perf.LightfootSec = lf.Seconds
 	}
 	if jsonOut != "" {
 		data, _ := json.MarshalIndent(res, "", "  ")
@@ -200,31 +175,6 @@ func measure(root string, paths []string, table *pricing.Table, runs int) (perf,
 	return p, nil
 }
 
-var (
-	lightfootTotal    = regexp.MustCompile(`(?m)^\s*total\s+\$\s*([0-9,.]+)`)
-	lightfootEnforced = regexp.MustCompile(`(?m)^Account enforces the thinking-prefix check\s+\$\s*[0-9,.]+\s+(-?[0-9.]+)%`)
-)
-
-func runLightfoot(executable, root string) (*external, error) {
-	start := time.Now()
-	command := exec.Command(executable, "estimate", "--path", root, "--days", "100000")
-	command.Dir = os.TempDir()
-	var output bytes.Buffer
-	command.Stdout, command.Stderr = &output, &output
-	if err := command.Run(); err != nil {
-		return nil, fmt.Errorf("lightfoot: %v", err)
-	}
-	seconds := time.Since(start).Seconds()
-	total := lightfootTotal.FindStringSubmatch(output.String())
-	saving := lightfootEnforced.FindStringSubmatch(output.String())
-	if total == nil || saving == nil {
-		return nil, fmt.Errorf("could not parse lightfoot output")
-	}
-	before, _ := strconv.ParseFloat(strings.ReplaceAll(total[1], ",", ""), 64)
-	percent, _ := strconv.ParseFloat(saving[1], 64)
-	return &external{BeforeUSD: before, Savings: percent, Seconds: seconds}, nil
-}
-
 var ruleLabels = []struct{ name, label string }{
 	{rules.OldTurns, "Old-turn summary"}, {rules.LargeOutputs, "Large-output trim"},
 	{rules.NoiseStrip, "Terminal noise"}, {rules.JSONMinify, "JSON minify"},
@@ -284,35 +234,6 @@ func render(w io.Writer, res result, pricesAsOf string) error {
 	p("Net saving per rule includes frozen replays on later calls and every one-time cache rebuild,")
 	p("so each column adds up to its workload's total saving.")
 	p("")
-	if t.Lightfoot != nil {
-		p("## Compared with Lightfoot")
-		p("")
-		p("The same corpus replayed by [Lightfoot](https://github.com/miska-voutilainen/lightfoot)'s")
-		p("offline estimator (conservative scenario). Lightfoot uses its own pinned price table, so")
-		p("baselines can differ slightly; compare the percentages.")
-		p("")
-		p("| Workload | TokenDefrag saving | Lightfoot saving |")
-		p("|---|---:|---:|")
-		for _, r := range res.Rows {
-			if r.Lightfoot != nil {
-				p("| `%s` | %.1f%% | %.1f%% |", r.Name, r.Savings, r.Lightfoot.Savings)
-			}
-		}
-		p("| **All** | **%.1f%%** | **%.1f%%** |", t.Savings, t.Lightfoot.Savings)
-		p("")
-		if res.Perf.CLISeconds > 0 {
-			p("Full-corpus run time: TokenDefrag **%.2f s**, Lightfoot **%.2f s** (%.0fx).", res.Perf.CLISeconds, t.Lightfoot.Seconds, t.Lightfoot.Seconds/res.Perf.CLISeconds)
-		} else {
-			p("Full-corpus run time: Lightfoot %.2f s.", t.Lightfoot.Seconds)
-		}
-		p("")
-		p("Where Lightfoot saves more, it is trading fidelity for tokens: it decides whether to trim")
-		p("an output before collapsing repeated lines, so more outputs lose their middle. TokenDefrag")
-		p("collapses repeats and minifies JSON first and only trims what is still large, so more tool")
-		p("output reaches the model complete.")
-		p("Times are wall-clock for one full CLI run, including process start-up.")
-		p("")
-	}
 	p("## Estimator performance")
 	p("")
 	p("| Corpus | API calls | Median run | Throughput | Allocated per run |")
@@ -321,6 +242,9 @@ func render(w io.Writer, res result, pricesAsOf string) error {
 	p("")
 	p("Measured in-process on %s with %s. Each run parses every transcript once and replays both", res.Perf.Platform, res.Perf.GoVersion)
 	p("account scenarios.")
+	if res.Perf.CLISeconds > 0 {
+		p("One full CLI run, including startup, took %.2f s.", res.Perf.CLISeconds)
+	}
 	p("")
 	p("## Reproduce")
 	p("")
@@ -330,9 +254,6 @@ func render(w io.Writer, res result, pricesAsOf string) error {
 	p("tokendefrag estimate --root /tmp/corpus --since 0d")
 	p("go test -bench . ./internal/estimate")
 	p("```")
-	p("")
-	p("For the comparison table, install Lightfoot and run")
-	p("`task build && go run ./bench -out docs/benchmarks.md -bin bin/tokendefrag -lightfoot \"$(command -v lightfoot)\"`.")
 	_, err := io.WriteString(w, b.String())
 	return err
 }

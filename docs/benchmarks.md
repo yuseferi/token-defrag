@@ -42,37 +42,15 @@ its own cache rebuild. The saving grows with session length and with noisy tool 
 Net saving per rule includes frozen replays on later calls and every one-time cache rebuild,
 so each column adds up to its workload's total saving.
 
-## Compared with Lightfoot
-
-The same corpus replayed by [Lightfoot](https://github.com/miska-voutilainen/lightfoot)'s
-offline estimator (conservative scenario). Lightfoot uses its own pinned price table, so
-baselines can differ slightly; compare the percentages.
-
-| Workload | TokenDefrag saving | Lightfoot saving |
-|---|---:|---:|
-| `quick-fix` | 1.0% | 0.9% |
-| `feature` | 2.7% | 2.5% |
-| `debugging` | 31.2% | 35.4% |
-| `api-research` | 62.3% | 62.2% |
-| `marathon` | 51.2% | 55.4% |
-| **All** | **44.4%** | **47.3%** |
-
-Full-corpus run time: TokenDefrag **0.65 s**, Lightfoot **9.43 s** (14x).
-
-Where Lightfoot saves more, it is trading fidelity for tokens: it decides whether to trim
-an output before collapsing repeated lines, so more outputs lose their middle. TokenDefrag
-collapses repeats and minifies JSON first and only trims what is still large, so more tool
-output reaches the model complete.
-Times are wall-clock for one full CLI run, including process start-up.
-
 ## Estimator performance
 
 | Corpus | API calls | Median run | Throughput | Allocated per run |
 |---|---:|---:|---:|---:|
-| 20 files, 18.2 MB | 1,392 | 574 ms | 2,424 calls/s | 622 MB |
+| 20 files, 18.2 MB | 1,392 | 695 ms | 2,001 calls/s | 680 MB |
 
-Measured in-process on darwin/arm64 with go1.26.1. Each run parses every transcript once and replays both
+Measured in-process on darwin/arm64 with go1.27.4. Each run parses every transcript once and replays both
 account scenarios.
+One full CLI run, including startup, took 1.04 s.
 
 ## Reproduce
 
@@ -82,6 +60,3 @@ go run ./bench -keep /tmp/corpus # keep the corpus, then:
 tokendefrag estimate --root /tmp/corpus --since 0d
 go test -bench . ./internal/estimate
 ```
-
-For the comparison table, install Lightfoot and run
-`task build && go run ./bench -out docs/benchmarks.md -bin bin/tokendefrag -lightfoot "$(command -v lightfoot)"`.

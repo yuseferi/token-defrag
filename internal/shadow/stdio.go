@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/yuseferi/token-defrag/internal/opencode"
+	"github.com/yuseferi/token-defrag/internal/rules"
 )
 
 // stdioRequest is one line from the OpenCode plugin.
@@ -20,34 +21,60 @@ type stdioRequest struct {
 		ID         string `json:"id"`
 	} `json:"model"`
 	Messages []opencode.HookMessage `json:"messages"`
+	Applied  bool                   `json:"applied,omitempty"`
 }
 
 type stdioResponse struct {
-	ID       int64            `json:"id"`
-	OK       bool             `json:"ok"`
-	Mode     string           `json:"mode,omitempty"`
-	Saved    int64            `json:"approx_tokens_saved,omitempty"`
-	Rules    map[string]int64 `json:"rules,omitempty"`
-	NewPrune bool             `json:"new_prune,omitempty"`
-	Error    string           `json:"error,omitempty"`
+	ID       int64                  `json:"id"`
+	OK       bool                   `json:"ok"`
+	Mode     string                 `json:"mode,omitempty"`
+	Saved    int64                  `json:"approx_tokens_saved,omitempty"`
+	Rules    map[string]int64       `json:"rules,omitempty"`
+	NewPrune bool                   `json:"new_prune,omitempty"`
+	Error    string                 `json:"error,omitempty"`
+	Edits    []rules.AppliedRewrite `json:"edits,omitempty"`
 }
 
 // maxStdioLine bounds one request; larger contexts are skipped, not failed.
 var maxStdioLine = 128 << 20
 
 // ServeStdio answers the OpenCode plugin's JSON-lines requests until input
-// closes. Each context request is planned in shadow and recorded; the plugin
-// never waits for the answer before sending its model request.
+// closes. At most one live plan awaits acknowledgement. A new request or EOF
+// abandons an unacknowledged plan so it can never become a frozen replay.
 func (e *Engine) ServeStdio(in io.Reader, out io.Writer) error {
 	reader := bufio.NewReaderSize(in, 1<<20)
 	encoder := json.NewEncoder(out)
+	var offered *Pending
+	var offerID int64
+	finish := func(applied bool) {
+		if offered == nil {
+			return
+		}
+		if !applied {
+			offered.Abandon()
+		}
+		offered.Complete(nil, time.Now())
+		offered = nil
+	}
+	defer finish(false)
 	for {
 		line, tooLong, err := readLine(reader, maxStdioLine)
 		if tooLong {
 			// An oversized context is skipped, not fatal: measuring continues.
 			_ = encoder.Encode(stdioResponse{Error: "request_too_large"})
 		} else if len(line) > 0 {
-			e.serveLine(line, encoder)
+			var request stdioRequest
+			if json.Unmarshal(line, &request) != nil {
+				_ = encoder.Encode(stdioResponse{Error: "bad_request"})
+			} else if request.Op == "applied" {
+				if request.ID == offerID {
+					finish(request.Applied)
+				}
+			} else {
+				finish(false)
+				offered = e.serveRequest(request, encoder)
+				offerID = request.ID
+			}
 		}
 		if err == io.EOF {
 			return nil
@@ -79,26 +106,41 @@ func readLine(reader *bufio.Reader, limit int) ([]byte, bool, error) {
 	}
 }
 
-func (e *Engine) serveLine(line []byte, encoder *json.Encoder) {
-	var request stdioRequest
-	if err := json.Unmarshal(line, &request); err != nil {
-		_ = encoder.Encode(stdioResponse{Error: "bad_request"})
-		return
-	}
+func (e *Engine) serveRequest(request stdioRequest, encoder *json.Encoder) *Pending {
 	switch request.Op {
 	case "ping":
 		_ = encoder.Encode(stdioResponse{ID: request.ID, OK: true, Mode: ReadMode()})
 	case "context":
 		if ReadMode() == ModeOff {
 			_ = encoder.Encode(stdioResponse{ID: request.ID, OK: true, Mode: ModeOff})
-			return
+			return nil
 		}
 		messages := opencode.FromHook(request.Messages)
 		pending := e.Plan(opencode.Agent, request.Session, request.Model.ID, messages, true)
 		pending.Complete(nil, time.Now())
 		_ = encoder.Encode(stdioResponse{ID: request.ID, OK: pending.record.Error == "", Mode: ModeShadow,
 			Saved: pending.record.Saved, Rules: pending.record.Rules, NewPrune: pending.record.NewPrune, Error: pending.record.Error})
+	case "live_context":
+		mode := ReadMode()
+		if mode != ModeLive || !e.live || request.Session == "" {
+			_ = encoder.Encode(stdioResponse{ID: request.ID, OK: true, Mode: mode})
+			return nil
+		}
+		hint := request.Model.ProviderID + "/" + request.Model.ID + ":" + request.Session
+		fresh := len(request.Messages) > 0 && request.Messages[len(request.Messages)-1].Role == "tool"
+		pending := e.PlanRequest(PlanRequest{Agent: opencode.Agent, Hint: hint, Model: request.Model.ID,
+			Messages: opencode.FromLiveHook(request.Messages), Live: true, FreshOnly: true, ReplayOnly: !fresh})
+		if _, ok := pending.Rewritten(); ok && len(pending.plan.Applied) > 0 {
+			if encoder.Encode(stdioResponse{ID: request.ID, OK: true, Mode: ModeLive, Edits: pending.plan.Applied}) == nil {
+				return pending
+			}
+		} else {
+			_ = encoder.Encode(stdioResponse{ID: request.ID, OK: pending.record.Error == "", Mode: ModeLive, Error: pending.record.Error})
+		}
+		pending.Abandon()
+		pending.Complete(nil, time.Now())
 	default:
 		_ = encoder.Encode(stdioResponse{ID: request.ID, Error: "unknown_op"})
 	}
+	return nil
 }

@@ -1,22 +1,28 @@
-// TokenDefrag shadow plugin for OpenCode.
+// TokenDefrag plugin for OpenCode.
 //
 // Runs `tokendefrag engine --stdio` beside OpenCode. Before every model
 // request it sends a copy of the outgoing messages to the engine, which works
 // out what TokenDefrag would have condensed and records the numbers locally
-// (see `tokendefrag stats`). The request itself is never changed, delayed, or
-// blocked: the copy is sent without waiting for an answer, and any failure
-// just stops measuring.
+// (see `tokendefrag stats`). Shadow never waits for an answer. Opt-in live
+// mode waits briefly for text-only tool-result edits and otherwise leaves the
+// request unchanged.
 //
 // Install with `tokendefrag opencode install`, or add this file's directory to
 // `plugins` in opencode.json. Options: { "binary": "/path/to/tokendefrag" }.
 
 import { spawn, type ChildProcess } from "node:child_process"
+import { readFileSync } from "node:fs"
+import { homedir } from "node:os"
+import { join } from "node:path"
+import { createInterface } from "node:readline"
 
-type Hook = (event: {
+type ContextEvent = {
   sessionID: string
   model: { providerID: string; id: string }
   messages: unknown[]
-}) => void | Promise<void>
+}
+type Hook = (event: ContextEvent) => void | Promise<void>
+type Reply = { id: number; ok: boolean; edits?: unknown }
 
 interface Context {
   options?: Record<string, unknown>
@@ -28,6 +34,7 @@ const defaultBinary = "tokendefrag"
 
 // Requests larger than this are skipped rather than copied.
 const maxBytes = 96 * 1024 * 1024
+const liveTimeoutMs = 250
 
 // Only the fields the rules read are copied, so media bytes (Buffers, typed
 // arrays, base64) and provider metadata never reach the engine.
@@ -83,29 +90,87 @@ export function payload(messages: unknown[]) {
   })
 }
 
+// Apply only complete, unambiguous edits, preserving all other fields and
+// objects, including provider metadata, cache markers and attachments.
+function applyEdits(messages: unknown[], edits: unknown): unknown[] | undefined {
+  if (!Array.isArray(edits) || edits.length === 0) return
+  const remaining = new Map<string, string>()
+  for (const edit of edits) {
+    if (typeof edit?.tool_id !== "string" || typeof edit.text !== "string" || remaining.has(edit.tool_id)) return
+    remaining.set(edit.tool_id, edit.text)
+  }
+  const ids = new Set(remaining.keys())
+  let valid = true
+  const rewritten = messages.map((raw) => {
+    const message = (raw ?? {}) as Part
+    if (!Array.isArray(message.content)) return raw
+    let changed = false
+    const content = message.content.map((part: Part) => {
+      if (part?.type !== "tool-result" || typeof part.id !== "string" || !ids.has(part.id)) return part
+      const result = part.result as Part | undefined
+      const replacement = remaining.get(part.id)
+      if (message.role !== "tool" || result?.type !== "text" || typeof result.value !== "string" || replacement === undefined) {
+        valid = false
+        return part
+      }
+      remaining.delete(part.id)
+      changed = true
+      return { ...part, result: { ...result, value: replacement } }
+    })
+    return changed ? { ...message, content } : raw
+  })
+  if (valid && remaining.size === 0) return rewritten
+}
+
 export default {
   id: "tokendefrag",
   async setup(ctx: Context) {
     const binary = typeof ctx.options?.binary === "string" ? ctx.options.binary : defaultBinary
     let child: ChildProcess | undefined
+    let disposed = false
     let failures = 0
     let next = 1
+    let waiting: { id: number; resolve: (reply?: Reply) => void } | undefined
+    const modePath = join(process.env.TOKENDEFRAG_HOME || join(homedir(), ".tokendefrag"), "mode")
+    let mode = "shadow"
+    let checkedAt = -Infinity
+    const readMode = () => {
+      if (performance.now() - checkedAt < 1000) return mode
+      checkedAt = performance.now()
+      try {
+        mode = readFileSync(modePath, "utf8").trim()
+      } catch {
+        mode = "shadow"
+      }
+      return mode
+    }
 
     const start = () => {
-      if (child || failures >= 3) return
+      if (disposed || child || failures >= 3) return
       try {
-        const proc = spawn(binary, ["engine", "--stdio"], { stdio: ["pipe", "ignore", "ignore"] })
-        proc.on("error", () => {
-          failures++
-          child = undefined
+        const proc = spawn(binary, ["engine", "--stdio"], { stdio: ["pipe", "pipe", "ignore"] })
+        const reader = createInterface({ input: proc.stdout })
+        reader.on("line", (line) => {
+          if (child !== proc || !waiting) return
+          try {
+            const reply = JSON.parse(line) as Reply
+            if (reply?.id === waiting.id) waiting.resolve(reply)
+          } catch {
+            waiting.resolve()
+          }
         })
-        proc.on("exit", (code) => {
-          // An engine that keeps crashing is given up on, like a missing one.
-          if (code !== 0) failures++
+        const disconnect = (failed: boolean) => {
+          if (child !== proc) return
+          if (failed) failures++
           child = undefined
-        })
+          reader.close()
+          waiting?.resolve()
+        }
+        proc.on("error", () => disconnect(true))
+        proc.on("exit", (code) => disconnect(code !== 0))
         proc.stdin?.on("error", () => {
-          child = undefined
+          disconnect(true)
+          proc.kill()
         })
         child = proc
       } catch {
@@ -114,31 +179,89 @@ export default {
     }
     start()
 
-    const send = (sessionID: string, model: unknown, messages: unknown[]) => {
+    const send = (proc: ChildProcess | undefined, request: Record<string, unknown>) => {
       try {
-        start()
-        const stdin = child?.stdin
+        const stdin = proc?.stdin
         // Skip rather than queue when the engine falls behind.
-        if (!stdin || !stdin.writable || stdin.writableLength > maxBytes) return
-        const line = JSON.stringify({ id: next++, op: "context", session: sessionID, model, messages: payload(messages) })
-        if (Buffer.byteLength(line) > maxBytes) return
+        if (proc !== child || !stdin?.writable || stdin.writableLength > maxBytes) return false
+        const line = JSON.stringify(request)
+        if (Buffer.byteLength(line) > maxBytes) return false
         stdin.write(line + "\n")
+        return true
       } catch {
-        // Measuring must never affect the session.
+        return false
+      }
+    }
+
+    const live = async (event: ContextEvent) => {
+      if (waiting) return
+      start()
+      const proc = child
+      if (!proc?.stdin?.writable || proc.stdin.writableLength > 0) return
+      const id = next++
+      let timer: ReturnType<typeof setTimeout> | undefined
+      let sent = false
+      let applied = false
+      try {
+        const reply = await new Promise<Reply | undefined>((resolve) => {
+          waiting = { id, resolve }
+          timer = setTimeout(resolve, liveTimeoutMs)
+          const { providerID, id: modelID } = event.model
+          sent = send(proc, { id, op: "live_context", session: event.sessionID, model: { providerID, id: modelID }, messages: payload(event.messages) })
+          if (!sent) resolve()
+        })
+        if (!reply?.ok || disposed || proc !== child || readMode() !== "live") return
+        const messages = applyEdits(event.messages, reply.edits)
+        if (messages) {
+          event.messages = messages
+          applied = true
+        }
+      } catch {
+        // The original request remains usable if the engine cannot plan an edit.
+      } finally {
+        clearTimeout(timer)
+        if (sent) send(proc, { id, op: "applied", applied })
+        waiting = undefined
       }
     }
 
     const registration = await ctx.session.hook("context", (event) => {
+      const mode = readMode()
+      if (mode === "off") return
+      if (mode === "live") return live(event)
       // Copy the array now (later hooks may replace it), serialize after the
       // request has gone out so the hook itself costs nothing.
       const messages = [...event.messages]
-      setImmediate(() => send(event.sessionID, event.model, messages))
+      setImmediate(() => {
+        if (waiting || disposed) return
+        try {
+          start()
+          const { providerID, id: modelID } = event.model
+          send(child, { id: next++, op: "context", session: event.sessionID, model: { providerID, id: modelID }, messages: payload(messages) })
+        } catch {
+          // Measuring must never affect the session.
+        }
+      })
     })
 
     return async () => {
+      disposed = true
       await registration.dispose()
-      child?.stdin?.end()
-      child?.kill()
+      const proc = child
+      if (!proc) return
+      waiting?.resolve()
+      // Flush any final acknowledgement before shutting down the engine.
+      await new Promise<void>((resolve) => {
+        const timer = setTimeout(() => {
+          proc.kill()
+          resolve()
+        }, liveTimeoutMs)
+        proc.once("close", () => {
+          clearTimeout(timer)
+          resolve()
+        })
+        proc.stdin?.end()
+      })
     }
   },
 }

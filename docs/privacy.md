@@ -49,14 +49,16 @@ gateway stays the upstream.
 - Bedrock and Vertex sessions (`CLAUDE_CODE_USE_BEDROCK`, `CLAUDE_CODE_USE_VERTEX`)
   are started without the proxy.
 
-## Shadow mode: the OpenCode plugin
+## OpenCode plugin
 
 `tokendefrag opencode install` writes one file,
 `~/.config/opencode/plugins/tokendefrag/index.ts`. The plugin starts
 `tokendefrag engine --stdio` as a child process and, before each model request,
 writes a copy of the outgoing messages to the child's standard input. Binary
-media is dropped from the copy. The copy never leaves the machine, is never
-written to disk, and the request itself is not changed or delayed.
+media and provider metadata are omitted. In shadow mode the copy stays in
+memory and the request is unchanged. In live mode the engine may shorten
+plain-text tool results; trimmed originals and frozen replacements are stored
+locally as described below.
 `tokendefrag opencode uninstall` removes the file.
 
 ## What TokenDefrag writes
@@ -67,14 +69,13 @@ owner-only permissions:
 | Path | Contents |
 |---|---|
 | `mode` | `shadow`, `live`, or `off` |
-| `stats/ledger.jsonl` | One line per request: time, agent, pseudonymous session, model ID, message count, token usage, would-be usage and cost, approximate tokens per rule, summary-recall counts, planning time, and an error code. Never content, paths, or credentials. |
-
+| `stats/ledger.jsonl` | One line per measured request: time, agent, pseudonymous session, model ID, message count, token usage when visible, would-be usage and cost, approximate tokens per rule, summary-recall counts, planning time, and an error code. Never content, paths, or credentials. |
 | `condensed/`, `history/` | Live mode only: the original text of every tool result or turn it replaced, so the condensed request can point at it. This is **content**. |
 | `state/` | Live mode only: one file per conversation with the rewritten text and summaries, so a restart sends the same bytes and the provider's prompt cache stays valid. This is **content**. |
 
 Shadow mode changes nothing, so it writes neither directory. Live mode
 (`tokendefrag live on`) writes both, owner-only, and deletes files not touched
-for 30 days each time `tokendefrag claude` starts. `tokendefrag purge --yes`
+for 30 days when the Claude Code proxy or OpenCode plugin engine starts. `tokendefrag purge --yes`
 removes them at once.
 
 `tokendefrag purge --yes` deletes `~/.tokendefrag`. It never removes an agent

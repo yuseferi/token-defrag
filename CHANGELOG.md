@@ -10,6 +10,9 @@ from Conventional Commit messages; each release's notes are on the
 
 ### Added
 
+- Experimental OpenCode V2 live mode: shorten fresh plain-text tool results,
+  retain local recovery copies when trimming, and replay frozen edits.
+
 - **Live mode for Claude Code (experimental)**: `tokendefrag live on` (or
   `tokendefrag claude --live` for one session) makes the local proxy send
   condensed requests. It is opt-in and `tokendefrag off` bypasses it at once.
@@ -74,7 +77,7 @@ from Conventional Commit messages; each release's notes are on the
   effects, and the assumptions list moved behind `--verbose`; JSON is unchanged
   apart from the new fields.
 - A reproducible synthetic benchmark corpus (`internal/synth`), `make bench`
-  generating `docs/benchmarks.md` (with an optional Lightfoot comparison), and
+  generating `docs/benchmarks.md`, and
   `make perf`.
 
 ### Changed
@@ -129,7 +132,7 @@ from Conventional Commit messages; each release's notes are on the
   permissive and enforcing-account scenarios using documented `drop_block`
   pruning behavior.
 - Corrected prune scaling, warm/cold triggers, frozen prune replay, and
-  cache-rewrite accounting to follow the pinned Lightfoot reference design.
+  cache-rewrite accounting.
 - Kept new prune boundaries and structural fingerprints in original request
   coordinates; replacement prunes replay byte-identically on later requests.
 - Corrected prune sizing to use raw request history while replaying frozen output

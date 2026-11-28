@@ -47,8 +47,8 @@ is checked against what is left; if it does not fit, the request gets `402`
 and the run stops. A request whose usage cannot be priced also stops the run.
 Claude Code can send a few requests in parallel, so the total can pass the
 budget by at most those in flight. Eval rewrites are isolated to these per-run
-proxies. For everyday use, `tokendefrag claude --live` opts into rewriting;
-the OpenCode plugin only measures.
+proxies. For everyday use, `tokendefrag claude --live` opts into rewriting.
+OpenCode live mode supports fresh tool outputs but is outside this paired eval.
 
 ### What a run stores
 

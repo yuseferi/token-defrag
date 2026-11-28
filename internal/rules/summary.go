@@ -10,9 +10,7 @@ import (
 	"github.com/yuseferi/token-defrag/internal/transcript"
 )
 
-// This file adapts Lightfoot's MIT-licensed extractive summary algorithm.
-// Its behavior is intentionally aligned with the pinned reference, with
-// TokenDefrag branding and local recovery paths. See NOTICE.
+// See NOTICE for attribution of the extractive summary algorithm.
 
 var (
 	definesPattern = regexp.MustCompile(`(?m)^[ \t]*(?:export[ \t]+)?(?:default[ \t]+)?(?:pub(?:\([\pL\pN_:]+\))?[ \t]+)?(?:async[ \t]+)?(?:def|class|function|func|fn|struct|enum|trait|interface|type|const|let|var|impl)[ \t]+(?:\([^)]*\)[ \t]*)?([A-Za-z_][\pL\pN_]*)|^([A-Z][A-Z0-9_]{3,})[ \t]*[:=]`)
