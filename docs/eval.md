@@ -6,7 +6,7 @@ tasks **with and without** TokenDefrag, and compare what each run was billed and
 whether its task still passes.
 
 ```sh
-make build
+task build
 tokendefrag eval run --mock                       # offline, free: checks the whole pipeline
 tokendefrag eval run --mock --agent claude        # real Claude Code against the mock model, free
 

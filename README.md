@@ -78,8 +78,8 @@ tokendefrag off                                 # bypass TokenDefrag at once (to
 
 Releases are static binaries for macOS and Linux (arm64 and amd64) with a `SHA256SUMS` file;
 the install script verifies the checksum and installs into `~/.local/bin` (with a short `tdf`
-alias). From source: `git clone https://github.com/yuseferi/token-defrag && cd token-defrag &&
-make build`.
+alias). From source (Go 1.27.4 or newer): `git clone https://github.com/yuseferi/token-defrag && cd token-defrag &&
+go build -trimpath -o bin/tokendefrag ./cmd/tokendefrag`, or `task build` if you have [Task](https://taskfile.dev).
 
 ## Benchmarks
 
@@ -87,7 +87,7 @@ make build`.
 
 The benchmark is a **reproducible synthetic corpus**: 20 Claude Code-style sessions, 1,392 API
 calls, generated from a fixed seed with no real prompts or code. Anyone can regenerate it and get
-the same numbers with `make bench`.
+the same numbers with `task bench`.
 
 | Workload | What it simulates | Saving |
 |---|---|---:|
@@ -211,7 +211,7 @@ that is on the [roadmap](#roadmap). The full method is in
 | Prices non-Anthropic models | From the agent's recorded costs | Fallback table | n/a | Varies |
 | Install | One static binary | Python 3.11+ | Varies | Node |
 | Reports show project names | No, pseudonymous IDs | Yes | n/a | Varies |
-| Reproducible, free benchmark | Yes, `make bench`, plus a paired eval with a free mock mode | Bench calls live model APIs | No | n/a |
+| Reproducible, free benchmark | Yes, `task bench`, plus a paired eval with a free mock mode | Bench calls live model APIs | No | n/a |
 
 Lightfoot is the most complete project in this space and TokenDefrag's estimator is adapted from
 it (see [credits](#credits)). If you need live savings on Claude Code today, use Lightfoot.
@@ -303,9 +303,9 @@ OpenCode.
 ## Contributing
 
 ```sh
-make check        # vet, gofmt, race-enabled tests, build
-make test-plugin  # OpenCode plugin tests (needs bun)
-make bench        # regenerate docs/benchmarks.md
+task check        # vet, gofmt, race-enabled tests, build
+task test-plugin  # OpenCode plugin tests (needs bun)
+task bench        # regenerate docs/benchmarks.md
 ```
 
 Synthetic fixtures, honest measurements, and new benchmark workloads are especially welcome. Never

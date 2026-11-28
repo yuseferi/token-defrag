@@ -1,0 +1,78 @@
+# https://taskfile.dev
+version: '3'
+
+vars:
+  BINARY: tokendefrag
+  LIGHTFOOT:
+    sh: command -v lightfoot || true
+
+tasks:
+  default:
+    desc: List the available tasks
+    silent: true
+    cmds:
+      - task --list
+
+  build:
+    desc: Build bin/tokendefrag and the bin/tdf alias
+    cmds:
+      - mkdir -p bin
+      - go build -trimpath -o bin/{{.BINARY}} ./cmd/tokendefrag
+      - ln -sf {{.BINARY}} bin/tdf
+
+  test:
+    desc: Run the Go tests with the race detector
+    cmds:
+      - go test -race ./...
+
+  test-plugin:
+    desc: Run the OpenCode plugin tests (needs bun and a built binary)
+    cmds:
+      - task: build
+      - TOKENDEFRAG_BIN={{.ROOT_DIR}}/bin/{{.BINARY}} bun test plugins/opencode
+
+  lint:
+    desc: go vet and gofmt
+    cmds:
+      - go vet ./...
+      - test -z "$(gofmt -l cmd internal bench plugins)"
+
+  check:
+    desc: Lint, test, and build
+    cmds:
+      - task: lint
+      - task: test
+      - task: build
+
+  bench:
+    desc: Regenerate docs/benchmarks.md (set LIGHTFOOT to a lightfoot executable to include the comparison)
+    cmds:
+      - task: build
+      - go run ./bench -out docs/benchmarks.md -json docs/assets/benchmarks.json -bin bin/{{.BINARY}}{{if .LIGHTFOOT}} -lightfoot {{.LIGHTFOOT}}{{end}}
+
+  perf:
+    desc: Benchmark the estimator on the synthetic corpus
+    cmds:
+      - go test -run '^$' -bench . -benchmem ./internal/estimate
+
+  screenshots:
+    desc: Capture real CLI output on the synthetic corpus, then render docs graphics (run `npm --prefix scripts ci --ignore-scripts` once)
+    cmds:
+      - task: build
+      - |
+        tmp=$(mktemp -d)
+        go run ./bench -keep "$tmp" -out /dev/null
+        bin/{{.BINARY}} estimate --root "$tmp" --since 0d --top 3 > docs/assets/estimate.txt
+        status=$?
+        rm -rf "$tmp"
+        exit $status
+      - node scripts/render-assets.mjs
+
+  demo:
+    desc: Record docs/assets/demo.gif with vhs on the synthetic corpus
+    cmds:
+      - task: build
+      - rm -rf .demo && mkdir -p .demo/data
+      - go run ./bench -keep .demo/claude/projects -out /dev/null -runs 1
+      - PATH="{{.ROOT_DIR}}/bin:$PATH" TOKENDEFRAG_DEMO="{{.ROOT_DIR}}/.demo" vhs docs/demo.tape
+      - rm -rf .demo

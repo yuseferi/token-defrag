@@ -42,7 +42,7 @@ OpenCode's database.
 ## Tests
 
 ```sh
-make test-plugin   # bun test against a freshly built binary
+task test-plugin   # bun test against a freshly built binary
 ```
 
 It was also checked end to end against OpenCode 2.4.2 in an isolated

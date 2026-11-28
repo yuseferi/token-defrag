@@ -1,4 +1,4 @@
-# Demo GIF for the README. Regenerate with `make demo` (needs vhs).
+# Demo GIF for the README. Regenerate with `task demo` (needs vhs).
 # It runs on the synthetic benchmark corpus; no real sessions are involved.
 
 Output docs/assets/demo.gif

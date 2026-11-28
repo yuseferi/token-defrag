@@ -278,7 +278,7 @@ quality/cost eval before live mode is approved.
 Claude Code-style transcripts (quick fixes, feature work, noisy debugging,
 JSON-heavy API work, and day-long marathons). Usage numbers follow Claude Code's
 prefix caching with one-hour writes, a cold cache after idle gaps, and shell
-output capped at 30,000 characters. `make bench` regenerates
+output capped at 30,000 characters. `task bench` regenerates
 [benchmarks.md](benchmarks.md); a test checks that the corpus keeps exercising
 every rule and that per-rule savings add up.
 
