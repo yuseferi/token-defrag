@@ -152,7 +152,7 @@ func TestBuildSummaryUsesTokenDefragHistoryAndClipping(t *testing.T) {
 		{Role: "user", Content: []transcript.Block{{"type": "text", "text": "initial"}}},
 		{Role: "user", Content: []transcript.Block{{"type": "text", "text": strings.Repeat("x", 4001)}}},
 	}
-	got := buildSummary(messages, len(messages), 8000, "synthetic")
+	got := buildSummary(messages, len(messages), 8000, "synthetic", "~/.tokendefrag")
 	if !strings.Contains(got, "[TokenDefrag:") || !strings.Contains(got, "~/.tokendefrag/history/synthetic.jsonl") {
 		t.Error("summary is missing TokenDefrag branding or local recovery path")
 	}

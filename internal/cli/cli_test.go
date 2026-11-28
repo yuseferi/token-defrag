@@ -45,7 +45,7 @@ func TestEstimateFixtureNoContent(t *testing.T) {
 
 func TestLiveModeCannotBeEnabled(t *testing.T) {
 	t.Setenv("TOKENDEFRAG_HOME", t.TempDir())
-	for _, args := range [][]string{{"shadow", "off"}, {"shadow"}, {"eval"}} {
+	for _, args := range [][]string{{"shadow", "off"}, {"shadow"}} {
 		var stdout, stderr bytes.Buffer
 		if code := Main(args, &stdout, &stderr); code != 2 || !strings.Contains(stderr.String(), "no proxy or live mode") {
 			t.Fatalf("%v: exit %d, %q", args, code, stderr.String())

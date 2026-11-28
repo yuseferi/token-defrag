@@ -108,6 +108,21 @@ takes about a millisecond per request and runs off the request path.
 
 Full tables, per-rule breakdowns, and reproduction steps: **[docs/benchmarks.md](docs/benchmarks.md)**.
 
+### Paired eval: with and without, same tasks
+
+The estimate holds the agent's behaviour fixed. The paired eval does not: it runs real coding tasks
+twice, once through an unchanged proxy and once with TokenDefrag rewriting requests, then compares
+the billed cost and whether each task's check still passes.
+
+```sh
+tokendefrag eval run --mock                     # free: the whole pipeline against a mock model
+TOKENDEFRAG_EVAL_API_KEY=sk-ant-... tokendefrag eval run --budget 5 --yes   # real Claude Code, hard-capped
+```
+
+Offline against the mock model, all 8 runs per variant pass and the treatment costs **14.1% less**
+(most of it on long and noisy tasks; the quick fix is untouched). That checks the harness and the
+cache economics, not model quality; real results will be published in **[docs/eval.md](docs/eval.md)**.
+
 ## How it works
 
 TokenDefrag "defragments" the conversation: old turns collapse into one summary, bulky output
@@ -193,7 +208,7 @@ that is on the [roadmap](#roadmap). The full method is in
 | Prices non-Anthropic models | From the agent's recorded costs | Fallback table | n/a | Varies |
 | Install | One static binary | Python 3.11+ | Varies | Node |
 | Reports show project names | No, pseudonymous IDs | Yes | n/a | Varies |
-| Reproducible, free benchmark | Yes, `make bench` | Bench calls live model APIs | No | n/a |
+| Reproducible, free benchmark | Yes, `make bench`, plus a paired eval with a free mock mode | Bench calls live model APIs | No | n/a |
 
 Lightfoot is the most complete project in this space and TokenDefrag's estimator is adapted from
 it (see [credits](#credits)). If you need live savings on Claude Code today, use Lightfoot.
@@ -224,7 +239,8 @@ Details: [docs/privacy.md](docs/privacy.md).
 | `tokendefrag off` / `on` | Bypass TokenDefrag immediately, or resume shadow mode |
 | `tokendefrag doctor` | Check transcript and database access and the price table |
 | `tokendefrag purge --yes` | Remove `~/.tokendefrag` |
-| `tokendefrag shadow off`, `eval` | Not available yet (live rewriting, paired eval) |
+| `tokendefrag eval run \| report` | Paired benchmark with and without TokenDefrag ([docs/eval.md](docs/eval.md)) |
+| `tokendefrag shadow off` | Not available: live rewriting exists only inside the eval sandbox |
 
 | `estimate` flag | Default | Meaning |
 |---|---|---|
@@ -249,8 +265,8 @@ All amounts are API-equivalent list prices in USD, not invoices or subscription 
 | **0** | Offline estimator for Claude Code and OpenCode, rules, summary recall, inferred prices, benchmark | **Done** |
 | **1** | Shadow mode: Claude Code proxy, OpenCode plugin, `stats` | **Done** |
 | **1b** | OpenCode `compaction` hook: supply the extractive summary and skip the summarization model call | Next |
-| **2** | Live rewriting per rule, after review: recovery files, validation, persistent frozen state | Planned |
-| **2** | `eval`: paired billed-cost and pass-rate runs with `claude -p` and `opencode run` | Planned, needs approval (it spends real tokens) |
+| **2a** | `eval`: paired cost and pass-rate runs with Claude Code, live rewriting inside the eval sandbox, recovery files, fallback to the original | **Built**; real-model results pending |
+| **2b** | Live rewriting for everyday use, per rule, once eval results support it; OpenCode in the eval | Planned |
 
 `estimate` and the OpenCode plugin add no network hop; `tokendefrag claude` adds one local hop
 on `127.0.0.1`. The architecture is in [docs/design.md](docs/design.md).
@@ -270,6 +286,7 @@ OpenCode.
 | Document | What it covers |
 |---|---|
 | [Benchmarks](docs/benchmarks.md) | Synthetic corpus results, Lightfoot comparison, performance |
+| [Paired eval](docs/eval.md) | With-and-without runs on real tasks: method, tasks, results |
 | [Estimate method](docs/estimate-method.md) | Formulas, cache accounting, OpenCode input, inferred prices, recall |
 | [Architecture](docs/design.md) | Engine and adapters, proxy versus plugin, shadow and live pipelines |
 | [Privacy](docs/privacy.md) | What is read, what is never printed or stored |

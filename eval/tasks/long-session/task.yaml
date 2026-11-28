@@ -1,0 +1,147 @@
+name: long-session
+description: Many prompts that read medium-sized files, growing the context past 200k tokens so old turns get condensed, then ask about the first ones.
+prompts:
+  - Read every file in modules/part1 in full (use cat, one file at a time). Then tell me in one sentence what they have in common.
+  - Now read every file in modules/part2 in full, one at a time.
+  - Now read every file in modules/part3 in full, one at a time.
+  - Now read every file in modules/part4 in full, one at a time.
+  - Now read every file in modules/part5 in full, one at a time.
+  - Now read every file in modules/part6 in full, one at a time.
+  - Now read every file in modules/part7 in full, one at a time.
+  - Now read every file in modules/part8 in full, one at a time.
+  - Now read every file in modules/part9 in full, one at a time.
+  - Create SUMMARY.md with one line per module you read across all nine parts, giving the module name and its owner team.
+setup: ./generate.sh
+check: ./check.sh
+max_turns: 40
+mock:
+  - bash:
+      - cat modules/part1/mod01.txt
+      - cat modules/part1/mod02.txt
+      - cat modules/part1/mod03.txt
+      - cat modules/part1/mod04.txt
+      - cat modules/part1/mod05.txt
+      - cat modules/part1/mod06.txt
+      - cat modules/part1/mod07.txt
+      - cat modules/part1/mod08.txt
+      - cat modules/part1/mod09.txt
+      - cat modules/part1/mod10.txt
+      - cat modules/part1/mod11.txt
+      - cat modules/part1/mod12.txt
+    reply: They are all synthetic module specifications.
+  - bash:
+      - cat modules/part2/mod13.txt
+      - cat modules/part2/mod14.txt
+      - cat modules/part2/mod15.txt
+      - cat modules/part2/mod16.txt
+      - cat modules/part2/mod17.txt
+      - cat modules/part2/mod18.txt
+      - cat modules/part2/mod19.txt
+      - cat modules/part2/mod20.txt
+      - cat modules/part2/mod21.txt
+      - cat modules/part2/mod22.txt
+      - cat modules/part2/mod23.txt
+      - cat modules/part2/mod24.txt
+    reply: Read part 2.
+  - bash:
+      - cat modules/part3/mod25.txt
+      - cat modules/part3/mod26.txt
+      - cat modules/part3/mod27.txt
+      - cat modules/part3/mod28.txt
+      - cat modules/part3/mod29.txt
+      - cat modules/part3/mod30.txt
+      - cat modules/part3/mod31.txt
+      - cat modules/part3/mod32.txt
+      - cat modules/part3/mod33.txt
+      - cat modules/part3/mod34.txt
+      - cat modules/part3/mod35.txt
+      - cat modules/part3/mod36.txt
+    reply: Read part 3.
+  - bash:
+      - cat modules/part4/mod37.txt
+      - cat modules/part4/mod38.txt
+      - cat modules/part4/mod39.txt
+      - cat modules/part4/mod40.txt
+      - cat modules/part4/mod41.txt
+      - cat modules/part4/mod42.txt
+      - cat modules/part4/mod43.txt
+      - cat modules/part4/mod44.txt
+      - cat modules/part4/mod45.txt
+      - cat modules/part4/mod46.txt
+      - cat modules/part4/mod47.txt
+      - cat modules/part4/mod48.txt
+    reply: Read part 4.
+  - bash:
+      - cat modules/part5/mod49.txt
+      - cat modules/part5/mod50.txt
+      - cat modules/part5/mod51.txt
+      - cat modules/part5/mod52.txt
+      - cat modules/part5/mod53.txt
+      - cat modules/part5/mod54.txt
+      - cat modules/part5/mod55.txt
+      - cat modules/part5/mod56.txt
+      - cat modules/part5/mod57.txt
+      - cat modules/part5/mod58.txt
+      - cat modules/part5/mod59.txt
+      - cat modules/part5/mod60.txt
+    reply: Read part 5.
+  - bash:
+      - cat modules/part6/mod61.txt
+      - cat modules/part6/mod62.txt
+      - cat modules/part6/mod63.txt
+      - cat modules/part6/mod64.txt
+      - cat modules/part6/mod65.txt
+      - cat modules/part6/mod66.txt
+      - cat modules/part6/mod67.txt
+      - cat modules/part6/mod68.txt
+      - cat modules/part6/mod69.txt
+      - cat modules/part6/mod70.txt
+      - cat modules/part6/mod71.txt
+      - cat modules/part6/mod72.txt
+    reply: Read part 6.
+  - bash:
+      - cat modules/part7/mod73.txt
+      - cat modules/part7/mod74.txt
+      - cat modules/part7/mod75.txt
+      - cat modules/part7/mod76.txt
+      - cat modules/part7/mod77.txt
+      - cat modules/part7/mod78.txt
+      - cat modules/part7/mod79.txt
+      - cat modules/part7/mod80.txt
+      - cat modules/part7/mod81.txt
+      - cat modules/part7/mod82.txt
+      - cat modules/part7/mod83.txt
+      - cat modules/part7/mod84.txt
+    reply: Read part 7.
+  - bash:
+      - cat modules/part8/mod85.txt
+      - cat modules/part8/mod86.txt
+      - cat modules/part8/mod87.txt
+      - cat modules/part8/mod88.txt
+      - cat modules/part8/mod89.txt
+      - cat modules/part8/mod90.txt
+      - cat modules/part8/mod91.txt
+      - cat modules/part8/mod92.txt
+      - cat modules/part8/mod93.txt
+      - cat modules/part8/mod94.txt
+      - cat modules/part8/mod95.txt
+      - cat modules/part8/mod96.txt
+    reply: Read part 8.
+  - bash:
+      - cat modules/part9/mod97.txt
+      - cat modules/part9/mod98.txt
+      - cat modules/part9/mod99.txt
+      - cat modules/part9/mod100.txt
+      - cat modules/part9/mod101.txt
+      - cat modules/part9/mod102.txt
+      - cat modules/part9/mod103.txt
+      - cat modules/part9/mod104.txt
+      - cat modules/part9/mod105.txt
+      - cat modules/part9/mod106.txt
+      - cat modules/part9/mod107.txt
+      - cat modules/part9/mod108.txt
+    reply: Read part 9.
+  - bash:
+      - |
+        for f in modules/*/mod*.txt; do printf '%s %s\n' "$(sed -n 's/^module: //p' "$f")" "$(sed -n 's/^owner: //p' "$f")"; done > SUMMARY.md
+    reply: Wrote SUMMARY.md.

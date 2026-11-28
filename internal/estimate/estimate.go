@@ -520,23 +520,23 @@ func canonicalCallPrefix(message transcript.Message) string {
 func counterfactual(base pricing.Usage, plan rules.Plan, floor int64) pricing.Usage {
 	out := base
 	if plan.NewPrune {
-		newPrompt := max64(base.PromptTokens()-plan.SavedTokens, base.Input)
-		out.CacheRead = min64(out.CacheRead, floor)
-		writes := max64(newPrompt-out.Input-out.CacheRead, 0)
+		newPrompt := max(base.PromptTokens()-plan.SavedTokens, base.Input)
+		out.CacheRead = min(out.CacheRead, floor)
+		writes := max(newPrompt-out.Input-out.CacheRead, 0)
 		out.Cache5m, out.Cache1h = pricing.WriteSplits(base, writes)
 		return out
 	}
 	rest := take(&out.CacheRead, plan.ReplaySaved)
 	writes := base.Cache5m + base.Cache1h
-	writes -= min64(writes, rest)
-	writes = max64(writes-plan.FreshSaved, 0)
+	writes -= min(writes, rest)
+	writes = max(writes-plan.FreshSaved, 0)
 	if plan.HistoryEdit {
-		epochSaved := max64(plan.SavedTokens-plan.ReplaySaved-plan.FreshSaved, 0)
+		epochSaved := max(plan.SavedTokens-plan.ReplaySaved-plan.FreshSaved, 0)
 		// A history edit invalidates the suffix after the first edit. Charge that
 		// suffix as a write, rather than pretending it remains a cached read.
-		moved := min64(out.CacheRead, max64(base.PromptTokens()-floor-plan.ReplaySaved, 0))
+		moved := min(out.CacheRead, max(base.PromptTokens()-floor-plan.ReplaySaved, 0))
 		out.CacheRead -= moved
-		writes += max64(moved-epochSaved, 0)
+		writes += max(moved-epochSaved, 0)
 	}
 	out.Cache5m, out.Cache1h = pricing.WriteSplits(base, writes)
 	return out
@@ -569,7 +569,7 @@ func withoutPlan(plan rules.Plan, rule string) rules.Plan {
 }
 
 func take(value *int64, amount int64) int64 {
-	removed := min64(*value, max64(amount, 0))
+	removed := min(*value, max(amount, 0))
 	*value -= removed
 	return amount - removed
 }
@@ -590,18 +590,6 @@ func percent(before, after float64) float64 {
 		return 0
 	}
 	return 100 * (before - after) / before
-}
-func min64(a, b int64) int64 {
-	if a < b {
-		return a
-	}
-	return b
-}
-func max64(a, b int64) int64 {
-	if a > b {
-		return a
-	}
-	return b
 }
 
 // Counterfactual prices a plan against recorded usage the same way estimate

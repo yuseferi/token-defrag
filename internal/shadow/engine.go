@@ -60,25 +60,29 @@ func WriteMode(mode string) error {
 
 // Record is one ledger line. It holds counts, costs, and pseudonyms only.
 type Record struct {
-	Version   int                         `json:"v"`
-	Time      time.Time                   `json:"t"`
-	Agent     string                      `json:"agent"`
-	Session   string                      `json:"session"`
-	Model     string                      `json:"model"`
-	Messages  int                         `json:"messages"`
-	Usage     *pricing.Usage              `json:"usage,omitempty"`
-	After     *pricing.Usage              `json:"after,omitempty"`
-	BeforeUSD float64                     `json:"before_usd,omitempty"`
-	AfterUSD  float64                     `json:"after_usd,omitempty"`
-	Priced    bool                        `json:"priced"`
-	Rules     map[string]int64            `json:"rules,omitempty"`
-	Saved     int64                       `json:"approx_tokens_saved"`
-	NewPrune  bool                        `json:"new_prune,omitempty"`
-	Edit      bool                        `json:"history_edit,omitempty"`
-	Skipped   map[string]int              `json:"skipped,omitempty"`
-	PlanMS    float64                     `json:"plan_ms"`
-	Error     string                      `json:"error,omitempty"`
-	Recall    *struct{ Hits, Misses int } `json:"recall,omitempty"`
+	Version   int              `json:"v"`
+	Time      time.Time        `json:"t"`
+	Agent     string           `json:"agent"`
+	Session   string           `json:"session"`
+	Model     string           `json:"model"`
+	Messages  int              `json:"messages"`
+	Usage     *pricing.Usage   `json:"usage,omitempty"`
+	After     *pricing.Usage   `json:"after,omitempty"`
+	BeforeUSD float64          `json:"before_usd,omitempty"`
+	AfterUSD  float64          `json:"after_usd,omitempty"`
+	Priced    bool             `json:"priced"`
+	Rules     map[string]int64 `json:"rules,omitempty"`
+	Saved     int64            `json:"approx_tokens_saved"`
+	NewPrune  bool             `json:"new_prune,omitempty"`
+	Edit      bool             `json:"history_edit,omitempty"`
+	Skipped   map[string]int   `json:"skipped,omitempty"`
+	PlanMS    float64          `json:"plan_ms"`
+	// Live is set when the rewritten request was actually sent; Usage is then
+	// the billed usage of the shorter request and After equals Usage.
+	Live     bool                        `json:"live,omitempty"`
+	Fallback bool                        `json:"fallback,omitempty"`
+	Error    string                      `json:"error,omitempty"`
+	Recall   *struct{ Hits, Misses int } `json:"recall,omitempty"`
 }
 
 // Engine holds per-conversation frozen state for one process.
@@ -86,6 +90,9 @@ type Engine struct {
 	prices *pricing.Table
 	config rules.Config
 	ledger string
+	live   bool
+	// onRecord, when set, sees every record after it is written.
+	onRecord func(Record)
 
 	mu       sync.Mutex
 	sessions map[string]*conversation
@@ -142,6 +149,58 @@ func (e *Engine) Conversations() int {
 	defer e.mu.Unlock()
 	return len(e.sessions)
 }
+
+// NewLive creates an engine whose plans may be sent. It is used only by the
+// paired eval: originals are stored under Home() before a rewrite is used.
+func NewLive(prices *pricing.Table, config rules.Config) *Engine {
+	config.RecoveryDir = Home()
+	config.CollectRecovery = true
+	engine := New(prices, config)
+	engine.live = true
+	return engine
+}
+
+// Rewritten returns the condensed request to send, after storing every
+// original it points at. It returns false when nothing changed, the result
+// fails validation, or recovery files cannot be written; the caller then sends
+// the original request.
+func (p *Pending) Rewritten() ([]transcript.Message, bool) {
+	if p == nil || !p.engine.live || p.conv == nil || len(p.plan.Changes) == 0 {
+		return nil, false
+	}
+	if err := rules.Validate(p.plan.Messages); err != nil {
+		p.record.Error = "invalid_rewrite"
+		return nil, false
+	}
+	for _, file := range p.plan.Recovery {
+		target := filepath.Join(Home(), filepath.FromSlash(file.Path))
+		if err := os.MkdirAll(filepath.Dir(target), 0o700); err != nil {
+			p.record.Error = "recovery_write"
+			return nil, false
+		}
+		if err := os.WriteFile(target, file.Data, 0o600); err != nil {
+			p.record.Error = "recovery_write"
+			return nil, false
+		}
+	}
+	p.record.Live = true
+	return p.plan.Messages, true
+}
+
+// Fallback records that the provider rejected the rewritten request and the
+// original was sent instead.
+func (p *Pending) Fallback() {
+	if p != nil {
+		p.record.Live, p.record.Fallback = false, true
+	}
+}
+
+// OnRecord registers a callback for every written record, for example a
+// budget guard. Set it before the engine is used.
+func (e *Engine) OnRecord(callback func(Record)) { e.onRecord = callback }
+
+// UseLedger writes records to path instead of the default ledger.
+func (e *Engine) UseLedger(path string) { e.ledger = path }
 
 // LedgerPath is where records are appended.
 func (e *Engine) LedgerPath() string { return e.ledger }
@@ -244,6 +303,10 @@ func (p *Pending) Complete(usage *pricing.Usage, at time.Time) {
 		state.FloorTokens = usage.PromptTokens()
 	}
 	after := estimate.Counterfactual(*usage, p.plan, state.FloorTokens)
+	if p.record.Live {
+		// The usage already belongs to the condensed request.
+		after = *usage
+	}
 	state.PreviousPrompt = after.PromptTokens()
 	state.LastRequest = at
 	hits, misses := state.Recall()
@@ -273,8 +336,11 @@ func (e *Engine) append(record Record) {
 	if err != nil {
 		return
 	}
-	defer file.Close()
 	_, _ = file.Write(append(data, '\n'))
+	_ = file.Close()
+	if e.onRecord != nil {
+		e.onRecord(record)
+	}
 }
 
 func fingerprint(message transcript.Message) string {

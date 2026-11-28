@@ -1,0 +1,103 @@
+# Paired eval
+
+The offline estimate and shadow mode both hold the agent's behaviour fixed. The
+paired eval is how TokenDefrag tests the part they cannot: run the same coding
+tasks **with and without** TokenDefrag, and compare what each run was billed and
+whether its task still passes.
+
+```sh
+make build
+tokendefrag eval run --mock                       # offline, free: checks the whole pipeline
+tokendefrag eval run --mock --agent claude        # real Claude Code against the mock model, free
+
+export TOKENDEFRAG_EVAL_API_KEY=sk-ant-...        # a key you are happy to spend
+tokendefrag eval run --budget 5 --yes             # real model calls, hard-capped at $5
+tokendefrag eval report                           # re-render eval-results/REPORT.md
+```
+
+## How a run works
+
+For every task, attempt, and variant (baseline first, then TokenDefrag, so both
+see the same provider conditions):
+
+1. Copy the task's `repo/` into a fresh directory, run its `setup`, and commit
+   it, so every attempt starts identically.
+2. Start a proxy for this run only. **Baseline** forwards every request
+   unchanged. **TokenDefrag** sends the condensed request: stored rewrites are
+   replayed, new ones are validated, and every original a stub points at is
+   written to the run's own recovery directory before the request goes out. If
+   the provider rejects a condensed request with a client error, the original is
+   sent instead and the fallback is counted.
+3. Run the agent headless on each prompt in order. Claude Code runs as
+   `claude -p` (later prompts with `--continue`), with its own empty config
+   directory and only `TOKENDEFRAG_EVAL_API_KEY`. Saved logins, settings, and
+   other `ANTHROPIC_*` or `CLAUDE_*` variables are never passed on.
+4. Run the task's `check`. Exit status 0 is a pass.
+5. Price the usage the API reported for every request. That is the run's cost.
+
+The budget is enforced in the proxy: once the billed total reaches it, further
+model requests get `402` and the run stops. Live rewriting exists only inside
+these per-run proxies; `tokendefrag claude` and the OpenCode plugin never
+rewrite.
+
+## The tasks
+
+[`eval/tasks/`](../eval/tasks) holds synthetic tasks, each with a check a
+correct solution passes:
+
+| Task | What it exercises | Check |
+|---|---|---|
+| `quick-fix` | A one-line Go bug. Short sessions should be left alone. | `go test ./...` |
+| `noisy-build` | A build log of thousands of lines with ANSI colour, progress redraws, and repeated warnings around one real error. | `./build.sh` succeeds |
+| `json-report` | An API tool printing 400 issues as pretty JSON; the agent filters them. | exact answer file |
+| `long-session` | Ten prompts reading 108 files, far past 200k tokens, then a question about the first files. | `SUMMARY.md` names at least 100 of 108 modules and owners |
+
+`long-session` is the one that tests old-turn summaries for quality: its last
+prompt needs details from turns that were condensed long before.
+
+## Offline results
+
+**These come from the mock model, not a real one.** The mock replays scripted
+tool calls and reports usage the way prompt caching would (the longest byte
+prefix shared with the previous request is a cache read, the rest a cache
+write), so a shorter, stable request really is cheaper. That checks the
+harness, the live rewriting path, recovery files, and the cache economics. It
+says nothing about model quality.
+
+| Task | Baseline pass | TokenDefrag pass | Baseline cost | TokenDefrag cost | Change |
+|---|---:|---:|---:|---:|---:|
+| `json-report` | 2/2 | 2/2 | $0.0327 | $0.0199 | -39.2% |
+| `long-session` | 2/2 | 2/2 | $3.5806 | $3.0911 | -13.7% |
+| `noisy-build` | 2/2 | 2/2 | $0.0380 | $0.0245 | -35.6% |
+| `quick-fix` | 2/2 | 2/2 | $0.0126 | $0.0126 | +0.0% |
+| **All** | **8/8** | **8/8** | **$7.3278** | **$6.2962** | **-14.1%** |
+
+Simulated costs at Sonnet 5.5 list prices, two attempts per variant, from
+`tokendefrag eval run --mock`.
+
+Two things the harness already showed:
+
+- **A summary near the end of a session can cost more than it saves.** With a
+  six-part version of `long-session`, the summary fired at the last prompts and
+  the treatment cost 1.3% more: the one-time cache rebuild had too few later
+  calls to repay it. The break-even check uses how long the session has run so
+  far as its guess of how long it will continue, and that guess can be wrong.
+- **Claude Code already shortens large shell output itself**, so with the real
+  agent the output rules fire less than in the mock. Running the real agent is
+  the only way to know what is left to save.
+
+## Real results
+
+Not run yet. A run against a real model needs a key you choose to spend and a
+budget. The four tasks with two attempts each cost roughly $10 to $20 at Sonnet
+5.5 list prices, most of it `long-session`; `--task quick-fix,noisy-build,json-report`
+costs well under $1. Results will be published here with the date, model,
+Claude Code version, and the raw `results.json`.
+
+## Reading the results
+
+- **Pass rates first.** A cheaper run that fails its check is not a saving.
+- **A few attempts are noisy.** Differences of a few percent per task are
+  within noise; use more attempts before drawing conclusions.
+- **Fallbacks** count condensed requests the provider rejected; any non-zero
+  number is a bug to report.

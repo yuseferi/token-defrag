@@ -6,6 +6,7 @@
 package rules
 
 import (
+	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -50,6 +51,26 @@ type Config struct {
 	MinDropTokens     int64   `json:"min_drop_tokens"`
 	PruneSafetyFactor float64 `json:"prune_safety_factor"`
 	LosslessMinTokens int64   `json:"lossless_min_tokens"`
+	// RecoveryDir is the directory named in stubs and summaries as the place
+	// where condensed originals are kept. Live mode writes them there.
+	RecoveryDir string `json:"-"`
+	// CollectRecovery fills Plan.Recovery with the originals of new rewrites.
+	CollectRecovery bool `json:"-"`
+}
+
+func (c Config) recoveryDir() string {
+	if c.RecoveryDir == "" {
+		return "~/.tokendefrag"
+	}
+	return c.RecoveryDir
+}
+
+// RecoveryFile is an original that a new rewrite condensed. Live mode must
+// store it before the condensed request is sent, so every pointer resolves.
+type RecoveryFile struct {
+	// Path is relative to Config.RecoveryDir.
+	Path string
+	Data []byte
 }
 
 // DefaultConfig is deliberately conservative about history edits.
@@ -138,6 +159,7 @@ type Plan struct {
 	SavedTokens      int64
 	ReplaySaved      int64
 	FreshSaved       int64
+	Recovery         []RecoveryFile
 }
 
 // TotalSaved returns non-overlapping approximate prompt tokens removed.
@@ -213,7 +235,7 @@ func ApplyRequest(session *Session, request Request, cfg Config) Plan {
 		if storedPruneMatches && len(session.Prunes) > 0 {
 			droppedBefore = session.Prunes[len(session.Prunes)-1].DroppedTokens
 		}
-		unpruned := max64(request.ContextTokens-session.FloorTokens, 0) + droppedBefore
+		unpruned := max(request.ContextTokens-session.FloorTokens, 0) + droppedBefore
 		if unpruned-droppedBefore > trigger && !alreadyPruned {
 			originalPlan := Plan{Messages: shareMessages(request.Messages), Skipped: plan.Skipped}
 			if originalPlan.newPrune(session, request, cfg, cold, unpruned, storedPruneMatches) {
@@ -221,6 +243,7 @@ func ApplyRequest(session *Session, request Request, cfg Config) Plan {
 				plan.Changes = visibleRewrites(plan.Changes, request.Messages, latest.Boundary)
 				plan.ReplaySaved = plan.TotalSaved()
 				plan.Changes = append(plan.Changes, originalPlan.Changes...)
+				plan.Recovery = append(plan.Recovery, originalPlan.Recovery...)
 				plan.Messages = appendPrune(replayMessages, latest.Boundary, latest.Summary)
 				plan.NewPrune = true
 				plan.HistoryEdit = true
@@ -317,7 +340,7 @@ func (p *Plan) newPrune(session *Session, request Request, cfg Config, cold bool
 		return false
 	}
 	digest := fingerprintMessages(p.Messages[:boundary])
-	summary := buildSummary(p.Messages, boundary, cfg.MaxSummaryTokens, digest[:16])
+	summary := buildSummary(p.Messages, boundary, cfg.MaxSummaryTokens, digest[:16], cfg.recoveryDir())
 	candidate := appendPrune(p.Messages, boundary, summary)
 	dropped := int64(float64(messageTokens(p.Messages[1:boundary]))*pruneScale(p.Messages, unpruned)) - tokens(summary)
 	if dropped <= 0 {
@@ -332,13 +355,21 @@ func (p *Plan) newPrune(session *Session, request Request, cfg Config, cold bool
 		p.Skipped["prune_below_min_drop"]++
 		return false
 	}
-	kept := max64(unpruned-dropped, 0)
+	kept := max(unpruned-dropped, 0)
 	if !cold && request.ReadMultiplier > 0 && gain > 0 {
 		nStar := (request.WriteMultiplier*float64(kept) - request.ReadMultiplier*float64(kept+gain)) / (request.ReadMultiplier * float64(gain))
 		if float64(countPrompts(p.Messages)) < cfg.PruneSafetyFactor*nStar {
 			p.Skipped["prune_deferred_break_even"]++
 			return false
 		}
+	}
+	if cfg.CollectRecovery {
+		var history bytes.Buffer
+		for _, message := range p.Messages[1:boundary] {
+			line, _ := json.Marshal(message)
+			history.Write(append(line, '\n'))
+		}
+		p.Recovery = append(p.Recovery, RecoveryFile{Path: "history/" + digest[:16] + ".jsonl", Data: history.Bytes()})
 	}
 	session.startRecall(p.Messages, boundary, summary)
 	session.Prunes = []prune{{PrefixHash: digest, SuffixHash: fingerprintMessages(p.Messages[boundary:]), Summary: summary, Boundary: boundary, KeptMessages: len(p.Messages) - boundary + 2, DroppedTokens: dropped}}
@@ -459,6 +490,9 @@ func (p *Plan) addHistoryBatch(session *Session, cfg Config, request Request) {
 		return
 	}
 	for _, item := range candidates {
+		if item.rule == LargeOutputs {
+			p.recover(cfg, item.original, item.original)
+		}
 		p.replaceResult(session, item.mi, item.bi, item.original, item.text, item.rule, false)
 	}
 }
@@ -476,8 +510,8 @@ func historyEditPays(session *Session, request Request, cfg Config, saved int64,
 	if cold {
 		return true
 	}
-	history := max64(request.ContextTokens-session.FloorTokens, 0)
-	once := request.WriteMultiplier*float64(max64(history-saved, 0)) - request.ReadMultiplier*float64(history)
+	history := max(request.ContextTokens-session.FloorTokens, 0)
+	once := request.WriteMultiplier*float64(max(history-saved, 0)) - request.ReadMultiplier*float64(history)
 	if once <= 0 {
 		return true
 	}
@@ -505,6 +539,7 @@ func (p *Plan) considerTrim(session *Session, mi, bi int, fresh bool, cfg Config
 	if tokens(replacement) > int64(cfg.LargeOutputTokens) {
 		trimmed := trimOutput(replacement, cfg, id)
 		if tokens(trimmed)*4 <= tokens(replacement)*3 {
+			p.recover(cfg, replacement, original)
 			parts = append(parts, part{Rule: LargeOutputs, Tokens: tokens(replacement) - tokens(trimmed)})
 			replacement = trimmed
 		}
@@ -584,7 +619,7 @@ func chooseBoundaryAfter(messages []transcript.Message, cfg Config, after int, u
 	}
 	scale := 1.0
 	if estimated > 0 {
-		scale = maxFloat(1, float64(unpruned)/float64(estimated))
+		scale = max(1, float64(unpruned)/float64(estimated))
 	}
 	suffix := make([]int64, len(messages)+1)
 	for i := len(messages) - 1; i >= 0; i-- {
@@ -603,7 +638,7 @@ func pruneScale(messages []transcript.Message, unpruned int64) float64 {
 	if estimated <= 0 {
 		return 1
 	}
-	return maxFloat(1, float64(unpruned)/float64(estimated))
+	return max(1, float64(unpruned)/float64(estimated))
 }
 
 func countPrompts(messages []transcript.Message) int {
@@ -616,13 +651,6 @@ func countPrompts(messages []transcript.Message) int {
 	return count
 }
 
-func maxFloat(a, b float64) float64 {
-	if a > b {
-		return a
-	}
-	return b
-}
-
 func appendPrune(messages []transcript.Message, boundary int, summary string) []transcript.Message {
 	out := make([]transcript.Message, 0, len(messages)-boundary+2)
 	out = append(out, shareMessage(messages[0]), transcript.Message{Role: "assistant", Content: []transcript.Block{{"type": "text", "text": summary}}})
@@ -630,6 +658,20 @@ func appendPrune(messages []transcript.Message, boundary int, summary string) []
 		out = append(out, shareMessage(message))
 	}
 	return out
+}
+
+// recover records the original of a trim, named by the digest of the text the
+// trim was computed from, which is the name its stub points at.
+func (p *Plan) recover(cfg Config, trimmedFrom, original string) {
+	if !cfg.CollectRecovery {
+		return
+	}
+	p.Recovery = append(p.Recovery, RecoveryFile{Path: "condensed/" + trimDigest(trimmedFrom) + ".txt", Data: []byte(original)})
+}
+
+func trimDigest(text string) string {
+	digest := sha256.Sum256([]byte(text))
+	return hex.EncodeToString(digest[:])[:16]
 }
 
 func trimOutput(original string, cfg Config, id string) string {
@@ -665,8 +707,7 @@ func trimOutput(original string, cfg Config, id string) string {
 	if previous+1 < len(lines) {
 		out = append(out, fmt.Sprintf("… [TokenDefrag: lines %d-%d omitted] …", previous+2, len(lines)))
 	}
-	digest := sha256.Sum256([]byte(original))
-	out = append(out, fmt.Sprintf("[TokenDefrag: kept head, tail, and every error line from %d lines. Full output in live mode: ~/.tokendefrag/condensed/%s.txt (tool result %s).]", len(lines), hex.EncodeToString(digest[:])[:16], id))
+	out = append(out, fmt.Sprintf("[TokenDefrag: kept head, tail, and every error line from %d lines. Full output in live mode: %s/condensed/%s.txt (tool result %s).]", len(lines), cfg.recoveryDir(), trimDigest(original), id))
 	return strings.Join(out, "\n")
 }
 
@@ -1035,28 +1076,4 @@ func appendUnique(items []string, value string, limit int) []string {
 		items = items[1:]
 	}
 	return append(items, value)
-}
-func min(a, b int) int {
-	if a < b {
-		return a
-	}
-	return b
-}
-func max(a, b int) int {
-	if a > b {
-		return a
-	}
-	return b
-}
-func max64(a, b int64) int64 {
-	if a > b {
-		return a
-	}
-	return b
-}
-func min64(a, b int64) int64 {
-	if a < b {
-		return a
-	}
-	return b
 }

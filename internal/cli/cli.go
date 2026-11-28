@@ -44,6 +44,8 @@ Usage:
   tokendefrag opencode uninstall        remove it
   tokendefrag stats [--since 7d] [--json]
   tokendefrag off | on                  bypass TokenDefrag at once, or resume shadow mode
+  tokendefrag eval run --mock           paired benchmark, offline against a mock model
+  tokendefrag eval run --budget 5 --yes paired benchmark with Claude Code (TOKENDEFRAG_EVAL_API_KEY)
   tokendefrag doctor [--root PATH]
   tokendefrag purge --yes
   tokendefrag version
@@ -64,7 +66,7 @@ Estimate flags:
   --verbose          Add safety counters, cache-rebuild detail, and assumptions
   --json             Machine-readable full report
 
-Live rewriting (shadow off) and the paired eval are not implemented yet.
+Live rewriting is used only inside the paired eval's sandbox; shadow off is not available.
 `
 
 // Main runs a command and returns a process exit code.
@@ -150,8 +152,11 @@ func Main(args []string, stdout, stderr io.Writer) int {
 		}
 		return 0
 	case "eval":
-		fmt.Fprintln(stderr, "tokendefrag: the paired eval is planned and needs explicit approval because it calls real model APIs; no proxy or live mode is installed by it")
-		return 2
+		if err := runEval(args[1:], stdout, stderr); err != nil {
+			fmt.Fprintln(stderr, "tokendefrag:", err)
+			return 1
+		}
+		return 0
 	default:
 		fmt.Fprintf(stderr, "tokendefrag: unknown command %q\n\n%s", args[0], help)
 		return 2

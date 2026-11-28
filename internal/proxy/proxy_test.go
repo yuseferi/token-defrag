@@ -282,3 +282,91 @@ func TestClientForwardedForHeaderPassesThrough(t *testing.T) {
 		t.Fatal("custom header dropped")
 	}
 }
+
+func liveBody(t *testing.T) string {
+	t.Helper()
+	var output strings.Builder
+	for i := 0; i < 3000; i++ {
+		output.WriteString("synthetic build line " + strings.Repeat("x", 20) + " " + string(rune('a'+i%26)) + "\n")
+	}
+	request := map[string]any{"model": "claude-test", "max_tokens": 10, "system": "synthetic system",
+		"messages": []any{
+			map[string]any{"role": "user", "content": "build it"},
+			map[string]any{"role": "assistant", "content": []any{map[string]any{"type": "tool_use", "id": "t1", "name": "Bash", "input": map[string]any{"command": "make"}}}},
+			map[string]any{"role": "user", "content": []any{map[string]any{"type": "tool_result", "tool_use_id": "t1", "content": output.String()}}},
+		}}
+	data, _ := json.Marshal(request)
+	return string(data)
+}
+
+func startLive(t *testing.T, upstreamURL string) (*Server, string) {
+	t.Helper()
+	home := t.TempDir()
+	t.Setenv("TOKENDEFRAG_HOME", home)
+	engine := shadow.NewLive(testPrices(t), rules.DefaultConfig())
+	server, err := Start(Options{Upstream: upstreamURL, Engine: engine, Live: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = server.Close() })
+	return server, home
+}
+
+func TestLiveSendsCondensedRequestAndStoresOriginal(t *testing.T) {
+	api, requests := upstream(t, func(w http.ResponseWriter) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, `{"usage":{"input_tokens":3,"cache_creation_input_tokens":500,"output_tokens":4}}`)
+	})
+	server, home := startLive(t, api.URL)
+	body := liveBody(t)
+	response := post(t, server.URL, body, map[string]string{"x-api-key": "sk-live"})
+	_, _ = io.ReadAll(response.Body)
+	response.Body.Close()
+	got := <-requests
+	if len(got.body) >= len(body) || !strings.Contains(string(got.body), "TokenDefrag: kept head, tail") {
+		t.Fatalf("request was not condensed: %d >= %d", len(got.body), len(body))
+	}
+	if !strings.Contains(string(got.body), `"system":"synthetic system"`) || got.headers.Get("x-api-key") != "sk-live" {
+		t.Fatal("other fields or headers changed")
+	}
+	matches, _ := filepath.Glob(filepath.Join(home, "condensed", "*.txt"))
+	if len(matches) != 1 {
+		t.Fatalf("expected one stored original, got %v", matches)
+	}
+	if !strings.Contains(string(got.body), home+"/condensed/") {
+		t.Fatal("stub does not point at the stored original")
+	}
+	_ = server.Close()
+	data, _ := os.ReadFile(filepath.Join(home, "stats", "ledger.jsonl"))
+	if !strings.Contains(string(data), `"live":true`) {
+		t.Fatalf("ledger did not record a live request: %s", data)
+	}
+}
+
+func TestLiveFallsBackToOriginalWhenRejected(t *testing.T) {
+	var bodies []string
+	api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		data, _ := io.ReadAll(r.Body)
+		bodies = append(bodies, string(data))
+		if strings.Contains(string(data), "TokenDefrag:") {
+			w.WriteHeader(http.StatusBadRequest)
+			_, _ = io.WriteString(w, `{"error":"synthetic rejection"}`)
+			return
+		}
+		_, _ = io.WriteString(w, `{"usage":{"input_tokens":3,"output_tokens":4}}`)
+	}))
+	defer api.Close()
+	server, home := startLive(t, api.URL)
+	body := liveBody(t)
+	response := post(t, server.URL, body, nil)
+	_, _ = io.ReadAll(response.Body)
+	response.Body.Close()
+	if response.StatusCode != http.StatusOK || len(bodies) != 2 || bodies[1] != body {
+		t.Fatalf("expected a rejected rewrite then the original: status %d, %d requests", response.StatusCode, len(bodies))
+	}
+	_ = server.Close()
+	data, _ := os.ReadFile(filepath.Join(home, "stats", "ledger.jsonl"))
+	if !strings.Contains(string(data), `"fallback":true`) {
+		t.Fatalf("fallback not recorded: %s", data)
+	}
+}

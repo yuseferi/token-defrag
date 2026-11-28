@@ -183,9 +183,9 @@ func collectSummary(messages []transcript.Message, boundary int) summaryData {
 	return data
 }
 
-func buildSummary(messages []transcript.Message, boundary, maxTokens int, digest string) string {
+func buildSummary(messages []transcript.Message, boundary, maxTokens int, digest, recoveryDir string) string {
 	data := collectSummary(messages, boundary)
-	header := fmt.Sprintf("[TokenDefrag: earlier turns (messages 2-%d of %d) are condensed below. The first message and everything after this summary are unchanged. Full history is stored locally at ~/.tokendefrag/history/%s.jsonl in live mode. Re-read a file before editing it if its current contents matter.]", boundary, len(messages), digest)
+	header := fmt.Sprintf("[TokenDefrag: earlier turns (messages 2-%d of %d) are condensed below. The first message and everything after this summary are unchanged. Full history is stored locally at %s/history/%s.jsonl in live mode. Re-read a file before editing it if its current contents matter.]", boundary, len(messages), recoveryDir, digest)
 	limits := map[string]int{"prompt": 4000, "prompt_old": 1500, "recent_prompts": 12, "middle_prompts": 10000, "reply": 2500, "replies": 40, "files": 120, "commands": 60, "subagent": 1500, "subagents": 12, "errors": 25, "defined": 25, "command_paths": 80, "system_notes": 6, "system_note": 2000}
 	floors := map[string]int{"prompt": 400, "prompt_old": 120, "recent_prompts": 3, "middle_prompts": 0, "reply": 200, "replies": 4, "files": 20, "commands": 8, "subagent": 200, "subagents": 3, "errors": 5, "defined": 0, "command_paths": 0, "system_notes": 1, "system_note": 300}
 	render := func() string { return renderSummary(data, header, limits) }

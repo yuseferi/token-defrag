@@ -1,0 +1,232 @@
+package eval
+
+import (
+	"bufio"
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"io/fs"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"sync"
+	"time"
+
+	"github.com/yuseferi/token-defrag/internal/pricing"
+	"github.com/yuseferi/token-defrag/internal/proxy"
+	"github.com/yuseferi/token-defrag/internal/rules"
+	"github.com/yuseferi/token-defrag/internal/shadow"
+)
+
+// Variants of every task.
+const (
+	Baseline    = "baseline"
+	TokenDefrag = "tokendefrag"
+)
+
+// Options configure a run.
+type Options struct {
+	Tasks    []Task
+	Agent    Agent
+	Upstream string
+	Prices   *pricing.Table
+	Attempts int
+	// BudgetUSD stops the whole run once this much has been billed. Zero
+	// means no limit, which is only allowed against the mock API.
+	BudgetUSD float64
+	Out       string
+	Log       io.Writer
+	// Mock is the offline API to script per task, when running offline.
+	Mock *MockAPI
+}
+
+// Run is one task attempt in one variant.
+type Run struct {
+	Task      string  `json:"task"`
+	Variant   string  `json:"variant"`
+	Attempt   int     `json:"attempt"`
+	Passed    bool    `json:"passed"`
+	CostUSD   float64 `json:"cost_usd"`
+	Requests  int     `json:"requests"`
+	Prompt    int64   `json:"prompt_tokens"`
+	CacheRead int64   `json:"cache_read_tokens"`
+	Output    int64   `json:"output_tokens"`
+	Rewritten int     `json:"rewritten_requests"`
+	Fallbacks int     `json:"fallbacks"`
+	Error     string  `json:"error,omitempty"`
+	Seconds   float64 `json:"seconds"`
+}
+
+// Results is everything a run produced.
+type Results struct {
+	Schema   string    `json:"schema"`
+	Agent    string    `json:"agent"`
+	Started  time.Time `json:"started"`
+	Budget   float64   `json:"budget_usd"`
+	Spent    float64   `json:"spent_usd"`
+	Stopped  string    `json:"stopped,omitempty"`
+	Runs     []Run     `json:"runs"`
+	Attempts int       `json:"attempts"`
+}
+
+// Execute runs every task, alternating variants attempt by attempt so drift
+// in the provider affects both alike.
+func Execute(ctx context.Context, options Options) (Results, error) {
+	if options.BudgetUSD <= 0 && options.Mock == nil {
+		return Results{}, fmt.Errorf("a budget is required for runs against a real model API")
+	}
+	if options.Attempts <= 0 {
+		options.Attempts = 2
+	}
+	if options.Log == nil {
+		options.Log = io.Discard
+	}
+	results := Results{Schema: "tokendefrag.eval.v1", Agent: options.Agent.Name(), Started: time.Now().UTC(),
+		Budget: options.BudgetUSD, Attempts: options.Attempts}
+	var mu sync.Mutex
+	spent := 0.0
+	allow := func() bool {
+		mu.Lock()
+		defer mu.Unlock()
+		return options.BudgetUSD <= 0 || spent < options.BudgetUSD
+	}
+	for _, task := range options.Tasks {
+		for attempt := 1; attempt <= options.Attempts; attempt++ {
+			for _, variant := range []string{Baseline, TokenDefrag} {
+				if !allow() {
+					results.Stopped = "budget reached"
+					results.Spent = spent
+					return results, nil
+				}
+				run := runOne(ctx, options, task, variant, attempt, allow, func(cost float64) {
+					mu.Lock()
+					spent += cost
+					mu.Unlock()
+				})
+				fmt.Fprintf(options.Log, "%-18s %-12s #%d  passed=%-5t cost=$%.4f requests=%d rewritten=%d\n",
+					task.Name, variant, attempt, run.Passed, run.CostUSD, run.Requests, run.Rewritten)
+				results.Runs = append(results.Runs, run)
+			}
+		}
+	}
+	results.Spent = spent
+	return results, nil
+}
+
+func runOne(ctx context.Context, options Options, task Task, variant string, attempt int, allow func() bool, charge func(float64)) Run {
+	run := Run{Task: task.Name, Variant: variant, Attempt: attempt}
+	started := time.Now()
+	defer func() { run.Seconds = time.Since(started).Seconds() }()
+	dir := filepath.Join(options.Out, "runs", task.Name, fmt.Sprintf("%s-%d", variant, attempt))
+	_ = os.RemoveAll(dir)
+	workdir := filepath.Join(dir, "repo")
+	home := filepath.Join(dir, "home")
+	if err := copyTree(filepath.Join(task.Dir, "repo"), workdir); err != nil {
+		run.Error = "copy: " + err.Error()
+		return run
+	}
+	logFile, err := os.Create(filepath.Join(dir, "agent.log"))
+	if err != nil {
+		run.Error = err.Error()
+		return run
+	}
+	defer logFile.Close()
+	if task.Setup != "" {
+		if output, failed := runShell(ctx, task, workdir, task.Setup); failed {
+			run.Error = "setup failed"
+			fmt.Fprintln(logFile, output)
+			return run
+		}
+	}
+	_ = exec.Command("git", "-C", workdir, "init", "-q").Run()
+	_ = exec.Command("git", "-C", workdir, "-c", "user.name=eval", "-c", "user.email=eval@example.invalid", "add", "-A").Run()
+	_ = exec.Command("git", "-C", workdir, "-c", "user.name=eval", "-c", "user.email=eval@example.invalid", "commit", "-qm", "start").Run()
+
+	// Each run has its own TokenDefrag home: its own ledger and stored originals.
+	previousHome, hadHome := os.LookupEnv("TOKENDEFRAG_HOME")
+	_ = os.Setenv("TOKENDEFRAG_HOME", home)
+	defer func() {
+		if hadHome {
+			_ = os.Setenv("TOKENDEFRAG_HOME", previousHome)
+		} else {
+			_ = os.Unsetenv("TOKENDEFRAG_HOME")
+		}
+	}()
+	var engine *shadow.Engine
+	if variant == TokenDefrag {
+		engine = shadow.NewLive(options.Prices, rules.DefaultConfig())
+	} else {
+		engine = shadow.New(options.Prices, rules.DefaultConfig())
+	}
+	engine.OnRecord(func(record shadow.Record) {
+		if record.Priced {
+			charge(record.BeforeUSD)
+		}
+	})
+	if options.Mock != nil {
+		options.Mock.Use(task)
+	}
+	server, err := proxy.Start(proxy.Options{Upstream: options.Upstream, Engine: engine, Live: variant == TokenDefrag, Allow: allow})
+	if err != nil {
+		run.Error = err.Error()
+		return run
+	}
+	if err := options.Agent.Run(ctx, task, workdir, server.URL, logFile); err != nil {
+		run.Error = err.Error()
+	}
+	_ = server.Close()
+	_, failed := runShell(ctx, task, workdir, task.Check)
+	run.Passed = !failed
+	collect(&run, engine.LedgerPath())
+	return run
+}
+
+func collect(run *Run, ledger string) {
+	file, err := os.Open(ledger)
+	if err != nil {
+		return
+	}
+	defer file.Close()
+	scanner := bufio.NewScanner(file)
+	scanner.Buffer(make([]byte, 64*1024), 4<<20)
+	for scanner.Scan() {
+		var record shadow.Record
+		if json.Unmarshal(scanner.Bytes(), &record) != nil || record.Usage == nil {
+			continue
+		}
+		run.Requests++
+		run.CostUSD += record.BeforeUSD
+		run.Prompt += record.Usage.PromptTokens()
+		run.CacheRead += record.Usage.CacheRead
+		run.Output += record.Usage.Output
+		if record.Live {
+			run.Rewritten++
+		}
+		if record.Fallback {
+			run.Fallbacks++
+		}
+	}
+}
+
+func copyTree(source, target string) error {
+	return filepath.WalkDir(source, func(path string, entry fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		relative, _ := filepath.Rel(source, path)
+		destination := filepath.Join(target, relative)
+		if entry.IsDir() {
+			return os.MkdirAll(destination, 0o755)
+		}
+		info, err := entry.Info()
+		if err != nil {
+			return err
+		}
+		data, err := os.ReadFile(path)
+		if err != nil {
+			return err
+		}
+		return os.WriteFile(destination, data, info.Mode().Perm())
+	})
+}

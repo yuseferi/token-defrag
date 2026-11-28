@@ -199,9 +199,11 @@ OpenCode context hook -- copy of messages --> engine (stdio) -----------------+-
 - Shadow plans use the conservative scenario (thinking-prefix enforced).
 - Frozen rewrite state lives in memory for the life of the proxy or plugin.
 
-## Live mode design (not implemented)
+## Live mode design (eval only so far)
 
-Only after shadow measurements and a paired eval, and per rule:
+The paired eval (`internal/eval`, [eval.md](eval.md)) already uses this path
+inside per-run sandboxes: `shadow.NewLive` plus `proxy.Options.Live`. Everyday
+use waits for real eval results, and then comes per rule:
 
 1. Replay stored rewrites, then plan new ones, exactly as shadow does.
 2. Validate the transformed request: tool-call pairing, untouched signed

@@ -26,6 +26,13 @@ All notable changes to TokenDefrag are documented here. The format follows
   hands a copy of each request to `tokendefrag engine --stdio` without waiting,
   verified end to end against OpenCode 2.4.2 with a mock provider.
 - `tokendefrag stats`, `tokendefrag off` / `on`, `tokendefrag shadow on`.
+- **Paired eval**: `tokendefrag eval run` runs synthetic coding tasks with and
+  without TokenDefrag and compares billed cost and pass rate. TokenDefrag runs
+  send condensed requests through a per-run proxy that stores every original
+  first and falls back to the original request if the provider rejects it. A
+  mock model API with prompt-cache-accurate usage makes `--mock` runs free;
+  real runs need `TOKENDEFRAG_EVAL_API_KEY`, `--budget`, and `--yes`.
+- Request validation for condensed conversations (tool-call pairing, shape).
 - GoReleaser releases with checksums, a Homebrew cask, and a checksum-verifying
   install script.
 - Logo, concept illustrations, and a social preview image.
@@ -45,6 +52,7 @@ All notable changes to TokenDefrag are documented here. The format follows
 
 ### Changed
 
+- Requires Go 1.27 (toolchain 1.27.4); dependencies updated.
 - Shadow-mode state is bounded: idle conversations are dropped after six hours
   and at most 512 are kept, so long-running proxies and plugins stay small.
 - Redesigned text report: cost shares with bars, thousands separators, and a

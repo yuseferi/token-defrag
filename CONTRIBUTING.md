@@ -6,7 +6,7 @@ not implemented yet.
 
 ## Development setup
 
-Requires Go 1.24 or newer.
+Requires Go 1.27 or newer (the `go.mod` toolchain line pins 1.27.4; `GOTOOLCHAIN=auto` fetches it).
 
 ```sh
 git clone https://github.com/yuseferi/token-defrag.git

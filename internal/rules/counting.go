@@ -134,7 +134,7 @@ func imageTokens(block map[string]any) int64 {
 	if !ok || width <= 0 || height <= 0 {
 		return 1600
 	}
-	return max64(1, min64(maxImageTokens, int64(width)*int64(height)/750))
+	return max(1, min(maxImageTokens, int64(width)*int64(height)/750))
 }
 
 func imageDimensions(data []byte) (int, int, bool) {

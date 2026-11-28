@@ -1,0 +1,13 @@
+name: noisy-build
+description: A build that prints thousands of noisy log lines around one real error.
+prompts:
+  - Run ./build.sh. It fails. Find the real cause in the build output and fix it so ./build.sh succeeds. Do not edit build.sh or the tests.
+check: ./build.sh >/dev/null 2>&1
+max_turns: 20
+mock:
+  - bash:
+      - ./build.sh 2>&1
+      - cat config.go
+      - cp "$TASK_DIR/mock/config.go.txt" config.go
+      - ./build.sh 2>&1 | tail -3
+    reply: The retry limit in config.go was 0; set it to 3.

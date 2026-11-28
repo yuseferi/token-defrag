@@ -45,6 +45,12 @@ type Options struct {
 	Engine   *shadow.Engine
 	// Mode is consulted on every request so `tokendefrag off` applies at once.
 	Mode func() string
+	// Live sends condensed requests. It requires an engine from
+	// shadow.NewLive and is used only by the paired eval.
+	Live bool
+	// Allow, when set, is asked before each request; false answers 402
+	// without contacting the upstream. The eval uses it as a hard budget cap.
+	Allow func() bool
 }
 
 // Start listens on a random loopback port.
@@ -123,6 +129,12 @@ func newHandler(upstream *url.URL, options Options, address string, pending *tra
 			http.Error(w, "forbidden", http.StatusForbidden)
 			return
 		}
+		if options.Allow != nil && !options.Allow() {
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusPaymentRequired)
+			_, _ = io.WriteString(w, `{"type":"error","error":{"type":"budget_exceeded","message":"TokenDefrag eval budget reached"}}`)
+			return
+		}
 		if options.Engine == nil || r.Method != http.MethodPost || !isMessages(r.URL.Path) || (options.Mode != nil && options.Mode() == shadow.ModeOff) {
 			reverse.ServeHTTP(w, r)
 			return
@@ -145,6 +157,10 @@ func newHandler(upstream *url.URL, options Options, address string, pending *tra
 			return
 		}
 		_ = original.Close()
+		if options.Live {
+			serveLive(w, r, upstream, body, options.Engine, pending)
+			return
+		}
 		r.Body = io.NopCloser(bytes.NewReader(body))
 		r.ContentLength = int64(len(body))
 		// Planning runs beside the upstream call, so it adds no latency.

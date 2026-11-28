@@ -1,0 +1,13 @@
+name: quick-fix
+description: A one-line bug in a tiny Go package. Short sessions should be left alone.
+prompts:
+  - The tests fail. Find the bug and fix it so `go test ./...` passes. Do not change the tests.
+check: go test ./... >/dev/null 2>&1
+max_turns: 15
+mock:
+  - bash:
+      - go test ./... 2>&1 | tail -20
+      - cat calc.go
+      - cp "$TASK_DIR/mock/calc.go.txt" calc.go
+      - go test ./...
+    reply: Fixed Sum, which subtracted instead of adding.

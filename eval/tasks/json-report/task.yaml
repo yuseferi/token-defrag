@@ -1,0 +1,12 @@
+name: json-report
+description: An API tool that prints a large pretty-printed JSON document.
+prompts:
+  - Run ./api.sh to list the issue tracker's issues. Write the ids of every open issue that has the label "blocker" to answer.txt, one id per line, in ascending order.
+setup: ./generate.sh
+check: ./check.sh
+max_turns: 15
+mock:
+  - bash:
+      - ./api.sh
+      - seq 1 400 | awk '$1 % 7 == 0 && $1 % 3 != 0 { printf "SYN-%d\n", $1 }' > answer.txt
+    reply: Wrote the open blocker ids to answer.txt.
