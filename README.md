@@ -14,41 +14,11 @@ Estimate potential savings offline for Claude Code and OpenCode.
 
 **Claude Code:** opt-in live rewriting · **OpenCode:** offline estimates and shadow measurements, including Bedrock · one Go binary · no telemetry
 
-[Install](#quick-start) · [Save tokens](#save-tokens-in-claude-code) · [Benchmarks](#benchmarks) · [How it works](#how-it-works) · [Roadmap](#roadmap)
-
-<img src="docs/assets/demo.gif" alt="How to enable live rewriting in Claude Code and see condensed requests in stats" width="760">
-
-<sub>Actual CLI output from the <a href="docs/eval.md#offline-results">synthetic noisy-build eval</a> with a mock model.</sub>
+[Install](#quick-start) · [Save in Claude Code](#save-tokens-in-claude-code) · [Save in OpenCode](#reduce-token-cost-in-opencode) · [Benchmarks](#benchmarks)
 
 </div>
 
 ---
-
-The [offline synthetic benchmark](docs/benchmarks.md) estimates **44.4% lower API-equivalent cost**
-overall (**51.2%** in marathon sessions, **1.0%** in quick fixes). In the [paired mock eval](docs/eval.md#offline-results),
-live mode rewrote 120 requests and sent **37.3% fewer prompt tokens** across the same tasks.
-Savings and task quality on long sessions with a hosted model are [still unverified](docs/eval.md#real-agent-results).
-
-## The problem
-
-Every turn of an agent session sends the whole conversation again. With prompt caching that
-re-read is cheaper per token, but it happens on every call, and the conversation only grows.
-
-![The re-reading tax: each call re-sends the whole conversation; TokenDefrag condenses old turns once](docs/assets/concept-rereading.png)
-
-On the [reproducible benchmark corpus](docs/benchmarks.md) (synthetic Claude Code sessions, no
-real prompts or code):
-
-| | |
-|---|---|
-| Sessions, API calls | 20 sessions, 1,392 calls |
-| API-equivalent cost | $118.57 |
-| **Spent re-reading and re-writing the context cache** | **$108.73 (91.7%)** |
-| Spent on the model's actual output | $9.82 (8.3%) |
-
-Your own numbers will differ; `tokendefrag estimate` shows them in a few seconds, offline.
-
-Long, tool-heavy sessions offer the most room for savings in the benchmark.
 
 ## Quick start
 
@@ -56,32 +26,9 @@ Long, tool-heavy sessions offer the most room for savings in the benchmark.
 brew install --cask yuseferi/tap/tokendefrag        # macOS, Homebrew
 # or: curl -fsSL https://raw.githubusercontent.com/yuseferi/token-defrag/main/scripts/install.sh | sh
 # or: go install github.com/yuseferi/token-defrag/cmd/tokendefrag@latest
-
-tokendefrag estimate              # estimate savings on past sessions, offline
-tokendefrag claude                # measure requests in shadow mode by default
-tokendefrag opencode install      # measure OpenCode requests in shadow mode
 ```
 
-To apply rewrites, [start a Claude Code session in live mode](#save-tokens-in-claude-code).
-
-`estimate` reads the last 30 days of Claude Code transcripts (`~/.claude/projects`) and OpenCode's
-local database (`~/.local/share/opencode/opencode.db`), read-only, and prints counts and costs
-only. A month of history takes a few seconds.
-
-```sh
-tokendefrag estimate --agent opencode           # one agent
-tokendefrag estimate --since 7d --top 20        # a shorter window, more sessions listed
-tokendefrag estimate --verbose                  # safety counters, inferred prices, every assumption
-tokendefrag estimate --json > estimate.json     # the full machine-readable report
-tokendefrag off                                 # bypass TokenDefrag at once (tokendefrag on resumes)
-```
-
-Releases are static binaries for macOS and Linux (arm64 and amd64) with a `SHA256SUMS` file;
-the install script verifies the checksum and installs into `~/.local/bin` (with a short `tdf`
-alias). From source (Go 1.27.4 or newer): `git clone https://github.com/yuseferi/token-defrag && cd token-defrag &&
-go build -trimpath -o bin/tokendefrag ./cmd/tokendefrag`, or `task build` if you have [Task](https://taskfile.dev).
-
-## Save tokens in Claude Code
+### Save tokens in Claude Code
 
 Live mode is available starting with **v0.3.0**. Try it in one long debugging or refactoring session:
 
@@ -102,8 +49,56 @@ difference is an estimate rather than a measured reduction in your bill.
 
 Use `tokendefrag live on` to enable rewriting for future `tokendefrag claude` launches.
 `tokendefrag live off` restores the shadow default; `tokendefrag off` also bypasses live mode
-in running sessions. OpenCode's plugin currently measures only.
-Claude Code running through Bedrock or Vertex bypasses the proxy.
+in running sessions. Claude Code running through Bedrock or Vertex bypasses the proxy.
+
+### Reduce token cost in OpenCode
+
+TokenDefrag can show where your OpenCode sessions spend tokens and estimate savings, including on
+Bedrock. Its OpenCode plugin runs in shadow mode, so reducing what reaches the model is still a
+manual step.
+
+```sh
+tokendefrag estimate --agent opencode --since 7d  # find costly sessions and what drove the estimate
+tokendefrag opencode install                     # optional: measure new requests in shadow mode
+```
+
+- **If tool output dominates:** ask OpenCode to search first and read only matching lines or files.
+  For noisy tests, save the full log to a file and ask it to read the failure and nearby lines.
+- **If old context dominates:** use OpenCode's **Compact session** action from the command palette
+  when you still need to continue the same task. [Compaction](https://opencode.ai/docs/compaction)
+  uses a summary call, so it works best when there are enough turns left to benefit from the
+  shorter context. For unrelated work, start a new session with `/new`.
+
+After a few comparable sessions, rerun the estimate and compare the input and cache costs.
+If you installed the plugin, `tokendefrag stats --since 7d` also shows which rules would have
+shortened new requests.
+
+### What the benchmarks show
+
+The [offline synthetic benchmark](docs/benchmarks.md) estimates **44.4% lower API-equivalent cost**
+overall (**51.2%** in marathon sessions, **1.0%** in quick fixes). In the
+[paired mock eval](docs/eval.md#offline-results), live mode rewrote 120 requests and sent
+**37.3% fewer prompt tokens** across the same tasks. These are Claude Code results; they don't
+measure realized OpenCode savings. Hosted long-session savings and task quality are
+[still unverified](docs/eval.md#real-agent-results).
+
+<div align="center">
+<img src="docs/assets/demo.gif" alt="How to enable live rewriting in Claude Code and see condensed requests in stats" width="760">
+<br>
+<sub>Claude Code live-mode stats from the <a href="docs/eval.md#offline-results">synthetic noisy-build eval</a> with a mock model.</sub>
+</div>
+
+## The problem
+
+Every turn of an agent session sends the conversation again. With prompt caching that
+re-read is cheaper per token, but it happens on every call, and the conversation only grows.
+
+![The re-reading tax: each call re-sends the whole conversation; TokenDefrag condenses old turns once](docs/assets/concept-rereading.png)
+
+On the [reproducible benchmark corpus](docs/benchmarks.md), re-reading and rewriting the context
+cache accounted for **$108.73 of $118.57** in modeled cost across 20 synthetic Claude Code sessions.
+Run `tokendefrag estimate` to see the breakdown for your own history. It reads the last 30 days of
+Claude Code transcripts and OpenCode's local database without modifying them.
 
 ## Benchmarks
 
@@ -254,6 +249,11 @@ TokenDefrag's estimator is adapted from Lightfoot (see [credits](#credits)).
 Details: [docs/privacy.md](docs/privacy.md).
 
 ## Command reference
+
+Release binaries cover macOS and Linux (arm64 and amd64). The install script verifies
+`SHA256SUMS` and installs `tokendefrag` and its `tdf` alias into `~/.local/bin`. To build from
+source with Go 1.27.4 or newer, run `go build -trimpath -o bin/tokendefrag ./cmd/tokendefrag`
+or `task build` from the checkout.
 
 | Command | Purpose |
 |---|---|
