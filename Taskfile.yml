@@ -69,10 +69,15 @@ tasks:
       - node scripts/render-assets.mjs
 
   demo:
-    desc: Record docs/assets/demo.gif with vhs on the synthetic corpus
+    desc: Record the live-mode GIF with VHS and a synthetic mock eval
     cmds:
       - task: build
-      - rm -rf .demo && mkdir -p .demo/data
-      - go run ./bench -keep .demo/claude/projects -out /dev/null -runs 1
-      - PATH="{{.ROOT_DIR}}/bin:$PATH" TOKENDEFRAG_DEMO="{{.ROOT_DIR}}/.demo" vhs docs/demo.tape
-      - rm -rf .demo
+      - |
+        set -eu
+        demo=$(mktemp -d)
+        trap 'rm -rf "$demo"' EXIT
+        bin/{{.BINARY}} eval run --mock --task noisy-build --attempts 1 --out "$demo/eval" > "$demo/eval.log"
+        export PATH="{{.ROOT_DIR}}/bin:$PATH"
+        export TOKENDEFRAG_HOME="$demo/eval/runs/noisy-build/tokendefrag-1/home"
+        tokendefrag stats | grep -Eq 'Live: [1-9][0-9]* requests sent condensed'
+        vhs docs/demo.tape

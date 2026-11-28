@@ -16,9 +16,9 @@ Estimate potential savings offline for Claude Code and OpenCode.
 
 [Install](#quick-start) · [Save tokens](#save-tokens-in-claude-code) · [Benchmarks](#benchmarks) · [How it works](#how-it-works) · [Roadmap](#roadmap)
 
-<img src="docs/assets/demo.gif" alt="tokendefrag estimate running on the synthetic benchmark corpus" width="760">
+<img src="docs/assets/demo.gif" alt="How to enable live rewriting in Claude Code and see condensed requests in stats" width="760">
 
-<sub>Real CLI output on the <a href="docs/benchmarks.md">synthetic benchmark corpus</a>, not on private sessions.</sub>
+<sub>Actual CLI output from the <a href="docs/eval.md#offline-results">synthetic noisy-build eval</a> with a mock model.</sub>
 
 </div>
 
