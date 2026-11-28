@@ -140,7 +140,7 @@ func (a ClaudeAgent) Run(ctx context.Context, task Task, workdir, baseURL string
 		}
 		cmd := exec.CommandContext(ctx, binary, args...)
 		cmd.Dir = workdir
-		cmd.Env = append(cleanEnv(), "ANTHROPIC_BASE_URL="+baseURL, "ANTHROPIC_API_KEY="+a.APIKey,
+		cmd.Env = append(cleanEnv(), "ANTHROPIC_BASE_URL="+baseURL, envEntry("ANTHROPIC_API_KEY", a.APIKey),
 			"CLAUDE_CONFIG_DIR="+config, "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1", "DISABLE_AUTOUPDATER=1", "TASK_DIR="+task.Dir)
 		if a.Model != "" {
 			// Background requests (titles, summaries) use the same model, so a
@@ -154,6 +154,9 @@ func (a ClaudeAgent) Run(ctx context.Context, task Task, workdir, baseURL string
 	}
 	return nil
 }
+
+// envEntry formats one KEY=value environment entry.
+func envEntry(name, value string) string { return name + "=" + value }
 
 // taskEnvNames are the only variables setup, check, and scripted commands see.
 var taskEnvNames = []string{"PATH", "HOME", "USER", "LOGNAME", "SHELL", "TMPDIR", "LANG", "LC_ALL", "TERM",
