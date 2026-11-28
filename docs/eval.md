@@ -46,9 +46,9 @@ case (its whole prompt as a cache write plus its full `max_tokens` of output)
 is checked against what is left; if it does not fit, the request gets `402`
 and the run stops. A request whose usage cannot be priced also stops the run.
 Claude Code can send a few requests in parallel, so the total can pass the
-budget by at most those in flight. Live rewriting exists only inside
-these per-run proxies; `tokendefrag claude` and the OpenCode plugin never
-rewrite.
+budget by at most those in flight. Eval rewrites are isolated to these per-run
+proxies. For everyday use, `tokendefrag claude --live` opts into rewriting;
+the OpenCode plugin only measures.
 
 ### What a run stores
 
@@ -85,16 +85,21 @@ write), so a shorter, stable request really is cheaper. That checks the
 harness, the live rewriting path, recovery files, and the cache economics. It
 says nothing about model quality.
 
-| Task | Baseline pass | TokenDefrag pass | Baseline cost | TokenDefrag cost | Change |
-|---|---:|---:|---:|---:|---:|
-| `json-report` | 2/2 | 2/2 | $0.0327 | $0.0199 | -39.2% |
-| `long-session` | 2/2 | 2/2 | $3.5806 | $3.0911 | -13.7% |
-| `noisy-build` | 2/2 | 2/2 | $0.0380 | $0.0245 | -35.6% |
-| `quick-fix` | 2/2 | 2/2 | $0.0126 | $0.0126 | +0.0% |
-| **All** | **8/8** | **8/8** | **$7.3278** | **$6.2962** | **-14.1%** |
+| Task | Baseline pass | TokenDefrag pass | Baseline prompt tokens | TokenDefrag prompt tokens | Fewer prompt tokens | Lower simulated cost |
+|---|---:|---:|---:|---:|---:|---:|
+| `json-report` | 2/2 | 2/2 | 53,212 | 22,223 | 58.2% | 61.7% |
+| `long-session` | 2/2 | 2/2 | 50,432,290 | 31,630,582 | 37.3% | 13.9% |
+| `noisy-build` | 2/2 | 2/2 | 105,162 | 45,644 | 56.6% | 54.8% |
+| `quick-fix` | 2/2 | 2/2 | 32,718 | 32,719 | ≈0% | ≈0% |
+| **All** | **8/8** | **8/8** | **50,623,382** | **31,731,168** | **37.3%** | **14.7%** |
 
-Simulated costs at Sonnet 5.5 list prices, two attempts per variant, from
-`tokendefrag eval run --mock`.
+Run on the v0.3.0 code with `tokendefrag eval run --mock --attempts 2`.
+Prompt tokens sum input, cache reads, and cache writes across every request;
+the 120 rewritten requests had no fallbacks. Simulated cost at Sonnet 5.5 list
+prices was $7.3278 for baseline and $6.2516 with TokenDefrag. The v0.3.0 eval
+report mistakenly uses the estimated original cost for rewritten requests.
+For this table, costs were summed directly from the run ledgers: `after_usd`
+for records marked `live`, `before_usd` for the rest.
 
 Two things the harness already showed:
 

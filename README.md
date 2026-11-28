@@ -2,18 +2,19 @@
 
 ![TokenDefrag: less re-reading, more building](docs/assets/hero.png)
 
-**Most of what a long coding-agent session costs goes to re-reading itself.**<br>
-TokenDefrag shows how much of that you could cut, and measures it live without changing a thing.
+**Send fewer tokens in long Claude Code sessions.**<br>
+TokenDefrag can condense old turns and bulky tool output before they reach the model.
+Estimate potential savings offline for Claude Code and OpenCode.
 
 [![CI](https://github.com/yuseferi/token-defrag/actions/workflows/ci.yml/badge.svg)](https://github.com/yuseferi/token-defrag/actions/workflows/ci.yml)
 [![Release](https://img.shields.io/github/v/release/yuseferi/token-defrag?color=69e5bd)](https://github.com/yuseferi/token-defrag/releases)
 [![Go version](https://img.shields.io/github/go-mod/go-version/yuseferi/token-defrag)](go.mod)
 [![License: MIT](https://img.shields.io/badge/license-MIT-69e5bd)](LICENSE)
-[![Status](https://img.shields.io/badge/status-shadow_mode-6bb5ff)](#roadmap)
+[![Claude Code live mode](https://img.shields.io/badge/Claude_Code-live_beta-6bb5ff)](#save-tokens-in-claude-code)
 
-Works with **Claude Code** and **OpenCode** (any provider, Bedrock included) · one static Go binary · no account · no telemetry
+**Claude Code:** opt-in live rewriting · **OpenCode:** offline estimates and shadow measurements, including Bedrock · one Go binary · no telemetry
 
-[Quick start](#quick-start) · [Benchmarks](#benchmarks) · [How it works](#how-it-works) · [Why trust the number](#why-trust-the-number) · [Compared](#how-it-compares) · [Roadmap](#roadmap)
+[Install](#quick-start) · [Save tokens](#save-tokens-in-claude-code) · [Benchmarks](#benchmarks) · [How it works](#how-it-works) · [Roadmap](#roadmap)
 
 <img src="docs/assets/demo.gif" alt="tokendefrag estimate running on the synthetic benchmark corpus" width="760">
 
@@ -23,15 +24,10 @@ Works with **Claude Code** and **OpenCode** (any provider, Bedrock included) · 
 
 ---
 
-> [!IMPORTANT]
-> **TokenDefrag measures by default, and can condense Claude Code requests (experimental).**
-> `estimate` replays your past sessions offline, and shadow mode (`tokendefrag claude`, the OpenCode
-> plugin) measures real requests while forwarding them unchanged. `tokendefrag live on` makes
-> `tokendefrag claude` send condensed requests instead; it is opt-in, falls back to the original if
-> the API rejects a rewrite, and has not yet been validated on a long session with a real hosted
-> model ([docs/eval.md](docs/eval.md)). The OpenCode plugin still only measures. Every saving in
-> the tables below is an estimate, and the live figures `stats` prints compare the real bill with a
-> modelled baseline.
+The [offline synthetic benchmark](docs/benchmarks.md) estimates **44.4% lower API-equivalent cost**
+overall (**51.2%** in marathon sessions, **1.0%** in quick fixes). In the [paired mock eval](docs/eval.md#offline-results),
+live mode rewrote 120 requests and sent **37.3% fewer prompt tokens** across the same tasks.
+Savings and task quality on long sessions with a hosted model are [still unverified](docs/eval.md#real-agent-results).
 
 ## The problem
 
@@ -49,11 +45,10 @@ real prompts or code):
 | API-equivalent cost | $118.57 |
 | **Spent re-reading and re-writing the context cache** | **$108.73 (91.7%)** |
 | Spent on the model's actual output | $9.82 (8.3%) |
-| **Estimated saving with TokenDefrag** | **$52.67 (44.4%)**, 51.2% on sessions of 200+ calls |
 
 Your own numbers will differ; `tokendefrag estimate` shows them in a few seconds, offline.
 
-Short sessions barely change. The money is in the long ones, and that is where TokenDefrag works.
+Long, tool-heavy sessions offer the most room for savings in the benchmark.
 
 ## Quick start
 
@@ -62,12 +57,12 @@ brew install --cask yuseferi/tap/tokendefrag        # macOS, Homebrew
 # or: curl -fsSL https://raw.githubusercontent.com/yuseferi/token-defrag/main/scripts/install.sh | sh
 # or: go install github.com/yuseferi/token-defrag/cmd/tokendefrag@latest
 
-tokendefrag estimate              # what it would have saved on your past sessions (offline)
-tokendefrag claude                # run Claude Code in shadow mode; every argument passes through
-tokendefrag opencode install      # add the shadow plugin to OpenCode
-tokendefrag stats                 # what shadow mode measured
-tokendefrag live on               # experimental: `tokendefrag claude` now sends condensed requests
+tokendefrag estimate              # estimate savings on past sessions, offline
+tokendefrag claude                # measure requests in shadow mode by default
+tokendefrag opencode install      # measure OpenCode requests in shadow mode
 ```
+
+To apply rewrites, [start a Claude Code session in live mode](#save-tokens-in-claude-code).
 
 `estimate` reads the last 30 days of Claude Code transcripts (`~/.claude/projects`) and OpenCode's
 local database (`~/.local/share/opencode/opencode.db`), read-only, and prints counts and costs
@@ -85,6 +80,30 @@ Releases are static binaries for macOS and Linux (arm64 and amd64) with a `SHA25
 the install script verifies the checksum and installs into `~/.local/bin` (with a short `tdf`
 alias). From source (Go 1.27.4 or newer): `git clone https://github.com/yuseferi/token-defrag && cd token-defrag &&
 go build -trimpath -o bin/tokendefrag ./cmd/tokendefrag`, or `task build` if you have [Task](https://taskfile.dev).
+
+## Save tokens in Claude Code
+
+Live mode is available starting with **v0.3.0**. Try it in one long debugging or refactoring session:
+
+```sh
+tokendefrag claude --live         # run Claude Code with rewriting enabled for this session
+tokendefrag stats --since 1d     # see how many requests were sent condensed
+```
+
+TokenDefrag can shrink bulky tool output before the model reads it and summarize older turns
+when the expected savings justify rebuilding the prompt cache. It keeps originals locally for
+recovery. If the API rejects a rewrite with a validation error, the proxy retries with the
+original request. Short sessions and requests Claude Code has already compacted may see little
+or no change.
+
+In `stats`, **Live** counts requests sent condensed. For priced requests, the cost uses the
+provider's reported usage at list prices. The cost without TokenDefrag is estimated, so the
+difference is an estimate rather than a measured reduction in your bill.
+
+Use `tokendefrag live on` to enable rewriting for future `tokendefrag claude` launches.
+`tokendefrag live off` restores the shadow default; `tokendefrag off` also bypasses live mode
+in running sessions. OpenCode's plugin currently measures only.
+Claude Code running through Bedrock or Vertex bypasses the proxy.
 
 ## Benchmarks
 
@@ -116,20 +135,20 @@ Full tables, per-rule breakdowns, and reproduction steps: **[docs/benchmarks.md]
 
 ### Paired eval: with and without, same tasks
 
-The estimate holds the agent's behaviour fixed. The paired eval does not: it runs real coding tasks
-twice, once through an unchanged proxy and once with TokenDefrag rewriting requests, then compares
-the billed cost and whether each task's check still passes.
+The paired eval runs the same tasks with and without request rewriting and compares token usage,
+cost at list prices, and task pass rates. Use the mock model to verify the rewriting path for
+free, or use a hosted model to test how the agent behaves with condensed context.
 
 ```sh
 tokendefrag eval run --mock                     # free: the whole pipeline against a mock model
 TOKENDEFRAG_EVAL_API_KEY=sk-ant-... tokendefrag eval run --budget 5 --yes   # real Claude Code, hard-capped
 ```
 
-Offline against the mock model, all 8 runs per variant pass and the treatment costs **14.1% less**
-(most of it on long and noisy tasks; the quick fix is untouched). With real Claude Code and a local
-model, short tasks passed in both variants and **no request was rewritten**: Claude Code already
-keeps large tool output out of its context, so TokenDefrag correctly stays out of the way. Long
-sessions, where the summaries pay off, need a hosted model; details in **[docs/eval.md](docs/eval.md)**.
+Against the scripted mock, prompt tokens went from **50.6M to 31.7M**, with **14.7% lower simulated
+cost** and all 8 runs per variant passing. The smaller cost reduction reflects prompt-cache pricing:
+cached tokens are already cheaper, and rewriting old turns can require a cache rebuild.
+With real Claude Code and a local model, short tasks passed in both variants and **no request was
+rewritten**. See [the eval results and methodology](docs/eval.md#offline-results).
 
 ## How it works
 
@@ -184,8 +203,9 @@ found that a tool's self-reported savings are a claim about its counterfactual, 
 shell-output compressor reported large savings and measured none. TokenDefrag is built around that
 lesson.
 
-- **The baseline is your actual bill.** Each call is priced from its recorded input, output, cache
-  reads, and cache writes. Raw tool output is never substituted for what the agent really sent.
+- **The offline baseline uses recorded usage.** Each call is priced from its recorded input,
+  output, cache reads, and cache writes. Raw tool output is never substituted for what the agent
+  really sent.
 - **Cache rebuilds are charged.** Every history edit pays to rewrite the cached conversation, and
   that cost is in the total. The estimator does report sessions that would get more expensive.
 - **The rule rows add up.** Each call's net effect is split between the rules that shaped it, so
@@ -199,8 +219,8 @@ lesson.
   and for accounts that allow history edits.
 
 What an offline estimate cannot know: whether the agent does the same work as well with a
-condensed context. Only a paired evaluation on real tasks can show savings at equal quality, and
-that is on the [roadmap](#roadmap). The full method is in
+condensed context. That needs a [paired evaluation](docs/eval.md), and long-session validation
+with a hosted model is still pending. The full method is in
 **[docs/estimate-method.md](docs/estimate-method.md)**.
 
 ## How it compares
@@ -210,7 +230,7 @@ that is on the [roadmap](#roadmap). The full method is in
 | Shows where your spend went | Yes | Yes | No | Yes |
 | Models cache-aware savings | Yes | Yes | No | No |
 | Measures live without changing requests | Yes, shadow mode | Yes, shadow mode | No | No |
-| Saves on live sessions | Not yet | Yes, via a local proxy | Claims to; [not measurable](https://blog.jetbrains.com/ai/2026/07/rtk-claude-code-token-savings/) | No |
+| Rewrites live requests to reduce tokens | Experimental, opt-in for Claude Code | Yes, via a local proxy | Shrinks shell output before it reaches the agent | No |
 | OpenCode | Estimate and shadow via a native plugin, any provider | Experimental, measure only | Varies | Varies |
 | Summary recall | Yes | Yes | n/a | n/a |
 | Prices non-Anthropic models | From the agent's recorded costs | Fallback table | n/a | Varies |
@@ -218,19 +238,16 @@ that is on the [roadmap](#roadmap). The full method is in
 | Reports show project names | No, pseudonymous IDs | Yes | n/a | Varies |
 | Reproducible, free benchmark | Yes, `task bench`, plus a paired eval with a free mock mode | Bench calls live model APIs | No | n/a |
 
-Lightfoot is the most complete project in this space and TokenDefrag's estimator is adapted from
-it (see [credits](#credits)). If you need live savings on Claude Code today, use Lightfoot.
-TokenDefrag focuses on OpenCode and Claude Code, a dependency-free binary, a stricter and faster
-estimate, and an evidence-first path to live mode.
+TokenDefrag's estimator is adapted from Lightfoot (see [credits](#credits)).
 
 ## Private by design
 
-- **Nothing leaves your machine.** No account, analytics, update check, or model call. The proxy
-  forwards the agent's own requests to the agent's own upstream, byte for byte.
+- **No telemetry or extra model calls.** The proxy uses the agent's configured upstream.
+  Shadow mode forwards requests unchanged; live mode can condense them before forwarding.
 - **No credentials touched.** They pass through the proxy unchanged and are never read, stored, or
   logged. OpenCode's database is read only from its session and message tables.
-- **No content in reports or the ledger.** Project names, session IDs, prompts, code, tool output,
-  and paths are never printed or stored. Sessions and projects get short SHA-256 pseudonyms.
+- **No content in reports or the ledger.** Sessions and projects get short SHA-256 pseudonyms.
+  Live mode stores rewrites and recovery files locally with owner-only permissions.
 - **Read-only.** Transcripts and databases are never modified.
 - **Explicit cleanup.** `tokendefrag purge --yes` removes `~/.tokendefrag`.
 
@@ -244,7 +261,7 @@ Details: [docs/privacy.md](docs/privacy.md).
 | `tokendefrag claude [--live\|--shadow] [args...]` | Run Claude Code through the local proxy (shadow unless live is on); the exit code passes through |
 | `tokendefrag live on \| off` | Condense Claude Code requests (experimental), or only measure |
 | `tokendefrag opencode install \| uninstall` | Add or remove the OpenCode shadow plugin |
-| `tokendefrag stats [--since 7d] [--json]` | What shadow mode measured |
+| `tokendefrag stats [--since 7d] [--json]` | Shadow estimates and live rewrite counts, usage-based costs, and estimated savings |
 | `tokendefrag off` / `on` | Bypass TokenDefrag immediately, or resume shadow mode |
 | `tokendefrag doctor` | Check transcript and database access and the price table |
 | `tokendefrag purge --yes` | Remove `~/.tokendefrag` |
