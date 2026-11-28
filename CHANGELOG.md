@@ -76,6 +76,7 @@ from Conventional Commit messages; each release's notes are on the
 
 ### Fixed
 
+- `go install` builds report their module version instead of `dev`.
 - Independent review fixes:
   - The shadow proxy streams requests upstream while copying them on the side,
     instead of buffering them first; it never adds compression of its own, so

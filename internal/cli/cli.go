@@ -9,7 +9,9 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"runtime/debug"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/yuseferi/token-defrag/internal/estimate"
@@ -28,6 +30,15 @@ func writeJSON(w io.Writer, value any) error {
 
 // Version is replaced by release builds with -ldflags.
 var Version = "dev"
+
+func init() {
+	// `go install module@version` sets no ldflags; report the module version.
+	if Version == "dev" {
+		if info, ok := debug.ReadBuildInfo(); ok && info.Main.Version != "" && info.Main.Version != "(devel)" {
+			Version = strings.TrimPrefix(info.Main.Version, "v")
+		}
+	}
+}
 
 //go:embed prices.yaml
 var bundled embed.FS
