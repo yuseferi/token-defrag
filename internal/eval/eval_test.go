@@ -2,6 +2,8 @@ package eval
 
 import (
 	"context"
+	"errors"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -143,4 +145,39 @@ func TestTaskCommandsGetNoCredentials(t *testing.T) {
 	if failed || strings.Contains(output, "sk-should-not-leak") || strings.Contains(output, "sk-also-not") {
 		t.Fatalf("task environment leaked a credential:\n%s", output)
 	}
+}
+
+func TestProviderRefusalsAreRecognised(t *testing.T) {
+	limit := []byte(`{"type":"result","is_error":true,"api_error_status":429,"result":"API Error: Request rejected (429) · usage limit reached"}`)
+	var refused *ProviderError
+	if err := providerError(limit); !errors.As(err, &refused) || refused.Status != 429 || !strings.Contains(refused.Message, "usage limit") {
+		t.Fatalf("429 not recognised: %v", err)
+	}
+	for _, ok := range []string{`{"api_error_status":null}`, `{"api_error_status":500}`, `{"subtype":"success"}`} {
+		if err := providerError([]byte(ok)); err != nil {
+			t.Fatalf("%s is not a refusal: %v", ok, err)
+		}
+	}
+}
+
+func TestRefusedRunStopsTheEvalAndIsNotScored(t *testing.T) {
+	tasks, err := LoadTasks("../../eval/tasks", []string{"quick-fix"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	out := Options{Tasks: tasks, Agent: refusingAgent{}, Upstream: "http://127.0.0.1:1", Prices: prices(t), Attempts: 2, Out: t.TempDir(), SimulateAs: "claude-sonnet-5-5"}
+	results, err := Execute(context.Background(), out)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(results.Runs) != 0 || !strings.Contains(results.Stopped, "refused requests") {
+		t.Fatalf("a refusal must stop the eval without scoring: %d runs, stopped=%q", len(results.Runs), results.Stopped)
+	}
+}
+
+type refusingAgent struct{}
+
+func (refusingAgent) Name() string { return "refusing" }
+func (refusingAgent) Run(context.Context, Task, string, string, io.Writer) error {
+	return &ProviderError{Status: 429, Message: "usage limit reached"}
 }

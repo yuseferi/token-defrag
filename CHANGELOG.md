@@ -79,6 +79,9 @@ from Conventional Commit messages; each release's notes are on the
 
 ### Fixed
 
+- The paired eval no longer scores runs whose requests the model API refused
+  (usage limit, spent budget, bad credentials): it stops and says so, instead of
+  reporting the refused runs as cheap failures.
 - `go install` builds report their module version instead of `dev`.
 - Independent review fixes:
   - The shadow proxy streams requests upstream while copying them on the side,

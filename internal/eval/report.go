@@ -112,7 +112,7 @@ func WriteMarkdown(w io.Writer, results Results, mock bool) error {
 		p("Total billed during the run: $%.4f%s.", results.Spent, map[bool]string{true: " (simulated)", false: ""}[mock])
 	}
 	if results.Stopped != "" {
-		p("The run stopped early: %s.", results.Stopped)
+		p("**The run stopped early: %s.** The run that was refused is not scored, and the table above covers only runs that finished.", results.Stopped)
 	}
 	p("")
 	p("Cost per run is the mean over attempts. With a handful of attempts per task, differences of a few")

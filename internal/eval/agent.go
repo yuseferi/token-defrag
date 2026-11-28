@@ -10,6 +10,8 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -19,6 +21,39 @@ import (
 type Agent interface {
 	Name() string
 	Run(ctx context.Context, task Task, workdir, baseURL string, log io.Writer) error
+}
+
+// ProviderError means the model API refused requests for a reason a rerun
+// cannot fix at once: a usage limit, a spent budget, or rejected credentials.
+// Such a run says nothing about TokenDefrag, so it is never scored.
+type ProviderError struct {
+	Status  int
+	Message string
+}
+
+func (e *ProviderError) Error() string {
+	return fmt.Sprintf("the model API refused requests (HTTP %d): %s", e.Status, e.Message)
+}
+
+var apiErrorStatus = regexp.MustCompile(`"api_error_status":\s*(\d{3})`)
+var apiErrorResult = regexp.MustCompile(`"result":\s*"(API Error[^"]*)"`)
+
+// providerError recognises Claude Code's report of a refused request.
+func providerError(output []byte) error {
+	match := apiErrorStatus.FindSubmatch(output)
+	if match == nil {
+		return nil
+	}
+	status, _ := strconv.Atoi(string(match[1]))
+	switch status {
+	case http.StatusTooManyRequests, http.StatusPaymentRequired, http.StatusUnauthorized, http.StatusForbidden:
+		message := "request rejected"
+		if text := apiErrorResult.FindSubmatch(output); text != nil {
+			message = string(text[1])
+		}
+		return &ProviderError{Status: status, Message: message}
+	}
+	return nil
 }
 
 // maxToolOutput mirrors Claude Code's cap on shell output.
@@ -57,6 +92,10 @@ func (ScriptedAgent) Run(ctx context.Context, task Task, workdir, baseURL string
 			data, _ := io.ReadAll(response.Body)
 			response.Body.Close()
 			if response.StatusCode != http.StatusOK {
+				switch response.StatusCode {
+				case http.StatusTooManyRequests, http.StatusPaymentRequired, http.StatusUnauthorized, http.StatusForbidden:
+					return &ProviderError{Status: response.StatusCode, Message: strings.TrimSpace(string(data))}
+				}
 				return fmt.Errorf("model request failed: %s", response.Status)
 			}
 			var reply struct {
@@ -155,8 +194,13 @@ func (a ClaudeAgent) Run(ctx context.Context, task Task, workdir, baseURL string
 			// local backend that serves only one model can answer all of them.
 			cmd.Env = append(cmd.Env, "ANTHROPIC_DEFAULT_HAIKU_MODEL="+a.Model, "ANTHROPIC_DEFAULT_SONNET_MODEL="+a.Model, "ANTHROPIC_DEFAULT_OPUS_MODEL="+a.Model)
 		}
-		cmd.Stdout, cmd.Stderr = log, log
-		if err := cmd.Run(); err != nil {
+		var captured bytes.Buffer
+		cmd.Stdout, cmd.Stderr = io.MultiWriter(log, &captured), log
+		err := cmd.Run()
+		if refused := providerError(captured.Bytes()); refused != nil {
+			return refused
+		}
+		if err != nil {
 			return fmt.Errorf("claude prompt %d: %w", i+1, err)
 		}
 	}

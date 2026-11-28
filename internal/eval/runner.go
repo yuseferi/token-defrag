@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"io/fs"
@@ -65,6 +66,9 @@ type Run struct {
 	Fallbacks int     `json:"fallbacks"`
 	Error     string  `json:"error,omitempty"`
 	Seconds   float64 `json:"seconds"`
+	// Refused is set when the model API refused requests (usage limit, spent
+	// budget, bad credentials). The run is kept for the record but never scored.
+	Refused bool `json:"refused,omitempty"`
 }
 
 // Results is everything a run produced.
@@ -147,6 +151,13 @@ func Execute(ctx context.Context, options Options) (Results, error) {
 				})
 				fmt.Fprintf(options.Log, "%-18s %-12s #%d  passed=%-5t cost=$%.4f requests=%d rewritten=%d\n",
 					task.Name, variant, attempt, run.Passed, run.CostUSD, run.Requests, run.Rewritten)
+				if run.Refused {
+					// Everything after a refusal would fail the same way and
+					// look like a result, so stop and drop the unscored run.
+					results.Stopped = "the model API refused requests: " + run.Error
+					results.Spent = spent
+					return results, nil
+				}
 				results.Runs = append(results.Runs, run)
 			}
 		}
@@ -239,6 +250,8 @@ func runOne(ctx context.Context, options Options, task Task, variant string, att
 	}
 	if err := options.Agent.Run(ctx, task, workdir, server.URL, logFile); err != nil {
 		run.Error = err.Error()
+		var refused *ProviderError
+		run.Refused = errors.As(err, &refused)
 	}
 	_ = server.Close()
 	_, failed := runShell(ctx, task, workdir, task.Check)

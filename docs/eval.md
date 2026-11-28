@@ -141,6 +141,24 @@ sessions, need a context far beyond what a local model fits in 32 GB, so
 `long-session` was skipped. That needs a hosted model, through
 `TOKENDEFRAG_EVAL_API_KEY` or another Anthropic-compatible endpoint.
 
+### 2026-11-28: OpenCode Go with Kimi K3: inconclusive
+
+A first attempt at `long-session` through OpenCode Go (Claude Code, `kimi-k3`, 1M-token
+context) **produced no result**. The first baseline run read five of nine file groups
+(72 requests) and then the plan's 5-hour limit was reached: the gateway answered
+`429 usage limit reached`, and every later run failed on its first request. A single
+partial baseline run used the whole 5-hour allowance, which on Go is 20% of the monthly
+allowance, so a full two-attempt, two-variant run of this task would need about four
+times the monthly allowance on this model.
+
+That run was first reported as a 96% saving, because the harness scored refused
+requests as cheap failed runs. That was a harness bug and is fixed: a run whose requests
+the model API refuses (429, 402, 401, 403) now stops the eval and is never scored.
+
+What to do next: use one of Go's flash-class models for `long-session`, run a single
+attempt per invocation, and check `https://opencode.ai/inference/go/v1/usage` between
+runs.
+
 ## Local model mode
 
 `--simulate-as MODEL` runs real Claude Code against any Anthropic-compatible
