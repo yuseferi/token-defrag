@@ -32,7 +32,8 @@ func runEval(args []string, stdout, stderr io.Writer) error {
 	claude := flags.String("claude", "claude", "Claude Code executable")
 	upstream := flags.String("upstream", proxy.DefaultUpstream, "model API base URL")
 	yes := flags.Bool("yes", false, "confirm that a real run spends API credit")
-	simulate := flags.String("simulate-as", "", "local backend: price requests as this model with simulated prompt caching (spends nothing)")
+	simulate := flags.String("simulate-as", "", "price requests as this model with simulated prompt caching (local backends, flat-rate plans)")
+	threshold := flags.Int64("threshold", 0, "context size that triggers an old-turn summary (default 200000)")
 	if err := flags.Parse(args[1:]); err != nil {
 		return err
 	}
@@ -59,7 +60,7 @@ func runEval(args []string, stdout, stderr io.Writer) error {
 	if err != nil {
 		return err
 	}
-	options := eval.Options{Tasks: tasks, Prices: table, Attempts: *attempts, BudgetUSD: *budget, Out: *out, Log: stdout}
+	options := eval.Options{Tasks: tasks, Prices: table, Attempts: *attempts, BudgetUSD: *budget, Out: *out, Log: stdout, Threshold: *threshold}
 	if *mock {
 		api, err := eval.StartMockAPI()
 		if err != nil {
@@ -72,9 +73,11 @@ func runEval(args []string, stdout, stderr io.Writer) error {
 			options.Agent = eval.ClaudeAgent{Binary: *claude, APIKey: "sk-mock", Model: *model}
 		}
 	} else if *simulate != "" {
-		// A local backend (for example Ollama) bills nothing and needs no key.
+		// A local backend (for example Ollama) or a flat-rate plan (for
+		// example OpenCode Go) is priced by simulation. A gateway token, if
+		// any, comes from TOKENDEFRAG_EVAL_AUTH_TOKEN and is sent as a bearer.
 		options.Upstream, options.SimulateAs = *upstream, *simulate
-		options.Agent = eval.ClaudeAgent{Binary: *claude, APIKey: "local", Model: *model}
+		options.Agent = eval.ClaudeAgent{Binary: *claude, APIKey: "local", AuthToken: os.Getenv("TOKENDEFRAG_EVAL_AUTH_TOKEN"), Model: *model}
 	} else {
 		key := os.Getenv("TOKENDEFRAG_EVAL_API_KEY")
 		switch {

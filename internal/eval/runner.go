@@ -45,6 +45,9 @@ type Options struct {
 	// caching, for local backends that bill nothing and report no cache use.
 	// Such runs spend nothing, so they need no budget.
 	SimulateAs string
+	// Threshold overrides the context size that triggers an old-turn summary,
+	// for models whose context window is smaller than the default 200k.
+	Threshold int64
 }
 
 // Run is one task attempt in one variant.
@@ -73,6 +76,7 @@ type Results struct {
 	// Simulated names the model whose prices and prompt caching were
 	// simulated over the real requests, when the backend was local.
 	Simulated string  `json:"simulated_as,omitempty"`
+	Threshold int64   `json:"threshold_tokens,omitempty"`
 	Model     string  `json:"model,omitempty"`
 	Spent     float64 `json:"spent_usd"`
 	Stopped   string  `json:"stopped,omitempty"`
@@ -93,7 +97,7 @@ func Execute(ctx context.Context, options Options) (Results, error) {
 		options.Log = io.Discard
 	}
 	results := Results{Schema: "tokendefrag.eval.v1", Agent: options.Agent.Name(), Started: time.Now().UTC(),
-		Budget: options.BudgetUSD, Attempts: options.Attempts, Simulated: options.SimulateAs}
+		Budget: options.BudgetUSD, Attempts: options.Attempts, Simulated: options.SimulateAs, Threshold: options.Threshold}
 	if agent, ok := options.Agent.(ClaudeAgent); ok {
 		results.Model = agent.Model
 	}
@@ -206,11 +210,17 @@ func runOne(ctx context.Context, options Options, task Task, variant string, att
 			_ = os.Unsetenv("TOKENDEFRAG_HOME")
 		}
 	}()
+	config := rules.DefaultConfig()
+	if options.Threshold > 0 {
+		config.ThresholdTokens = options.Threshold
+		config.ColdTriggerTokens = min(config.ColdTriggerTokens, options.Threshold*3/4)
+		config.KeepRecentTokens = min(config.KeepRecentTokens, options.Threshold/2)
+	}
 	var engine *shadow.Engine
 	if variant == TokenDefrag {
-		engine = shadow.NewLive(options.Prices, rules.DefaultConfig())
+		engine = shadow.NewLive(options.Prices, config)
 	} else {
-		engine = shadow.New(options.Prices, rules.DefaultConfig())
+		engine = shadow.New(options.Prices, config)
 	}
 	engine.OnRecord(charge)
 	if options.Mock != nil {

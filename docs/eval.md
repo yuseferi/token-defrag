@@ -157,6 +157,24 @@ is far below `long-session`'s needs, so that task is skipped; and a local model
 is slower and less reliable than a hosted one, so expect more failures in both
 variants and use more attempts.
 
+## OpenCode Go and other gateways
+
+Any Anthropic-compatible gateway works the same way. [OpenCode Go](https://opencode.ai/docs/console/go)
+serves its models to Claude Code at `https://opencode.ai/inference/go/anthropic` with a Console
+personal API key (`oc_sk_...`, sent as a bearer token). Go is a flat-rate plan, so price the
+requests by simulation, and pick a model with a context window well above 200k tokens so
+`long-session` can trigger old-turn summaries:
+
+```sh
+export TOKENDEFRAG_EVAL_AUTH_TOKEN=oc_sk_...      # a key from a workspace with Go
+tokendefrag eval run --agent claude --upstream https://opencode.ai/inference/go/anthropic \
+  --model kimi-k3 --simulate-as claude-sonnet-5-5 --attempts 2
+```
+
+Go's free models are not served to harnesses other than OpenCode, and runs count against the
+plan's usage limits. For a model with a smaller context window, `--threshold` lowers the
+context size at which old turns are summarized, so the mechanism can still be tested.
+
 ## Reading the results
 
 - **Pass rates first.** A cheaper run that fails its check is not a saving.

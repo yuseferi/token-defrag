@@ -37,6 +37,9 @@ from Conventional Commit messages; each release's notes are on the
 - `eval run --simulate-as MODEL`: run real Claude Code against a local,
   Anthropic-compatible backend (for example Ollama) for free, pricing every
   sent request as `MODEL` with simulated prompt caching.
+- `eval run` works with gateways that expect a bearer token, such as OpenCode
+  Go (`TOKENDEFRAG_EVAL_AUTH_TOKEN`), and `--threshold` lowers the summary
+  trigger for models with smaller context windows.
 - Request validation for condensed conversations (tool-call pairing, shape).
 - Automatic semantic releases: after CI passes on `main`, Conventional Commit
   messages decide the next version, and GoReleaser publishes binaries,
