@@ -92,13 +92,39 @@ Two things the harness already showed:
   agent the output rules fire less than in the mock. Running the real agent is
   the only way to know what is left to save.
 
-## Real results
+## Real-agent results
 
-Not run yet. A run against a real model needs a key you choose to spend and a
-budget. The four tasks with two attempts each cost roughly $10 to $20 at Sonnet
-5.5 list prices, most of it `long-session`; `--task quick-fix,noisy-build,json-report`
-costs well under $1. Results will be published here with the date, model,
-Claude Code version, and the raw `results.json`.
+### 2026-11-28: Claude Code with a local model
+
+Real Claude Code 2.1.304 against `qwen3-coder:30b` (32k context) in Ollama on an
+Apple M2 Pro, two attempts per variant, cost simulated at Sonnet 5.5 prices
+(see [local model mode](#local-model-mode)):
+
+| Task | Baseline pass | TokenDefrag pass | Baseline cost | TokenDefrag cost | Rewritten requests |
+|---|---:|---:|---:|---:|---:|
+| `json-report` | 2/2 | 2/2 | $0.0540 | $0.0553 | 0 |
+| `noisy-build` | 2/2 | 2/2 | $0.0780 | $0.0943 | 0 |
+| `quick-fix` | 2/2 | 2/2 | $0.0554 | $0.0640 | 0 |
+
+**TokenDefrag rewrote no request in any of these runs**, so both variants sent
+the same kind of requests and the cost differences (up to 21% per task) are
+purely the agent's run-to-run variance: the same model took 7 to 20 requests
+for the same task. Two findings:
+
+1. **Claude Code already keeps large tool output out of the context.** The JSON
+   listing (about 100 KB) and the noisy build log never reached the
+   conversation in full; the agent saw a preview and filtered with `grep` or
+   `jq`. The prompt never grew past about 17k tokens, so the output rules had
+   nothing to act on. On short Claude Code sessions, TokenDefrag correctly does
+   nothing.
+2. **Run-to-run variance is large.** A difference of 20% on one task with two
+   attempts is noise. Measuring the savings that matter, on long sessions, needs
+   many attempts per task.
+
+What this run cannot show: old-turn summaries, the main saving on real long
+sessions, need a context far beyond what a local model fits in 32 GB, so
+`long-session` was skipped. That needs a hosted model, through
+`TOKENDEFRAG_EVAL_API_KEY` or another Anthropic-compatible endpoint.
 
 ## Local model mode
 

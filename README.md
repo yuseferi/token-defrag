@@ -120,8 +120,10 @@ TOKENDEFRAG_EVAL_API_KEY=sk-ant-... tokendefrag eval run --budget 5 --yes   # re
 ```
 
 Offline against the mock model, all 8 runs per variant pass and the treatment costs **14.1% less**
-(most of it on long and noisy tasks; the quick fix is untouched). That checks the harness and the
-cache economics, not model quality; real results will be published in **[docs/eval.md](docs/eval.md)**.
+(most of it on long and noisy tasks; the quick fix is untouched). With real Claude Code and a local
+model, short tasks passed in both variants and **no request was rewritten**: Claude Code already
+keeps large tool output out of its context, so TokenDefrag correctly stays out of the way. Long
+sessions, where the summaries pay off, need a hosted model; details in **[docs/eval.md](docs/eval.md)**.
 
 ## How it works
 
