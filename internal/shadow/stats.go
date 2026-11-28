@@ -168,7 +168,7 @@ func WriteText(w io.Writer, stats Stats) error {
 			row("Would have cost with TokenDefrag", money(a.AfterUSD))
 			row("Would-be saving", fmt.Sprintf("%s  %5.1f%%", money(a.BeforeUSD-a.AfterUSD), a.SavingsPct))
 		} else if a.LiveRequests == 0 {
-			p("  Usage is not visible to the plugin; for dollars run `tokendefrag estimate --agent %s`.", name)
+			p("  No request could be priced (the usage is not visible, or the model has no known price); for dollars run `tokendefrag estimate --agent %s`.", name)
 		}
 		row("Approximate tokens removed or removable", fmt.Sprint(a.TokensSaved))
 		row("Old-turn summaries", fmt.Sprint(a.Prunes))

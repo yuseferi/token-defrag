@@ -527,3 +527,18 @@ func TestLiveSurvivesARestartWithTheSameRewrites(t *testing.T) {
 		t.Fatal("a restarted proxy sent different bytes for the same conversation")
 	}
 }
+
+func TestLiveForwardsOversizedRequestsUnchanged(t *testing.T) {
+	old := maxShadowBody
+	maxShadowBody = 1 << 10
+	defer func() { maxShadowBody = old }()
+	api, requests := upstream(t, func(w http.ResponseWriter) { _, _ = io.WriteString(w, `{"ok":true}`) })
+	server, _ := startMode(t, api.URL, func() string { return shadow.ModeLive })
+	body := liveBody(t)
+	response := post(t, server.URL, body, nil)
+	_, _ = io.ReadAll(response.Body)
+	response.Body.Close()
+	if got := <-requests; response.StatusCode != http.StatusOK || string(got.body) != body {
+		t.Fatalf("an oversized request must pass through whole: status %d", response.StatusCode)
+	}
+}

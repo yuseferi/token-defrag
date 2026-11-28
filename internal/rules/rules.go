@@ -177,6 +177,9 @@ type Plan struct {
 	Applied []AppliedRewrite
 	// Prune describes the old-turn summary in this plan, new or replayed.
 	Prune *PruneInfo
+	// Created lists the tool results this plan rewrote for the first time, so
+	// a rejected plan forgets those and nothing a concurrent request made.
+	Created []string
 }
 
 // AppliedRewrite is one tool result's replacement text.
@@ -280,6 +283,7 @@ func ApplyRequest(session *Session, request Request, cfg Config) Plan {
 				plan.ReplaySaved = plan.TotalSaved()
 				plan.Changes = append(plan.Changes, originalPlan.Changes...)
 				plan.Recovery = append(plan.Recovery, originalPlan.Recovery...)
+				plan.Created = append(plan.Created, originalPlan.Created...)
 				plan.Messages = appendPrune(replayMessages, latest.Boundary, latest.Summary, request.StripThinking, len(request.Messages))
 				plan.Prune = &PruneInfo{Boundary: latest.Boundary, Summary: latest.Summary, StripEnd: len(request.Messages)}
 				plan.NewPrune = true
@@ -621,6 +625,7 @@ func (p *Plan) replaceParts(session *Session, mi, bi int, original, replacement 
 	session.nextSeq++
 	stored.Seq = session.nextSeq
 	session.Rewrites[id] = stored
+	p.Created = append(p.Created, id)
 	p.Changes = append(p.Changes, stored.changes(id, fresh, true)...)
 	if !fresh {
 		p.HistoryEdit = true

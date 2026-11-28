@@ -236,6 +236,9 @@ func (p *Pending) skip(reason string) {
 
 // storeRecovery writes one original under home, owner-only.
 func (e *Engine) storeRecovery(file rules.RecoveryFile) error {
+	if !filepath.IsLocal(filepath.FromSlash(file.Path)) {
+		return os.ErrInvalid
+	}
 	target := filepath.Join(e.home, filepath.FromSlash(file.Path))
 	if err := os.MkdirAll(filepath.Dir(target), 0o700); err != nil {
 		return err
@@ -257,7 +260,7 @@ func (p *Pending) Rejected() {
 		created = created || change.Created
 	}
 	p.conv.mu.Lock()
-	p.conv.state.Rollback(p.mark)
+	p.conv.state.Rollback(p.mark, p.plan.Created)
 	if created {
 		p.conv.level = max(p.conv.level, 1)
 	} else {
@@ -276,7 +279,7 @@ func (p *Pending) Abandon() {
 		return
 	}
 	p.conv.mu.Lock()
-	p.conv.state.Rollback(p.mark)
+	p.conv.state.Rollback(p.mark, p.plan.Created)
 	p.conv.mu.Unlock()
 	p.plan = rules.Plan{}
 }

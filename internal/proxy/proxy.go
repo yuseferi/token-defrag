@@ -211,12 +211,29 @@ func (b *boundedBuffer) Write(data []byte) (int, error) {
 // serveBuffered handles live and budgeted traffic: it reads the body, checks
 // the budget, then forwards it as is or, in live mode, condensed.
 func serveBuffered(w http.ResponseWriter, r *http.Request, upstream *url.URL, reverse *httputil.ReverseProxy, options Options, pending *tracker, measured, live bool) {
-	body, err := io.ReadAll(io.LimitReader(r.Body, maxShadowBody+1))
-	_ = r.Body.Close()
-	if err != nil || int64(len(body)) > maxShadowBody {
-		http.Error(w, "request too large for the eval proxy", http.StatusRequestEntityTooLarge)
+	original := r.Body
+	body, err := io.ReadAll(io.LimitReader(original, maxShadowBody+1))
+	if err != nil {
+		_ = original.Close()
+		http.Error(w, "could not read the request", http.StatusBadRequest)
 		return
 	}
+	if int64(len(body)) > maxShadowBody {
+		if options.Allow != nil {
+			_ = original.Close()
+			http.Error(w, "request too large for the eval proxy", http.StatusRequestEntityTooLarge)
+			return
+		}
+		// Too large to plan: forward it whole and unchanged rather than fail
+		// the user's request.
+		r.Body = struct {
+			io.Reader
+			io.Closer
+		}{io.MultiReader(bytes.NewReader(body), original), original}
+		reverse.ServeHTTP(w, r)
+		return
+	}
+	_ = original.Close()
 	if options.Allow != nil && !options.Allow(body) {
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusPaymentRequired)

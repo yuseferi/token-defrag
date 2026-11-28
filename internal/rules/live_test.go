@@ -72,7 +72,7 @@ func TestRollbackForgetsOnlyWhatThePlanCreated(t *testing.T) {
 	if len(session.Rewrites) != 2 {
 		t.Fatalf("expected a second rewrite, have %d", len(session.Rewrites))
 	}
-	session.Rollback(mark)
+	session.Rollback(mark, []string{"call2"})
 	if _, kept := session.Rewrites["call1"]; !kept || len(session.Rewrites) != 1 {
 		t.Fatalf("rollback must keep earlier rewrites and drop later ones: %v", session.Rewrites)
 	}

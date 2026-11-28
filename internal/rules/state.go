@@ -55,13 +55,17 @@ func (s *Session) Mark() Mark {
 	return Mark{seq: s.nextSeq, prunes: append([]prune(nil), s.Prunes...)}
 }
 
-// Rollback forgets every rewrite and summary created since the mark.
-func (s *Session) Rollback(mark Mark) {
-	for id, stored := range s.Rewrites {
-		if stored.Seq > mark.seq {
+// Rollback forgets what a plan created: the listed rewrites, made since the
+// mark, and any summary added since it. Rewrites made by concurrent requests
+// in the same conversation are left alone.
+func (s *Session) Rollback(mark Mark, created []string) {
+	for _, id := range created {
+		if stored, ok := s.Rewrites[id]; ok && stored.Seq > mark.seq {
 			delete(s.Rewrites, id)
 		}
 	}
-	s.Prunes = mark.prunes
-	s.recall = nil
+	if len(s.Prunes) > len(mark.prunes) {
+		s.Prunes = mark.prunes
+		s.recall = nil
+	}
 }
