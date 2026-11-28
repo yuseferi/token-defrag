@@ -31,10 +31,11 @@ func Home() string {
 	return filepath.Join(home, ".tokendefrag")
 }
 
-// Mode values. Live rewriting does not exist yet, so shadow is the only mode
-// that does anything; off bypasses TokenDefrag entirely.
+// Modes. Shadow measures and changes nothing, live also sends condensed
+// requests, and off bypasses TokenDefrag entirely.
 const (
 	ModeShadow = "shadow"
+	ModeLive   = "live"
 	ModeOff    = "off"
 )
 
@@ -44,8 +45,11 @@ func ReadMode() string {
 	if err != nil {
 		return ModeShadow
 	}
-	if strings.TrimSpace(string(data)) == ModeOff {
+	switch strings.TrimSpace(string(data)) {
+	case ModeOff:
 		return ModeOff
+	case ModeLive:
+		return ModeLive
 	}
 	return ModeShadow
 }
@@ -77,11 +81,14 @@ type Record struct {
 	Edit      bool             `json:"history_edit,omitempty"`
 	Skipped   map[string]int   `json:"skipped,omitempty"`
 	PlanMS    float64          `json:"plan_ms"`
-	// Live is set when the rewritten request was actually sent; Usage is then
-	// the billed usage of the shorter request and After equals Usage.
-	Live     bool   `json:"live,omitempty"`
-	Fallback bool   `json:"fallback,omitempty"`
-	Error    string `json:"error,omitempty"`
+	// Live is set when the rewritten request was actually sent. Usage is then
+	// the billed usage of the shorter request and After equals Usage;
+	// Baseline and BeforeUSD estimate what the original request would have
+	// cost, from the prompt size and how much of it the cache already held.
+	Live     bool           `json:"live,omitempty"`
+	Baseline *pricing.Usage `json:"baseline,omitempty"`
+	Fallback bool           `json:"fallback,omitempty"`
+	Error    string         `json:"error,omitempty"`
 	// Recall holds the summary-recall hits and misses new since this
 	// conversation's previous record.
 	Recall *struct{ Hits, Misses int } `json:"recall,omitempty"`
@@ -92,7 +99,11 @@ type Engine struct {
 	prices *pricing.Table
 	config rules.Config
 	ledger string
+	home   string
 	live   bool
+	// persist saves each conversation's frozen state under home/state, so a
+	// restart replays the same rewrites and the provider's cache stays warm.
+	persist bool
 	// onRecord, when set, sees every record after it is written.
 	onRecord func(Record)
 
@@ -114,11 +125,26 @@ type conversation struct {
 	// reportedHits and reportedMisses are the recall totals already written
 	// to the ledger; each record carries only what is new.
 	reportedHits, reportedMisses int
+
+	key string
+	// live is whether state belongs to live mode.
+	live bool
+	// level is how far live rewriting was backed off after the provider
+	// rejected a request: 0 none, 1 replay stored rewrites but create no new
+	// ones, 2 send requests unchanged.
+	level int
+	// lastOriginal is the prompt size the previous request would have had
+	// without any rewriting, for the estimated baseline.
+	lastOriginal int64
+	// savedSeq and savedAt track what has been written to disk.
+	savedSeq uint64
+	savedAt  time.Time
 }
 
 // New creates an engine writing to the default ledger.
 func New(prices *pricing.Table, config rules.Config) *Engine {
-	return &Engine{prices: prices, config: config, ledger: filepath.Join(Home(), "stats", "ledger.jsonl"), sessions: map[string]*conversation{}}
+	home := Home()
+	return &Engine{prices: prices, config: config, home: home, ledger: filepath.Join(home, "stats", "ledger.jsonl"), sessions: map[string]*conversation{}}
 }
 
 // Conversation state is kept for idle sessions only this long, and for at
@@ -158,22 +184,33 @@ func (e *Engine) Conversations() int {
 	return len(e.sessions)
 }
 
-// NewLive creates an engine whose plans may be sent. It is used only by the
-// paired eval: originals are stored under Home() before a rewrite is used.
+// NewLive creates an engine whose plans may be sent when the caller asks for
+// live mode: originals are stored under Home() before a rewrite is used, and
+// frozen state is saved there between runs.
 func NewLive(prices *pricing.Table, config rules.Config) *Engine {
-	config.RecoveryDir = Home()
+	home := Home()
+	config.RecoveryDir = home
 	config.CollectRecovery = true
 	engine := New(prices, config)
-	engine.live = true
+	engine.live, engine.persist = true, true
 	return engine
 }
 
 // Rewritten returns the condensed request to send, after storing every
-// original it points at. It returns false when nothing changed, the result
-// fails validation, or recovery files cannot be written; the caller then sends
-// the original request.
+// original it points at. It returns false, and the caller sends the original
+// request, when nothing changed, the model's cache economics are unknown, the
+// result fails validation, or recovery files cannot be written.
 func (p *Pending) Rewritten() ([]transcript.Message, bool) {
-	if p == nil || !p.engine.live || p.conv == nil || len(p.plan.Changes) == 0 {
+	if p == nil || !p.live || p.conv == nil || len(p.plan.Changes) == 0 {
+		return nil, false
+	}
+	if p.conv.level >= 2 {
+		p.skip("live_backed_off")
+		return nil, false
+	}
+	// Break-even and cache-rebuild maths need this model's real prices.
+	if _, _, known := p.engine.prices.Lookup(p.model); !known {
+		p.skip("live_unpriced_model")
 		return nil, false
 	}
 	if err := rules.Validate(p.plan.Messages); err != nil {
@@ -181,12 +218,7 @@ func (p *Pending) Rewritten() ([]transcript.Message, bool) {
 		return nil, false
 	}
 	for _, file := range p.plan.Recovery {
-		target := filepath.Join(Home(), filepath.FromSlash(file.Path))
-		if err := os.MkdirAll(filepath.Dir(target), 0o700); err != nil {
-			p.record.Error = "recovery_write"
-			return nil, false
-		}
-		if err := os.WriteFile(target, file.Data, 0o600); err != nil {
+		if err := p.engine.storeRecovery(file); err != nil {
 			p.record.Error = "recovery_write"
 			return nil, false
 		}
@@ -195,12 +227,58 @@ func (p *Pending) Rewritten() ([]transcript.Message, bool) {
 	return p.plan.Messages, true
 }
 
-// Fallback records that the provider rejected the rewritten request and the
-// original was sent instead.
-func (p *Pending) Fallback() {
-	if p != nil {
-		p.record.Live, p.record.Fallback = false, true
+func (p *Pending) skip(reason string) {
+	if p.record.Skipped == nil {
+		p.record.Skipped = map[string]int{}
 	}
+	p.record.Skipped[reason]++
+}
+
+// storeRecovery writes one original under home, owner-only.
+func (e *Engine) storeRecovery(file rules.RecoveryFile) error {
+	target := filepath.Join(e.home, filepath.FromSlash(file.Path))
+	if err := os.MkdirAll(filepath.Dir(target), 0o700); err != nil {
+		return err
+	}
+	return writeFileAtomic(target, file.Data)
+}
+
+// Rejected records that the provider refused the rewritten request and the
+// original was sent instead. The rejected plan's new rewrites are forgotten,
+// since the model never saw them, and live rewriting backs off for this
+// conversation: to replay-only when the plan created something new, and off
+// when only already-accepted rewrites were replayed.
+func (p *Pending) Rejected() {
+	if p == nil || p.conv == nil {
+		return
+	}
+	created := p.plan.NewPrune
+	for _, change := range p.plan.Changes {
+		created = created || change.Created
+	}
+	p.conv.mu.Lock()
+	p.conv.state.Rollback(p.mark)
+	if created {
+		p.conv.level = max(p.conv.level, 1)
+	} else {
+		p.conv.level = 2
+	}
+	p.engine.saveLocked(p.conv, true)
+	p.conv.mu.Unlock()
+	p.plan = rules.Plan{}
+	p.record.Live, p.record.Fallback = false, true
+}
+
+// Abandon forgets what a plan created when its rewrite was not sent, so the
+// conversation's frozen state only ever holds what the model has seen.
+func (p *Pending) Abandon() {
+	if p == nil || p.conv == nil || !p.live {
+		return
+	}
+	p.conv.mu.Lock()
+	p.conv.state.Rollback(p.mark)
+	p.conv.mu.Unlock()
+	p.plan = rules.Plan{}
 }
 
 // OnRecord registers a callback for every written record, for example a
@@ -219,19 +297,39 @@ type Pending struct {
 	conv   *conversation
 	seq    uint64
 	model  string
+	live   bool
+	mark   rules.Mark
 	plan   rules.Plan
 	record Record
 }
 
-// Plan runs the rules on one request in the conversation identified by
-// agent, hint (a session ID when the agent sends one), and the first message.
-//
-// When approximate is set, the agent's usage is not visible, so the context
-// size comes from the request itself (about four characters per token).
-func (e *Engine) Plan(agent, hint, model string, messages []transcript.Message, approximate bool) (pending *Pending) {
+// PlanRequest is one request to plan.
+type PlanRequest struct {
+	// Agent, Hint (a session ID when the agent sends one), and the first
+	// message identify the conversation.
+	Agent, Hint, Model string
+	Messages           []transcript.Message
+	// Approximate sizes the context from the request itself, for agents whose
+	// usage the engine cannot see.
+	Approximate bool
+	// Live asks for a plan that may be sent. It also makes the plan strip the
+	// signed thinking blocks that a summary would leave bound to history it no
+	// longer has.
+	Live bool
+}
+
+// Plan runs the rules on one request in shadow mode.
+func (e *Engine) Plan(agent, hint, model string, messages []transcript.Message, approximate bool) *Pending {
+	return e.PlanRequest(PlanRequest{Agent: agent, Hint: hint, Model: model, Messages: messages, Approximate: approximate})
+}
+
+// PlanRequest runs the rules on one request. Nothing it does touches the
+// request: the caller decides whether to send the plan.
+func (e *Engine) PlanRequest(r PlanRequest) (pending *Pending) {
 	start := time.Now()
-	record := Record{Version: 1, Time: start.UTC(), Agent: agent, Model: model, Messages: len(messages)}
-	pending = &Pending{engine: e, model: model, record: record}
+	messages := r.Messages
+	record := Record{Version: 1, Time: start.UTC(), Agent: r.Agent, Model: r.Model, Messages: len(messages)}
+	pending = &Pending{engine: e, model: r.Model, live: r.Live && e.live, record: record}
 	defer func() {
 		if recovered := recover(); recovered != nil {
 			pending.record.Error = "plan_panic"
@@ -243,39 +341,49 @@ func (e *Engine) Plan(agent, hint, model string, messages []transcript.Message, 
 		pending.record.Error = "unsupported_request_shape"
 		return pending
 	}
-	key := agent + ":" + hint + ":" + fingerprint(messages[0])
+	key := r.Agent + ":" + r.Hint + ":" + fingerprint(messages[0])
 	pending.record.Session = pseudonym(key)
 	e.mu.Lock()
 	conv := e.sessions[key]
 	if conv == nil {
 		e.evictLocked(start)
-		conv = &conversation{}
+		conv = &conversation{key: key}
 		e.sessions[key] = conv
 	}
 	conv.lastUsed = start
 	e.mu.Unlock()
 	conv.mu.Lock()
 	defer conv.mu.Unlock()
-	first := conv.state == nil
-	if first {
-		conv.state = &rules.Session{}
+	// Frozen state describes what the model has seen, so shadow mode's
+	// would-be rewrites and live mode's sent ones never share it.
+	if conv.state == nil || conv.live != pending.live {
+		fresh := &rules.Session{}
+		if conv.state != nil {
+			fresh.FloorTokens, fresh.PreviousPrompt, fresh.LastRequest = conv.state.FloorTokens, conv.state.PreviousPrompt, conv.state.LastRequest
+		}
+		conv.state, conv.live, conv.level = fresh, pending.live, 0
+		if conv.live {
+			e.load(conv)
+		}
 	}
 	state := conv.state
 	readMultiplier, writeMultiplier := 0.1, 1.25
-	if price, _, found := e.prices.Lookup(model); found && price.Input > 0 {
+	if price, _, found := e.prices.Lookup(r.Model); found && price.Input > 0 {
 		readMultiplier = price.CacheRead / price.Input
 		_, writeMultiplier = e.prices.WriteMultipliers(price)
 	}
 	context := state.PreviousPrompt
-	if approximate {
+	if r.Approximate {
 		context = max(rules.MessagesTokens(messages)-conv.lastSaved, 0)
 		if state.LastRequest.IsZero() {
 			state.FloorTokens = context
 		}
 		defer func() { state.LastRequest = start }()
 	}
+	pending.mark = state.Mark()
 	pending.plan = rules.ApplyRequest(state, rules.Request{Messages: messages, ContextTokens: context,
-		At: start, CacheTTL: time.Hour, WriteMultiplier: writeMultiplier, ReadMultiplier: readMultiplier, Enforced: true}, e.config)
+		At: start, CacheTTL: time.Hour, WriteMultiplier: writeMultiplier, ReadMultiplier: readMultiplier, Enforced: true,
+		StripThinking: pending.live, ReplayOnly: pending.live && conv.level >= 1}, e.config)
 	pending.conv = conv
 	pending.record.Rules = map[string]int64{}
 	for _, change := range pending.plan.Changes {
@@ -317,23 +425,54 @@ func (p *Pending) Complete(usage *pricing.Usage, at time.Time) {
 	if state.FloorTokens == 0 {
 		state.FloorTokens = usage.PromptTokens()
 	}
-	after := estimate.Counterfactual(*usage, p.plan, state.FloorTokens)
+	// What this request would have sent without any rewriting.
+	original := usage.PromptTokens()
 	if p.record.Live {
-		// The usage already belongs to the condensed request.
+		original += p.plan.SavedTokens
+	}
+	var after pricing.Usage
+	var baseline *pricing.Usage
+	if p.record.Live {
+		// The usage already belongs to the condensed request; the baseline is
+		// an estimate of the original one.
 		after = *usage
+		estimated := estimateBaseline(*usage, original, p.conv.lastOriginal, at.Sub(state.LastRequest) > time.Hour || state.LastRequest.IsZero())
+		baseline = &estimated
+	} else {
+		after = estimate.Counterfactual(*usage, p.plan, state.FloorTokens)
 	}
 	if p.seq >= p.conv.applied {
 		state.PreviousPrompt = after.PromptTokens()
 		state.LastRequest = at
 		p.conv.applied = p.seq
+		p.conv.lastOriginal = original
 	}
+	p.engine.saveLocked(p.conv, false)
 	p.conv.mu.Unlock()
 	p.record.Usage, p.record.After = usage, &after
-	before, okBefore := p.engine.prices.Price(p.model, *usage)
+	p.record.Baseline = baseline
+	reference := *usage
+	if baseline != nil {
+		reference = *baseline
+	}
+	before, okBefore := p.engine.prices.Price(p.model, reference)
 	cost, okAfter := p.engine.prices.Price(p.model, after)
 	if okBefore && okAfter {
 		p.record.Priced, p.record.BeforeUSD, p.record.AfterUSD = true, before.Total(), cost.Total()
 	}
+}
+
+// estimateBaseline models the original request's usage: its whole prompt, of
+// which only what was added since the previous request is a cache write when
+// the cache was warm. It is an estimate, and reports label it as one.
+func estimateBaseline(billed pricing.Usage, original, previous int64, cold bool) pricing.Usage {
+	fresh := original - billed.Input
+	write := fresh
+	if !cold && previous > 0 {
+		write = min(max(original-previous, 0), fresh)
+	}
+	cache5m, cache1h := pricing.WriteSplits(billed, write)
+	return pricing.Usage{Input: billed.Input, Output: billed.Output, Cache5m: cache5m, Cache1h: cache1h, CacheRead: max(fresh-write, 0)}
 }
 
 func (e *Engine) append(record Record) {

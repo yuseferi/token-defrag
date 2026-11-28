@@ -25,6 +25,12 @@ type Block map[string]any
 type Message struct {
 	Role    string  `json:"role"`
 	Content []Block `json:"content"`
+	// Origin is 1 plus the message's index in the request it was read from,
+	// or 0 for a message TokenDefrag created. Edited is set once its content
+	// differs from that original. Live mode re-sends unedited messages with
+	// their original bytes.
+	Origin int  `json:"-"`
+	Edited bool `json:"-"`
 }
 
 // Call is one assistant API response and its reconstructed request history.

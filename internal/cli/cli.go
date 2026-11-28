@@ -50,10 +50,11 @@ No model calls, no telemetry, nothing leaves this machine.
 
 Usage:
   tokendefrag estimate [flags]          offline estimate from past sessions
-  tokendefrag claude [claude args...]   run Claude Code through the shadow proxy
+  tokendefrag claude [--live|--shadow] [claude args...]   run Claude Code through the local proxy
   tokendefrag opencode install          install the OpenCode shadow plugin
   tokendefrag opencode uninstall        remove it
   tokendefrag stats [--since 7d] [--json]
+  tokendefrag live on | off             condense requests (experimental), or only measure
   tokendefrag off | on                  bypass TokenDefrag at once, or resume shadow mode
   tokendefrag eval run --mock           paired benchmark, offline against a mock model
   tokendefrag eval run --budget 5 --yes paired benchmark with Claude Code (TOKENDEFRAG_EVAL_API_KEY)
@@ -77,7 +78,7 @@ Estimate flags:
   --verbose          Add safety counters, cache-rebuild detail, and assumptions
   --json             Machine-readable full report
 
-Live rewriting is used only inside the paired eval's sandbox; shadow off is not available.
+Live mode (experimental) condenses requests for Claude Code; it is off until you enable it.
 `
 
 // Main runs a command and returns a process exit code.
@@ -131,8 +132,22 @@ func Main(args []string, stdout, stderr io.Writer) int {
 			fmt.Fprintln(stdout, "TokenDefrag is on in shadow mode: it measures and changes nothing.")
 		}
 		return 0
-	case "shadow":
-		if len(args) == 2 && args[1] == "on" {
+	case "live", "shadow":
+		// `shadow off` means live, as in the original design: stop only measuring.
+		on := (args[0] == "live" && len(args) == 2 && args[1] == "on") || (args[0] == "shadow" && len(args) == 2 && args[1] == "off")
+		off := (args[0] == "live" && len(args) == 2 && args[1] == "off") || (args[0] == "shadow" && len(args) == 2 && args[1] == "on")
+		switch {
+		case on:
+			if err := shadow.WriteMode(shadow.ModeLive); err != nil {
+				fmt.Fprintln(stderr, "tokendefrag:", err)
+				return 1
+			}
+			fmt.Fprintln(stdout, "Live mode on (experimental). `tokendefrag claude` sessions now send condensed requests:")
+			fmt.Fprintln(stdout, "old turns become one summary and bulky output shrinks, at your next prompt and only when it pays")
+			fmt.Fprintln(stdout, "for its cache rebuild. Originals are kept in "+shadow.Home()+" for 30 days.")
+			fmt.Fprintln(stdout, "`tokendefrag live off` returns to measuring only; `tokendefrag off` bypasses everything.")
+			return 0
+		case off:
 			if err := shadow.WriteMode(shadow.ModeShadow); err != nil {
 				fmt.Fprintln(stderr, "tokendefrag:", err)
 				return 1
@@ -140,7 +155,7 @@ func Main(args []string, stdout, stderr io.Writer) int {
 			fmt.Fprintln(stdout, "Shadow mode on: TokenDefrag measures and changes nothing.")
 			return 0
 		}
-		fmt.Fprintln(stderr, "tokendefrag: live rewriting (shadow off) is not available yet; shadow is the only mode. no proxy or live mode will change requests")
+		fmt.Fprintln(stderr, "tokendefrag: usage: tokendefrag live on|off")
 		return 2
 	case "engine":
 		if len(args) != 2 || args[1] != "--stdio" {
@@ -281,7 +296,14 @@ func runDoctor(args []string, stdout io.Writer) error {
 	}
 	info, err := os.Stat(*root)
 	fmt.Fprintf(stdout, "TokenDefrag %s\n", Version)
-	fmt.Fprintf(stdout, "Mode: %s (requests are never rewritten; live mode is not built yet)\n", shadow.ReadMode())
+	switch mode := shadow.ReadMode(); mode {
+	case shadow.ModeLive:
+		fmt.Fprintln(stdout, "Mode: live (experimental): `tokendefrag claude` sends condensed requests; the OpenCode plugin still only measures")
+	case shadow.ModeOff:
+		fmt.Fprintln(stdout, "Mode: off (TokenDefrag is bypassed)")
+	default:
+		fmt.Fprintln(stdout, "Mode: shadow (requests are never rewritten; `tokendefrag live on` to condense them)")
+	}
 	fmt.Fprintln(stdout, "Network access during estimate: none")
 	if _, err := os.Stat(filepath.Join(OpenCodePluginDir(), "index.ts")); err == nil {
 		fmt.Fprintln(stdout, "OpenCode shadow plugin: installed")

@@ -28,6 +28,16 @@ type AgentStats struct {
 	Rules        map[string]int64 `json:"rule_tokens"`
 	RecallHits   int              `json:"recall_hits"`
 	RecallMisses int              `json:"recall_misses"`
+
+	// Live requests were actually sent condensed. LiveBilledUSD is what they
+	// cost, from the usage the provider reported; LiveBaselineUSD estimates
+	// what the original requests would have cost.
+	LiveRequests    int     `json:"live_requests"`
+	LivePriced      int     `json:"live_priced_requests"`
+	LiveBilledUSD   float64 `json:"live_billed_usd"`
+	LiveBaselineUSD float64 `json:"live_baseline_estimate_usd"`
+	LiveSavingsPct  float64 `json:"live_savings_estimate_percent"`
+	Rejected        int     `json:"rejected_rewrites"`
 }
 
 // Stats is the `tokendefrag stats` report.
@@ -69,10 +79,21 @@ func ReadStats(path string, since time.Time) (Stats, error) {
 		if record.Error != "" {
 			agent.Errors++
 		}
-		if record.Priced {
+		switch {
+		case record.Live:
+			agent.LiveRequests++
+			if record.Priced {
+				agent.LivePriced++
+				agent.LiveBaselineUSD += record.BeforeUSD
+				agent.LiveBilledUSD += record.AfterUSD
+			}
+		case record.Priced:
 			agent.Priced++
 			agent.BeforeUSD += record.BeforeUSD
 			agent.AfterUSD += record.AfterUSD
+		}
+		if record.Fallback {
+			agent.Rejected++
 		}
 		agent.TokensSaved += record.Saved
 		if record.NewPrune {
@@ -95,6 +116,9 @@ func ReadStats(path string, since time.Time) (Stats, error) {
 		if agent.BeforeUSD > 0 {
 			agent.SavingsPct = 100 * (agent.BeforeUSD - agent.AfterUSD) / agent.BeforeUSD
 		}
+		if agent.LiveBaselineUSD > 0 {
+			agent.LiveSavingsPct = 100 * (agent.LiveBaselineUSD - agent.LiveBilledUSD) / agent.LiveBaselineUSD
+		}
 		values := latencies[name]
 		sort.Float64s(values)
 		if len(values) > 0 {
@@ -109,7 +133,7 @@ func ReadStats(path string, since time.Time) (Stats, error) {
 func WriteText(w io.Writer, stats Stats) error {
 	var b strings.Builder
 	p := func(format string, args ...any) { fmt.Fprintf(&b, format+"\n", args...) }
-	p("TokenDefrag · shadow measurements · mode: %s", stats.Mode)
+	p("TokenDefrag · measurements · mode: %s", stats.Mode)
 	if len(stats.Agents) == 0 {
 		p("")
 		p("No shadow measurements yet. Start a session with `tokendefrag claude`, or install the")
@@ -127,14 +151,26 @@ func WriteText(w io.Writer, stats Stats) error {
 		p("")
 		p("%s · %d sessions · %d requests", label(name), a.Sessions, a.Requests)
 		row := func(name, value string) { p("  %-48s %14s", name, value) }
+		if a.LiveRequests > 0 {
+			p("  Live: %d requests sent condensed", a.LiveRequests)
+			if a.LivePriced > 0 {
+				row("Billed (provider-reported usage, list prices)", money(a.LiveBilledUSD))
+				row("Estimated without TokenDefrag (modelled)", money(a.LiveBaselineUSD))
+				row("Estimated saving", fmt.Sprintf("%s  %5.1f%%", money(a.LiveBaselineUSD-a.LiveBilledUSD), a.LiveSavingsPct))
+			}
+			if a.Rejected > 0 {
+				row("Rejected rewrites (original sent instead)", fmt.Sprint(a.Rejected))
+			}
+		}
 		if a.Priced > 0 {
+			p("  Shadow: %d requests measured, sent unchanged", a.Priced)
 			row("Measured cost (recorded usage, list prices)", money(a.BeforeUSD))
 			row("Would have cost with TokenDefrag", money(a.AfterUSD))
 			row("Would-be saving", fmt.Sprintf("%s  %5.1f%%", money(a.BeforeUSD-a.AfterUSD), a.SavingsPct))
-		} else {
+		} else if a.LiveRequests == 0 {
 			p("  Usage is not visible to the plugin; for dollars run `tokendefrag estimate --agent %s`.", name)
 		}
-		row("Approximate tokens that would be removed", fmt.Sprint(a.TokensSaved))
+		row("Approximate tokens removed or removable", fmt.Sprint(a.TokensSaved))
 		row("Old-turn summaries", fmt.Sprint(a.Prunes))
 		if total := a.RecallHits + a.RecallMisses; total > 0 {
 			row("Summary recall", fmt.Sprintf("%.1f%% of %d", 100*float64(a.RecallHits)/float64(total), total))
@@ -145,7 +181,7 @@ func WriteText(w io.Writer, stats Stats) error {
 		}
 	}
 	p("")
-	p("Shadow mode forwards every request unchanged; these are what TokenDefrag would have done.")
+	p("Shadow figures are what TokenDefrag would have done; live figures are measured, with the baseline estimated.")
 	_, err := io.WriteString(w, b.String())
 	return err
 }

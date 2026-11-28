@@ -24,10 +24,14 @@ Works with **Claude Code** and **OpenCode** (any provider, Bedrock included) · 
 ---
 
 > [!IMPORTANT]
-> **TokenDefrag measures; it does not rewrite yet.** `estimate` replays your past sessions offline,
-> and shadow mode (`tokendefrag claude`, the OpenCode plugin) measures real requests while forwarding
-> them unchanged. Live rewriting comes after shadow numbers and a paired eval back it up, so every
-> saving below is an estimate or a would-be measurement, not a reduced bill.
+> **TokenDefrag measures by default, and can condense Claude Code requests (experimental).**
+> `estimate` replays your past sessions offline, and shadow mode (`tokendefrag claude`, the OpenCode
+> plugin) measures real requests while forwarding them unchanged. `tokendefrag live on` makes
+> `tokendefrag claude` send condensed requests instead; it is opt-in, falls back to the original if
+> the API rejects a rewrite, and has not yet been validated on a long session with a real hosted
+> model ([docs/eval.md](docs/eval.md)). The OpenCode plugin still only measures. Every saving in
+> the tables below is an estimate, and the live figures `stats` prints compare the real bill with a
+> modelled baseline.
 
 ## The problem
 
@@ -62,6 +66,7 @@ tokendefrag estimate              # what it would have saved on your past sessio
 tokendefrag claude                # run Claude Code in shadow mode; every argument passes through
 tokendefrag opencode install      # add the shadow plugin to OpenCode
 tokendefrag stats                 # what shadow mode measured
+tokendefrag live on               # experimental: `tokendefrag claude` now sends condensed requests
 ```
 
 `estimate` reads the last 30 days of Claude Code transcripts (`~/.claude/projects`) and OpenCode's
@@ -236,14 +241,14 @@ Details: [docs/privacy.md](docs/privacy.md).
 | Command | Purpose |
 |---|---|
 | `tokendefrag estimate` | Replay past sessions offline and estimate the saving |
-| `tokendefrag claude [args...]` | Run Claude Code through the shadow proxy; the exit code passes through |
+| `tokendefrag claude [--live\|--shadow] [args...]` | Run Claude Code through the local proxy (shadow unless live is on); the exit code passes through |
+| `tokendefrag live on \| off` | Condense Claude Code requests (experimental), or only measure |
 | `tokendefrag opencode install \| uninstall` | Add or remove the OpenCode shadow plugin |
 | `tokendefrag stats [--since 7d] [--json]` | What shadow mode measured |
 | `tokendefrag off` / `on` | Bypass TokenDefrag immediately, or resume shadow mode |
 | `tokendefrag doctor` | Check transcript and database access and the price table |
 | `tokendefrag purge --yes` | Remove `~/.tokendefrag` |
 | `tokendefrag eval run \| report` | Paired benchmark with and without TokenDefrag ([docs/eval.md](docs/eval.md)) |
-| `tokendefrag shadow off` | Not available: live rewriting exists only inside the eval sandbox |
 
 | `estimate` flag | Default | Meaning |
 |---|---|---|
@@ -269,7 +274,8 @@ All amounts are API-equivalent list prices in USD, not invoices or subscription 
 | **1** | Shadow mode: Claude Code proxy, OpenCode plugin, `stats` | **Done** |
 | **1b** | OpenCode `compaction` hook: supply the extractive summary and skip the summarization model call | Next |
 | **2a** | `eval`: paired cost and pass-rate runs with Claude Code, live rewriting inside the eval sandbox, recovery files, fallback to the original | **Built**; real-model results pending |
-| **2b** | Live rewriting for everyday use, per rule, once eval results support it; OpenCode in the eval | Planned |
+| **2b** | Live rewriting for Claude Code (`tokendefrag live on`): saved state, fallback, measured stats | **Built, experimental**; real-model validation pending |
+| **2c** | Live rewriting in the OpenCode plugin; OpenCode in the eval | Planned |
 
 `estimate` and the OpenCode plugin add no network hop; `tokendefrag claude` adds one local hop
 on `127.0.0.1`. The architecture is in [docs/design.md](docs/design.md).

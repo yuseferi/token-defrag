@@ -66,12 +66,16 @@ owner-only permissions:
 
 | Path | Contents |
 |---|---|
-| `mode` | `shadow` or `off` |
+| `mode` | `shadow`, `live`, or `off` |
 | `stats/ledger.jsonl` | One line per request: time, agent, pseudonymous session, model ID, message count, token usage, would-be usage and cost, approximate tokens per rule, summary-recall counts, planning time, and an error code. Never content, paths, or credentials. |
 
-Nothing condensed is stored: shadow mode changes nothing, so it needs no
-recovery files. Live mode, when it exists, will store originals for recovery
-under the same directory with a documented retention policy.
+| `condensed/`, `history/` | Live mode only: the original text of every tool result or turn it replaced, so the condensed request can point at it. This is **content**. |
+| `state/` | Live mode only: one file per conversation with the rewritten text and summaries, so a restart sends the same bytes and the provider's prompt cache stays valid. This is **content**. |
+
+Shadow mode changes nothing, so it writes neither directory. Live mode
+(`tokendefrag live on`) writes both, owner-only, and deletes files not touched
+for 30 days each time `tokendefrag claude` starts. `tokendefrag purge --yes`
+removes them at once.
 
 `tokendefrag purge --yes` deletes `~/.tokendefrag`. It never removes an agent
 transcript, and an environment variable never decides what it deletes.

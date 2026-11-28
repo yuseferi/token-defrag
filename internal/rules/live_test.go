@@ -1,0 +1,187 @@
+package rules
+
+import (
+	"encoding/json"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/yuseferi/token-defrag/internal/transcript"
+)
+
+func encode(t *testing.T, messages []transcript.Message) string {
+	t.Helper()
+	data, err := json.Marshal(messages)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(data)
+}
+
+func pruneRequest(messages []transcript.Message, context int64, extra func(*Request)) Request {
+	request := Request{Messages: messages, ContextTokens: context, CacheTTL: time.Hour, ReadMultiplier: .05, WriteMultiplier: 2, Enforced: true}
+	if extra != nil {
+		extra(&request)
+	}
+	return request
+}
+
+func TestSnapshotRestoreReplaysIdenticalBytes(t *testing.T) {
+	messages := longSyntheticConversation(false)
+	original := &Session{FloorTokens: 10000}
+	first := ApplyRequest(original, pruneRequest(messages, 260000, nil), DefaultConfig())
+	if !first.NewPrune {
+		t.Fatal("expected a prune")
+	}
+	data, err := original.Snapshot()
+	if err != nil {
+		t.Fatal(err)
+	}
+	restored, err := RestoreSession(data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	later := append(cloneMessages(messages), textMessage("assistant", "more work"), resultMessage("new-tool", "new result"), textMessage("user", "next"))
+	want := ApplyRequest(original, pruneRequest(later, 130000, nil), DefaultConfig())
+	got := ApplyRequest(restored, pruneRequest(later, 130000, nil), DefaultConfig())
+	if want.NewPrune || got.NewPrune {
+		t.Fatal("a stored prune must replay, not repeat")
+	}
+	if encode(t, got.Messages) != encode(t, want.Messages) {
+		t.Fatal("a restored session replayed different bytes than the original")
+	}
+	if _, err := RestoreSession([]byte(`{"v":99}`)); err == nil {
+		t.Fatal("an unknown state version must not be replayed")
+	}
+	if _, err := RestoreSession([]byte(`not json`)); err == nil {
+		t.Fatal("garbage must not restore")
+	}
+}
+
+func TestRollbackForgetsOnlyWhatThePlanCreated(t *testing.T) {
+	session := &Session{FloorTokens: 10000}
+	messages := []transcript.Message{textMessage("user", "request"), callMessage("call1", "Read", "a.txt"),
+		resultMessage("call1", strings.Repeat("kept line of output\n", 1000))}
+	first := Apply(session, messages, 10000, DefaultConfig())
+	if len(first.Changes) == 0 || len(session.Rewrites) != 1 {
+		t.Fatalf("expected one accepted rewrite: %#v", first.Changes)
+	}
+	mark := session.Mark()
+	more := append(cloneMessages(messages), callMessage("call2", "Read", "b.txt"), resultMessage("call2", strings.Repeat("second output line\n", 1000)))
+	Apply(session, more, 10000, DefaultConfig())
+	if len(session.Rewrites) != 2 {
+		t.Fatalf("expected a second rewrite, have %d", len(session.Rewrites))
+	}
+	session.Rollback(mark)
+	if _, kept := session.Rewrites["call1"]; !kept || len(session.Rewrites) != 1 {
+		t.Fatalf("rollback must keep earlier rewrites and drop later ones: %v", session.Rewrites)
+	}
+}
+
+func TestReplayOnlyCreatesNothingNew(t *testing.T) {
+	messages := longSyntheticConversation(false)
+	session := &Session{FloorTokens: 10000}
+	plan := ApplyRequest(session, pruneRequest(messages, 260000, func(r *Request) { r.ReplayOnly = true }), DefaultConfig())
+	if plan.NewPrune || len(plan.Changes) != 0 || len(session.Prunes) != 0 || len(session.Rewrites) != 0 {
+		t.Fatalf("replay-only must not create rewrites: %#v", plan.Changes)
+	}
+}
+
+func thinkingConversation() []transcript.Message {
+	messages := longSyntheticConversation(true)
+	return messages
+}
+
+func countThinking(messages []transcript.Message) int {
+	count := 0
+	for _, message := range messages {
+		for _, block := range message.Content {
+			if kind(block) == "thinking" {
+				count++
+			}
+		}
+	}
+	return count
+}
+
+func TestStripThinkingRemovesBoundBlocksOnlyFromCompletedTurns(t *testing.T) {
+	messages := thinkingConversation()
+	session := &Session{FloorTokens: 10000}
+	plan := ApplyRequest(session, pruneRequest(messages, 260000, func(r *Request) { r.StripThinking = true }), DefaultConfig())
+	if !plan.NewPrune || plan.Prune == nil {
+		t.Fatal("expected a prune")
+	}
+	if got := countThinking(plan.Messages); got != 0 {
+		t.Fatalf("signed thinking from before the summary must not be sent: %d left", got)
+	}
+	edited := 0
+	for _, message := range plan.Messages {
+		if message.Edited {
+			edited++
+		}
+	}
+	if edited == 0 {
+		t.Fatal("messages that lost thinking must be marked edited")
+	}
+	// A turn created after the prune keeps its thinking: it is bound to the
+	// summarized history that every later request sends again.
+	later := append(cloneMessages(messages),
+		transcript.Message{Role: "assistant", Content: []transcript.Block{{"type": "thinking", "thinking": "new", "signature": "sig-new"}, {"type": "tool_use", "id": "late", "name": "Bash", "input": map[string]any{"command": "x"}}}},
+		resultMessage("late", "output"))
+	replay := ApplyRequest(session, pruneRequest(later, 130000, func(r *Request) { r.StripThinking = true }), DefaultConfig())
+	if replay.NewPrune {
+		t.Fatal("expected a replay")
+	}
+	if got := countThinking(replay.Messages); got != 1 {
+		t.Fatalf("exactly the post-summary turn's thinking must survive, got %d", got)
+	}
+	again := ApplyRequest(session, pruneRequest(later, 130000, func(r *Request) { r.StripThinking = true }), DefaultConfig())
+	if encode(t, again.Messages) != encode(t, replay.Messages) {
+		t.Fatal("replays must be byte-identical")
+	}
+}
+
+func TestShadowPlansKeepThinkingForAccounting(t *testing.T) {
+	plan := ApplyRequest(&Session{FloorTokens: 10000}, pruneRequest(thinkingConversation(), 260000, nil), DefaultConfig())
+	if !plan.NewPrune || countThinking(plan.Messages) == 0 {
+		t.Fatal("without StripThinking the estimate keeps the kept turns as they are")
+	}
+}
+
+func TestUneditedMessagesKeepTheirOrigin(t *testing.T) {
+	messages := longSyntheticConversation(false)
+	for i := range messages {
+		messages[i].Origin = i + 1
+	}
+	plan := ApplyRequest(&Session{FloorTokens: 10000}, pruneRequest(messages, 260000, nil), DefaultConfig())
+	if !plan.NewPrune {
+		t.Fatal("expected a prune")
+	}
+	for i, message := range plan.Messages {
+		switch {
+		case i == 1 && message.Origin != 0:
+			t.Fatal("the summary is TokenDefrag's own message")
+		case i > 1 && (message.Origin == 0 || message.Edited):
+			t.Fatalf("kept message %d lost its origin or was marked edited", i)
+		}
+	}
+}
+
+func TestLiveSkipsHistoryEditsThatWouldPrecedeSignedThinking(t *testing.T) {
+	read := func(id string) []transcript.Message {
+		return []transcript.Message{callMessage(id, "Read", "a.txt"), resultMessage(id, strings.Repeat("same file line\n", 1500))}
+	}
+	messages := []transcript.Message{textMessage("user", "start")}
+	messages = append(messages, transcript.Message{Role: "assistant", Content: []transcript.Block{{"type": "thinking", "thinking": "t", "signature": "sig"}, callMessage("r1", "Read", "a.txt").Content[0]}})
+	messages = append(messages, resultMessage("r1", strings.Repeat("same file line\n", 1500)))
+	messages = append(messages, read("r2")...)
+	messages = append(messages, textMessage("assistant", "done"), textMessage("user", "next"))
+	live := ApplyRequest(&Session{FloorTokens: 1000}, pruneRequest(messages, 30000, func(r *Request) { r.StripThinking = true }), DefaultConfig())
+	if live.HistoryEdit || live.Skipped["history_edit_before_thinking"] == 0 {
+		t.Fatalf("live mode must leave history before thinking alone: %#v %v", live.Changes, live.Skipped)
+	}
+	shadowPlan := ApplyRequest(&Session{FloorTokens: 1000}, pruneRequest(messages, 30000, nil), DefaultConfig())
+	if shadowPlan.Skipped["history_edit_before_thinking"] != 0 {
+		t.Fatal("shadow estimates are unaffected")
+	}
+}
