@@ -6,18 +6,18 @@ not implemented yet.
 
 ## Development setup
 
-Requires Go 1.27 or newer (the `go.mod` toolchain line pins 1.27.4; `GOTOOLCHAIN=auto` fetches it).
+Requires Go 1.27.4 or newer (`GOTOOLCHAIN=auto` fetches it) and [Task](https://taskfile.dev) (`brew install go-task`, or `go install github.com/go-task/task/v3/cmd/task@latest`). Run `task` to list the available tasks.
 
 ```sh
 git clone https://github.com/yuseferi/token-defrag.git
 cd token-defrag
-make check
+task check
 ```
 
 Run the synthetic example:
 
 ```sh
-make build
+task build
 ./bin/tokendefrag estimate --root testdata/projects --since 0d
 ./bin/tdf estimate --root testdata/projects --since 0d --json
 ```
@@ -43,21 +43,21 @@ instead.
 
 ```sh
 gofmt -w cmd internal bench
-make check       # go vet, gofmt, race-enabled tests, build
-make test-plugin # OpenCode plugin tests (needs bun)
-make perf        # Go benchmark of the estimator on the synthetic corpus
-make bench       # regenerate docs/benchmarks.md
-make demo        # re-record docs/assets/demo.gif (needs vhs)
+task check       # go vet, gofmt, race-enabled tests, build
+task test-plugin # OpenCode plugin tests (needs bun)
+task perf        # Go benchmark of the estimator on the synthetic corpus
+task bench       # regenerate docs/benchmarks.md
+task demo        # re-record docs/assets/demo.gif (needs vhs)
 ```
 
 CI tests on Linux and macOS and cross-builds static binaries for amd64/arm64.
 
 ### Benchmarks
 
-`make bench` generates the synthetic corpus from `internal/synth`, estimates every
+`task bench` generates the synthetic corpus from `internal/synth`, estimates every
 workload, and rewrites `docs/benchmarks.md` and `docs/assets/benchmarks.json`.
 Run it after any change to rules or accounting and commit the result, so the
-README numbers stay honest. With Lightfoot installed, `make bench
+README numbers stay honest. With Lightfoot installed, `task bench
 LIGHTFOOT=$(command -v lightfoot)` adds the head-to-head table.
 
 A change that moves the benchmark should say why in its pull request. Do not
@@ -66,7 +66,7 @@ designs, and real transcripts remain the test that matters.
 
 ### Docs graphics
 
-`npm --prefix scripts ci --ignore-scripts` once, then `make screenshots`. The
+`npm --prefix scripts ci --ignore-scripts` once, then `task screenshots`. The
 terminal image is real CLI output on the synthetic corpus; the chart reads
 `docs/assets/benchmarks.json`. Never render private transcripts.
 

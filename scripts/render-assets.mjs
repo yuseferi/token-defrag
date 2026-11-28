@@ -30,7 +30,7 @@ function terminal(lines, { title = 'tokendefrag — offline estimate', subtitle 
   return sharp(Buffer.from(svg)).png().toBuffer();
 }
 
-// The terminal image renders real CLI output, captured by `make screenshots`
+// The terminal image renders real CLI output, captured by `task screenshots`
 // from the synthetic benchmark corpus. It never shows private sessions.
 const captured = fs.readFileSync(path.join(out, 'estimate.txt'), 'utf8').trimEnd().split('\n');
 const highlight = /^(TokenDefrag ·|With TokenDefrag|  Estimated saving)/;
@@ -40,7 +40,7 @@ const estimateLines = ['$ tokendefrag estimate', '', ...captured.map(line => hig
   : heading.test(line) ? { text: line, color: blue, bold: true } : line)];
 fs.writeFileSync(path.join(out,'estimate.png'), await terminal(estimateLines, { subtitle: 'SYNTHETIC BENCHMARK CORPUS', footer: 'No account · no model calls · no network access · read-only transcripts' }));
 
-// Benchmark chart from docs/assets/benchmarks.json (written by `make bench`).
+// Benchmark chart from docs/assets/benchmarks.json (written by `task bench`).
 const bench = JSON.parse(fs.readFileSync(path.join(out, 'benchmarks.json'), 'utf8'));
 const rows = [...bench.rows, { ...bench.total, name: 'all workloads' }];
 const chartWidth = 1600, rowHeight = 74, top = 150, left = 330, barMax = 1000;
@@ -61,7 +61,7 @@ const bars = rows.map((r, i) => {
 const chart = `<svg xmlns="http://www.w3.org/2000/svg" width="${chartWidth}" height="${chartHeight}" viewBox="0 0 ${chartWidth} ${chartHeight}">
 <rect width="${chartWidth}" height="${chartHeight}" rx="24" fill="${bg}"/>
 <text x="60" y="68" ${font(29, text, '700')}>Estimated saving by workload</text>
-<text x="60" y="106" ${font(18, muted)}>Synthetic, reproducible corpus (seed ${bench.seed}) · conservative account scenario · list prices · make bench</text>
+<text x="60" y="106" ${font(18, muted)}>Synthetic, reproducible corpus (seed ${bench.seed}) · conservative account scenario · list prices · task bench</text>
 ${bars}
 <text x="60" y="${chartHeight - 30}" ${font(16, muted)}>Offline estimates with output and agent behaviour held unchanged, not measured bills.</text>
 </svg>`;

@@ -7,7 +7,7 @@ sessions.
 - `logo-dark.svg`, `logo-light.svg`, `mark.svg` (and `mark.png`): the logo. The
   mark shows scattered fragments settling into compact rows.
 - `demo.gif`: recorded with [vhs](https://github.com/charmbracelet/vhs) from
-  `docs/demo.tape` by `make demo`, on the synthetic corpus.
+  `docs/demo.tape` by `task demo`, on the synthetic corpus.
 - `hero.png` and `social-preview.png` (1280x640, for the repository's social
   preview setting).
 - `concept-rereading.png`, `concept-defrag.png`, `concept-frozen.png`, and
@@ -15,10 +15,10 @@ sessions.
 
 - `estimate.txt` is real `tokendefrag estimate` output on the synthetic benchmark
   corpus, and `estimate.png` renders it with a `SYNTHETIC BENCHMARK CORPUS` label.
-- `benchmarks.json` is written by `make bench`; `benchmark.png` charts it.
+- `benchmarks.json` is written by `task bench`; `benchmark.png` charts it.
 
 To regenerate, install the isolated development dependency once
-(`npm --prefix scripts ci --ignore-scripts`), then run `make bench` and
-`make screenshots`. The images need no external image service and work on
+(`npm --prefix scripts ci --ignore-scripts`), then run `task bench` and
+`task screenshots`. The images need no external image service and work on
 GitHub's light and dark themes. Do not replace them with screenshots of real
 transcripts, project names, code, credentials, or prompts.
