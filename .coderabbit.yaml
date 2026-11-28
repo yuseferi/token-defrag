@@ -1,0 +1,53 @@
+# yaml-language-server: $schema=https://coderabbit.ai/integrations/schema.v2.json
+language: en-US
+early_access: false
+reviews:
+  profile: chill
+  high_level_summary: true
+  poem: false
+  review_status: true
+  collapse_walkthrough: true
+  auto_review:
+    enabled: true
+    drafts: false
+    base_branches:
+      - main
+  path_filters:
+    - "!docs/assets/**"
+    - "!bin/**"
+    - "!**/*.png"
+    - "!**/*.gif"
+  path_instructions:
+    - path: "internal/proxy/**"
+      instructions: |
+        Requests and responses must be forwarded byte for byte. If anything here fails, the request must still go out unchanged. Flag any path that can block, delay, rewrite, log, or store request bodies, headers, or credentials.
+    - path: "plugins/opencode/**"
+      instructions: |
+        The plugin must never change, delay, or block an OpenCode request, and must stop measuring after repeated failures instead of affecting the session. Flag anything that waits on the engine or writes message content to disk.
+    - path: "internal/estimate/**"
+      instructions: |
+        The baseline is recorded usage, never raw tool output. Cache writes caused by history edits must be charged, and thinking blocks preserved. Pricing or accounting changes need hand-calculated golden tests and updates to docs/estimate-method.md.
+    - path: "internal/pricing/**"
+      instructions: |
+        Unknown models stay unpriced and are never treated as free. Price changes need a source and date, and the root prices.yaml must match internal/cli/prices.yaml.
+    - path: "internal/report/**"
+      instructions: |
+        Reports and the ledger must stay numeric and pseudonymous. Flag any prompt text, code, tool output, paths, project names, session IDs, or credentials that could reach output.
+    - path: "internal/eval/**"
+      instructions: |
+        Eval tasks run in an isolated sandbox with a minimal environment. Flag anything that leaks the user's credentials, config, or real transcripts into a task or log.
+    - path: "docs/**"
+      instructions: |
+        Claims must match current behavior: TokenDefrag estimates and measures in shadow mode; do not state or imply it lowers bills unless live rewriting exists. Savings numbers must trace to docs/benchmarks.md or labeled synthetic data.
+    - path: ".github/workflows/**"
+      instructions: |
+        Pin actions to full commit SHAs with the tag as a comment, keep permissions minimal, and never check out untrusted code in privileged workflows.
+  tools:
+    gitleaks:
+      enabled: true
+    actionlint:
+      enabled: true
+    golangci-lint:
+      enabled: true
+chat:
+  auto_reply: true
