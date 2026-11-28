@@ -55,7 +55,7 @@ jobs:
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git tag -a "$VERSION" -m "TokenDefrag $VERSION"
           git push origin "$VERSION"
-      - uses: actions/setup-go@v6
+      - uses: actions/setup-go@v7
         if: steps.version.outputs.version != ''
         with:
           go-version-file: go.mod
