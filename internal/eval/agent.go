@@ -91,7 +91,9 @@ func runShell(ctx context.Context, task Task, workdir, command string) (string, 
 	defer cancel()
 	cmd := exec.CommandContext(ctx, "bash", "-c", command)
 	cmd.Dir = workdir
-	cmd.Env = append(os.Environ(), "TASK_DIR="+task.Dir)
+	// Task commands get only what a build needs, never a credential. A working
+	// copy is not an OS sandbox: run only tasks you trust.
+	cmd.Env = append(taskEnv(), "TASK_DIR="+task.Dir)
 	output, err := cmd.CombinedOutput()
 	return clamp(string(output)), err != nil
 }
@@ -153,6 +155,20 @@ func (a ClaudeAgent) Run(ctx context.Context, task Task, workdir, baseURL string
 	return nil
 }
 
+// taskEnvNames are the only variables setup, check, and scripted commands see.
+var taskEnvNames = []string{"PATH", "HOME", "USER", "LOGNAME", "SHELL", "TMPDIR", "LANG", "LC_ALL", "TERM",
+	"GOPATH", "GOCACHE", "GOMODCACHE", "GOTOOLCHAIN", "GOFLAGS", "GOROOT"}
+
+func taskEnv() []string {
+	var out []string
+	for _, name := range taskEnvNames {
+		if value, ok := os.LookupEnv(name); ok {
+			out = append(out, name+"="+value)
+		}
+	}
+	return out
+}
+
 // cleanEnv drops variables that would route Claude Code elsewhere or use
 // another credential.
 func cleanEnv() []string {
@@ -160,7 +176,8 @@ func cleanEnv() []string {
 	for _, entry := range os.Environ() {
 		name, _, _ := strings.Cut(entry, "=")
 		switch {
-		case strings.HasPrefix(name, "ANTHROPIC_"), strings.HasPrefix(name, "CLAUDE_"), name == "AWS_BEARER_TOKEN_BEDROCK":
+		case strings.HasPrefix(name, "ANTHROPIC_"), strings.HasPrefix(name, "CLAUDE_"), strings.HasPrefix(name, "TOKENDEFRAG_EVAL_"),
+			name == "AWS_BEARER_TOKEN_BEDROCK":
 			continue
 		}
 		out = append(out, entry)

@@ -52,7 +52,6 @@ func ReadStats(path string, since time.Time) (Stats, error) {
 	scanner := bufio.NewScanner(file)
 	scanner.Buffer(make([]byte, 64*1024), 4<<20)
 	sessions := map[string]map[string]bool{}
-	recall := map[string][2]int{}
 	latencies := map[string][]float64{}
 	for scanner.Scan() {
 		var record Record
@@ -86,14 +85,10 @@ func ReadStats(path string, since time.Time) (Stats, error) {
 			agent.Rules[rule] += tokens
 		}
 		if record.Recall != nil {
-			recall[record.Agent+":"+record.Session] = [2]int{record.Recall.Hits, record.Recall.Misses}
+			agent.RecallHits += record.Recall.Hits
+			agent.RecallMisses += record.Recall.Misses
 		}
 		latencies[record.Agent] = append(latencies[record.Agent], record.PlanMS)
-	}
-	for key, value := range recall {
-		agent, _, _ := strings.Cut(key, ":")
-		stats.Agents[agent].RecallHits += value[0]
-		stats.Agents[agent].RecallMisses += value[1]
 	}
 	for name, agent := range stats.Agents {
 		agent.Sessions = len(sessions[name])

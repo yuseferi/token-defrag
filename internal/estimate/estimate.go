@@ -239,7 +239,12 @@ func inferPrices(options Options, files []transcript.File) []InferredPrice {
 	}
 	var out []InferredPrice
 	for _, rate := range rates {
-		if options.Prices.AddInferred(rate.Model, rate.Price) {
+		// Inferred prices are scoped to their provider: the same model ID can
+		// cost differently through another provider or region.
+		if _, _, known := options.Prices.Lookup(rate.Model); known {
+			continue
+		}
+		if options.Prices.AddInferred(rate.Provider+"/"+rate.Model, rate.Price) {
 			out = append(out, InferredPrice{Provider: rate.Provider, Model: rate.Model, Calls: rate.Calls, Price: rate.Price, FitError: rate.Residual})
 		}
 	}
@@ -331,11 +336,12 @@ func (s *scenario) visit(file transcript.File, call transcript.Call) {
 		session = &SessionReport{ID: pseudonym(call.Root), Project: file.Project, Agent: file.Agent}
 		s.sessions[stateKey] = session
 	}
-	before, priced := options.Prices.Price(call.Model, call.Usage)
+	model := priceKey(options.Prices, call)
+	before, priced := options.Prices.Price(model, call.Usage)
 	readMultiplier, writeMultiplier := 0.1, 1.25
-	if model, _, found := options.Prices.Lookup(call.Model); found && model.Input > 0 {
-		readMultiplier = model.CacheRead / model.Input
-		fiveMinute, oneHour := options.Prices.WriteMultipliers(model)
+	if price, _, found := options.Prices.Lookup(model); found && price.Input > 0 {
+		readMultiplier = price.CacheRead / price.Input
+		fiveMinute, oneHour := options.Prices.WriteMultipliers(price)
 		if call.Usage.Cache1h > 0 || call.Usage.Cache5m == 0 {
 			writeMultiplier = oneHour
 		} else {
@@ -345,7 +351,7 @@ func (s *scenario) visit(file transcript.File, call transcript.Call) {
 	plan := rules.ApplyRequest(state, rules.Request{Messages: call.Messages, ContextTokens: state.PreviousPrompt,
 		At: call.At, CacheTTL: cacheTTL(call.Usage), WriteMultiplier: writeMultiplier, ReadMultiplier: readMultiplier, Enforced: options.Enforced}, options.Rules)
 	afterUsage := counterfactual(call.Usage, plan, state.FloorTokens)
-	after, afterPriced := options.Prices.Price(call.Model, afterUsage)
+	after, afterPriced := options.Prices.Price(model, afterUsage)
 	if !priced || !afterPriced {
 		session.UnpricedCalls++
 		report.Summary.UnpricedCalls++
@@ -392,19 +398,18 @@ func (s *scenario) visit(file transcript.File, call transcript.Call) {
 	}
 	gross := 0.0
 	for name := range created {
-		without := counterfactual(call.Usage, withoutPlan(plan, name), state.FloorTokens)
-		withoutCost, ok := options.Prices.Price(call.Model, without)
-		if !ok {
-			continue
-		}
-		value := withoutCost.Total() - after.Total()
+		// A rewrite counts whether or not its call can be priced.
 		rule := report.Rules[name]
 		rule.Firings++
-		rule.AvoidedCost += value
-		report.Rules[name] = rule
-		gross += value
 		session.Condensations++
 		report.Summary.Condensations++
+		without := counterfactual(call.Usage, withoutPlan(plan, name), state.FloorTokens)
+		if withoutCost, ok := options.Prices.Price(model, without); ok && priced && afterPriced {
+			value := withoutCost.Total() - after.Total()
+			rule.AvoidedCost += value
+			gross += value
+		}
+		report.Rules[name] = rule
 	}
 	if plan.NewPrune {
 		report.Summary.Prunes++
@@ -556,12 +561,14 @@ func withoutPlan(plan rules.Plan, rule string) rules.Plan {
 		}
 		out.Changes = append(out.Changes, change)
 		out.SavedTokens += change.Tokens
-		if change.Created && !change.Fresh {
-			out.HistoryEdit = true
-		}
-		if change.Fresh {
+		switch {
+		case change.Fresh:
 			out.FreshSaved += change.Tokens
-		} else {
+		case change.Created:
+			// A new history edit is neither a replay nor fresh output; the
+			// counterfactual charges it as a cache rebuild.
+			out.HistoryEdit = true
+		default:
 			out.ReplaySaved += change.Tokens
 		}
 	}
@@ -590,6 +597,17 @@ func percent(before, after float64) float64 {
 		return 0
 	}
 	return 100 * (before - after) / before
+}
+
+// priceKey prefers a provider-scoped inferred price, then the model alone.
+func priceKey(prices *pricing.Table, call transcript.Call) string {
+	if call.Provider != "" {
+		scoped := call.Provider + "/" + call.Model
+		if _, _, ok := prices.Lookup(scoped); ok {
+			return scoped
+		}
+	}
+	return call.Model
 }
 
 // Counterfactual prices a plan against recorded usage the same way estimate

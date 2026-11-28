@@ -370,3 +370,42 @@ func TestLiveFallsBackToOriginalWhenRejected(t *testing.T) {
 		t.Fatalf("fallback not recorded: %s", data)
 	}
 }
+
+func TestProxyAddsNoCompressionOfItsOwn(t *testing.T) {
+	api, requests := upstream(t, func(w http.ResponseWriter) { _, _ = io.WriteString(w, `{"ok":true}`) })
+	server, _ := start(t, api.URL, nil)
+	request, _ := http.NewRequest(http.MethodPost, server.URL+"/v1/messages", strings.NewReader(requestBody))
+	request.Header.Set("Accept-Encoding", "identity")
+	response, err := (&http.Client{Transport: &http.Transport{DisableCompression: true}}).Do(request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	response.Body.Close()
+	if got := (<-requests).headers.Get("Accept-Encoding"); got != "identity" {
+		t.Fatalf("upstream saw Accept-Encoding %q, want the client's own", got)
+	}
+}
+
+func TestLiveDoesNotFollowRedirects(t *testing.T) {
+	var elsewhere bool
+	other := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		elsewhere = r.Header.Get("x-api-key") != ""
+	}))
+	defer other.Close()
+	api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, other.URL+"/v1/messages", http.StatusTemporaryRedirect)
+	}))
+	defer api.Close()
+	server, _ := startLive(t, api.URL)
+	request, _ := http.NewRequest(http.MethodPost, server.URL+"/v1/messages", strings.NewReader(liveBody(t)))
+	request.Header.Set("x-api-key", "sk-live")
+	client := &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	response, err := client.Do(request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	response.Body.Close()
+	if elsewhere || response.StatusCode != http.StatusTemporaryRedirect {
+		t.Fatalf("redirect followed with credentials: status %d, elsewhere=%v", response.StatusCode, elsewhere)
+	}
+}

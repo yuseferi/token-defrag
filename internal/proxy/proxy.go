@@ -24,6 +24,14 @@ import (
 	"github.com/yuseferi/token-defrag/internal/transcript"
 )
 
+// transport never adds Accept-Encoding of its own, so responses reach the
+// agent exactly as the upstream sent them, compressed only if it asked.
+var transport = func() *http.Transport {
+	t := http.DefaultTransport.(*http.Transport).Clone()
+	t.DisableCompression = true
+	return t
+}()
+
 // DefaultUpstream is used when ANTHROPIC_BASE_URL was not already set.
 const DefaultUpstream = "https://api.anthropic.com"
 
@@ -48,9 +56,10 @@ type Options struct {
 	// Live sends condensed requests. It requires an engine from
 	// shadow.NewLive and is used only by the paired eval.
 	Live bool
-	// Allow, when set, is asked before each request; false answers 402
-	// without contacting the upstream. The eval uses it as a hard budget cap.
-	Allow func() bool
+	// Allow, when set, is asked with each request body before it is sent;
+	// false answers 402 without contacting the upstream. The eval uses it to
+	// reserve each request's worst-case cost against its budget.
+	Allow func(body []byte) bool
 	// Meter, when set, receives every measured request body as sent upstream
 	// and the usage its response reported. The eval uses it to price backends
 	// that report no cache usage.
@@ -115,6 +124,7 @@ func Handler(options Options, address string) (http.Handler, error) {
 
 func newHandler(upstream *url.URL, options Options, address string, pending *tracker) http.Handler {
 	reverse := &httputil.ReverseProxy{
+		Transport: transport,
 		Rewrite: func(r *httputil.ProxyRequest) {
 			r.SetURL(upstream)
 			r.Out.Host = upstream.Host
@@ -133,57 +143,105 @@ func newHandler(upstream *url.URL, options Options, address string, pending *tra
 			http.Error(w, "forbidden", http.StatusForbidden)
 			return
 		}
-		if options.Allow != nil && !options.Allow() {
-			w.Header().Set("Content-Type", "application/json")
-			w.WriteHeader(http.StatusPaymentRequired)
-			_, _ = io.WriteString(w, `{"type":"error","error":{"type":"budget_exceeded","message":"TokenDefrag eval budget reached"}}`)
+		measured := options.Engine != nil && r.Method == http.MethodPost && isMessages(r.URL.Path) &&
+			(options.Mode == nil || options.Mode() != shadow.ModeOff)
+		if options.Live || options.Allow != nil {
+			// The eval needs the whole body first: to rewrite it, or to reserve
+			// its worst-case cost against the budget before sending it.
+			serveBuffered(w, r, upstream, reverse, options, pending, measured)
 			return
 		}
-		if options.Engine == nil || r.Method != http.MethodPost || !isMessages(r.URL.Path) || (options.Mode != nil && options.Mode() == shadow.ModeOff) {
+		if !measured {
 			reverse.ServeHTTP(w, r)
 			return
 		}
+		// Shadow mode streams the request upstream untouched and keeps a
+		// bounded copy on the side, so measuring never delays or buffers it.
 		original := r.Body
-		body, err := io.ReadAll(io.LimitReader(original, maxShadowBody+1))
-		if err != nil {
-			_ = original.Close()
-			http.Error(w, "could not read request", http.StatusBadGateway)
-			return
-		}
-		if int64(len(body)) > maxShadowBody {
-			// Too large to measure: forward the bytes already read followed by
-			// the rest of the original body, unchanged.
-			r.Body = struct {
-				io.Reader
-				io.Closer
-			}{io.MultiReader(bytes.NewReader(body), original), original}
-			reverse.ServeHTTP(w, r)
-			return
-		}
-		_ = original.Close()
-		if options.Live {
-			serveLive(w, r, upstream, body, options.Engine, pending, options.Meter)
-			return
-		}
-		r.Body = io.NopCloser(bytes.NewReader(body))
-		r.ContentLength = int64(len(body))
-		// Planning runs beside the upstream call, so it adds no latency.
+		copied := &boundedBuffer{limit: maxShadowBody}
+		r.Body = struct {
+			io.Reader
+			io.Closer
+		}{io.TeeReader(original, copied), original}
+		// Counted from the start, so Close waits for this record.
 		pending.add()
-		planned := make(chan *shadow.Pending, 1)
-		go func() { planned <- planRequest(options.Engine, body) }()
 		capture := &responseCapture{ResponseWriter: w}
 		reverse.ServeHTTP(capture, r)
+		if copied.overflow {
+			pending.done()
+			return
+		}
 		usage := capture.usage()
+		body := copied.buffer.Bytes()
 		if options.Meter != nil {
 			options.Meter(body, usage)
 		}
 		go func() {
 			defer pending.done()
-			if pending := <-planned; pending != nil {
-				pending.Complete(usage, time.Now())
+			if plan := planRequest(options.Engine, body); plan != nil {
+				plan.Complete(usage, time.Now())
 			}
 		}()
 	})
+}
+
+// boundedBuffer keeps the first limit bytes written and notes any overflow.
+type boundedBuffer struct {
+	buffer   bytes.Buffer
+	limit    int64
+	overflow bool
+}
+
+func (b *boundedBuffer) Write(data []byte) (int, error) {
+	if !b.overflow {
+		if int64(b.buffer.Len()+len(data)) > b.limit {
+			b.overflow = true
+			b.buffer = bytes.Buffer{}
+		} else {
+			b.buffer.Write(data)
+		}
+	}
+	return len(data), nil
+}
+
+// serveBuffered handles eval traffic: it reads the body, checks the budget,
+// then forwards it as is or, in live mode, condensed.
+func serveBuffered(w http.ResponseWriter, r *http.Request, upstream *url.URL, reverse *httputil.ReverseProxy, options Options, pending *tracker, measured bool) {
+	body, err := io.ReadAll(io.LimitReader(r.Body, maxShadowBody+1))
+	_ = r.Body.Close()
+	if err != nil || int64(len(body)) > maxShadowBody {
+		http.Error(w, "request too large for the eval proxy", http.StatusRequestEntityTooLarge)
+		return
+	}
+	if options.Allow != nil && !options.Allow(body) {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusPaymentRequired)
+		_, _ = io.WriteString(w, `{"type":"error","error":{"type":"budget_exceeded","message":"TokenDefrag eval budget reached"}}`)
+		return
+	}
+	if measured && options.Live {
+		serveLive(w, r, upstream, body, options.Engine, pending, options.Meter)
+		return
+	}
+	r.Body = io.NopCloser(bytes.NewReader(body))
+	r.ContentLength = int64(len(body))
+	if !measured {
+		reverse.ServeHTTP(w, r)
+		return
+	}
+	pending.add()
+	capture := &responseCapture{ResponseWriter: w}
+	reverse.ServeHTTP(capture, r)
+	usage := capture.usage()
+	if options.Meter != nil {
+		options.Meter(body, usage)
+	}
+	go func() {
+		defer pending.done()
+		if plan := planRequest(options.Engine, body); plan != nil {
+			plan.Complete(usage, time.Now())
+		}
+	}()
 }
 
 func isMessages(path string) bool {

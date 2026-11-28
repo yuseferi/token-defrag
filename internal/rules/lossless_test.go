@@ -131,3 +131,16 @@ func TestErrorLineMatchesReferencePattern(t *testing.T) {
 		}
 	}
 }
+
+func TestLargeOutputTrimKeepsResultsWithImages(t *testing.T) {
+	big := strings.Repeat("synthetic screenshot caption line\n", 2000)
+	messages := []transcript.Message{textMessage("user", "look"), callMessage("img", "Read", "shot.png"),
+		{Role: "user", Content: []transcript.Block{{"type": "tool_result", "tool_use_id": "img", "content": []any{
+			map[string]any{"type": "text", "text": big},
+			map[string]any{"type": "image", "source": map[string]any{"type": "base64", "data": ""}},
+		}}}}}
+	plan := Apply(&Session{}, messages, 10000, DefaultConfig())
+	if len(plan.Changes) != 0 {
+		t.Fatalf("a result with an image must not be rewritten: %#v", plan.Changes)
+	}
+}

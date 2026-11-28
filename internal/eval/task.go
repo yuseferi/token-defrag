@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"sort"
 
 	"gopkg.in/yaml.v3"
@@ -35,6 +36,10 @@ type MockTurn struct {
 	Bash  []string `yaml:"bash"`
 	Reply string   `yaml:"reply"`
 }
+
+// validName keeps task names to one safe path component; they become
+// directory names under the output root.
+var validName = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$`)
 
 // LoadTasks reads every task under root, sorted by name.
 func LoadTasks(root string, only []string) ([]Task, error) {
@@ -65,6 +70,9 @@ func LoadTasks(root string, only []string) ([]Task, error) {
 		}
 		if task.Name == "" {
 			task.Name = entry.Name()
+		}
+		if !validName.MatchString(task.Name) {
+			return nil, fmt.Errorf("%s: task names may use only letters, digits, '.', '_' and '-'", entry.Name())
 		}
 		if len(wanted) > 0 && !wanted[task.Name] {
 			continue

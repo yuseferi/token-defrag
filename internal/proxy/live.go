@@ -19,13 +19,21 @@ import (
 var hopHeaders = []string{"Connection", "Proxy-Connection", "Keep-Alive", "Proxy-Authenticate",
 	"Proxy-Authorization", "Te", "Trailer", "Transfer-Encoding", "Upgrade"}
 
-var liveClient = &http.Client{Transport: http.DefaultTransport}
+// liveClient never follows redirects: a redirect is returned to the agent
+// rather than replaying its credentials, x-api-key included, to another host.
+var liveClient = &http.Client{
+	Transport:     transport,
+	CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+}
 
 // serveLive plans the request first, sends the condensed version when the plan
 // is valid, and resends the original if the provider rejects it with a client
 // error. Everything except the messages array is forwarded byte for byte.
 func serveLive(w http.ResponseWriter, r *http.Request, upstream *url.URL, body []byte, engine *shadow.Engine, pending *tracker, meter func([]byte, *pricing.Usage)) {
 	pending.add()
+	if meter == nil {
+		meter = func([]byte, *pricing.Usage) {}
+	}
 	plan := planRequest(engine, body)
 	send := body
 	rewritten := false
@@ -38,6 +46,9 @@ func serveLive(w http.ResponseWriter, r *http.Request, upstream *url.URL, body [
 	if err == nil && rewritten && response.StatusCode >= 400 && response.StatusCode < 500 && response.StatusCode != http.StatusTooManyRequests {
 		_, _ = io.Copy(io.Discard, io.LimitReader(response.Body, 1<<20))
 		_ = response.Body.Close()
+		// A rejected request bills no tokens, but it is still an upstream
+		// attempt; the meter sees it so nothing goes unaccounted.
+		meter(send, nil)
 		plan.Fallback()
 		send = body
 		response, err = forward(r, upstream, body)
@@ -71,9 +82,7 @@ func serveLive(w http.ResponseWriter, r *http.Request, upstream *url.URL, body [
 		}
 	}
 	usage := capture.usage()
-	if meter != nil {
-		meter(send, usage)
-	}
+	meter(send, usage)
 	go func() {
 		defer pending.done()
 		if plan != nil {

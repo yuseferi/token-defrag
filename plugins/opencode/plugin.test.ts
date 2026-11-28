@@ -3,7 +3,7 @@ import { expect, test } from "bun:test"
 import { mkdtempSync, readFileSync, existsSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import plugin from "./index.ts"
+import plugin, { payload } from "./index.ts"
 
 const binary = process.env.TOKENDEFRAG_BIN ?? "tokendefrag"
 
@@ -68,4 +68,19 @@ test("a missing binary never breaks the session", async () => {
   await Bun.sleep(50)
   expect(() => hook!({ sessionID: "s", model: { providerID: "p", id: "m" }, messages: longContext(1) })).not.toThrow()
   await cleanup()
+})
+
+test("the engine payload carries no binary data", () => {
+  const bytes = Buffer.from("synthetic image bytes")
+  const out = JSON.stringify(
+    payload([
+      { role: "user", content: [{ type: "text", text: "hi" }, { type: "media", media: bytes, providerMetadata: { secret: 1 } }] },
+      { role: "tool", content: [{ type: "tool-result", id: "t", name: "read", result: { type: "content", value: [{ type: "text", text: "ok" }, { type: "file", data: bytes }] } }] },
+      { role: "assistant", content: [{ type: "tool-call", id: "t", name: "read", input: { path: "a", blob: new Uint8Array(4), buffer: Buffer.from("synthetic image bytes") } }] },
+    ]),
+  )
+  expect(out).not.toContain("synthetic image bytes")
+  expect(out).not.toContain('"data"')
+  expect(out).not.toContain("secret")
+  expect(out).toContain('"text":"ok"')
 })

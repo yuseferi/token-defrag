@@ -159,3 +159,19 @@ func TestConversationStateIsBounded(t *testing.T) {
 		t.Fatalf("%d conversations kept, cap is %d", got, maxConversations)
 	}
 }
+
+func TestStdioSkipsOversizedLinesAndContinues(t *testing.T) {
+	t.Setenv("TOKENDEFRAG_HOME", t.TempDir())
+	engine := New(testPrices(t), rules.DefaultConfig())
+	previous := maxStdioLine
+	maxStdioLine = 64
+	t.Cleanup(func() { maxStdioLine = previous })
+	input := `{"id":1,"op":"context","messages":"` + strings.Repeat("x", 200) + `"}` + "\n" + `{"id":2,"op":"ping"}` + "\n"
+	var output bytes.Buffer
+	if err := engine.ServeStdio(strings.NewReader(input), &output); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(output.String(), "request_too_large") || !strings.Contains(output.String(), `"id":2`) {
+		t.Fatalf("got %s", output.String())
+	}
+}

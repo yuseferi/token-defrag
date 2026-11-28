@@ -29,10 +29,58 @@ const defaultBinary = "tokendefrag"
 // Requests larger than this are skipped rather than copied.
 const maxBytes = 96 * 1024 * 1024
 
-// Binary data (media bytes) is never sent to the engine.
-function replacer(_key: string, value: unknown) {
-  if (value instanceof Uint8Array || value instanceof ArrayBuffer) return undefined
-  return value
+// Only the fields the rules read are copied, so media bytes (Buffers, typed
+// arrays, base64) and provider metadata never reach the engine.
+type Part = Record<string, unknown>
+
+function textValue(value: unknown): unknown {
+  if (typeof value === "string" || typeof value === "number" || typeof value === "boolean" || value === null) return value
+  if (Array.isArray(value)) {
+    return value
+      .filter((item) => item && typeof item === "object" && (item as Part).type === "text")
+      .map((item) => ({ type: "text", text: String((item as Part).text ?? "") }))
+  }
+  if (value && typeof value === "object" && !ArrayBuffer.isView(value)) {
+    try {
+      // Buffer.toJSON runs before a replacer sees it, so its JSON form is
+      // dropped too.
+      const binary = (v: unknown) =>
+        ArrayBuffer.isView(v) || v instanceof ArrayBuffer ||
+        (!!v && typeof v === "object" && (v as Part).type === "Buffer" && Array.isArray((v as Part).data))
+      return JSON.parse(JSON.stringify(value, (_k, v) => (binary(v) ? undefined : v)))
+    } catch {
+      return undefined
+    }
+  }
+  return undefined
+}
+
+function part(raw: unknown): Part | undefined {
+  if (!raw || typeof raw !== "object") return undefined
+  const p = raw as Part
+  switch (p.type) {
+    case "text":
+    case "reasoning":
+      return { type: p.type, text: typeof p.text === "string" ? p.text : "", encrypted: typeof p.encrypted === "string" ? p.encrypted : undefined }
+    case "tool-call":
+      return { type: p.type, id: p.id, name: p.name, input: textValue(p.input) }
+    case "tool-result": {
+      const result = p.result as Part | undefined
+      return { type: p.type, id: p.id, name: p.name, result: result ? { type: result.type, value: textValue(result.value) } : undefined }
+    }
+    case "media":
+      return { type: "media" }
+    default:
+      return undefined
+  }
+}
+
+export function payload(messages: unknown[]) {
+  return messages.map((raw) => {
+    const message = (raw ?? {}) as Part
+    const content = Array.isArray(message.content) ? message.content : []
+    return { role: message.role, content: content.map(part).filter(Boolean) }
+  })
 }
 
 export default {
@@ -72,8 +120,8 @@ export default {
         const stdin = child?.stdin
         // Skip rather than queue when the engine falls behind.
         if (!stdin || !stdin.writable || stdin.writableLength > maxBytes) return
-        const line = JSON.stringify({ id: next++, op: "context", session: sessionID, model, messages }, replacer)
-        if (line.length > maxBytes) return
+        const line = JSON.stringify({ id: next++, op: "context", session: sessionID, model, messages: payload(messages) })
+        if (Buffer.byteLength(line) > maxBytes) return
         stdin.write(line + "\n")
       } catch {
         // Measuring must never affect the session.

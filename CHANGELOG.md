@@ -72,6 +72,31 @@ All notable changes to TokenDefrag are documented here. The format follows
 
 ### Fixed
 
+- Independent review fixes:
+  - The shadow proxy streams requests upstream while copying them on the side,
+    instead of buffering them first; it never adds compression of its own, so
+    responses reach the agent byte for byte.
+  - The eval's live proxy does not follow redirects, so credentials such as
+    `x-api-key` cannot be replayed to another host.
+  - Results that mix text with an image or document are never trimmed.
+  - The eval budget reserves each request's worst case before sending it and
+    stops on unpriceable usage; task names are restricted to safe path
+    components; task commands get a credential-free environment; eval output
+    is owner-only.
+  - Frozen rewrites keep a fingerprint instead of the original text, so a
+    long-running session's memory stays bounded.
+  - Late responses can no longer move a conversation's state backwards;
+    concurrent mode checks are synchronized; recall is recorded per request, so
+    `stats --since` counts only its window.
+  - Inferred prices are scoped to their provider, models with no observed
+    input or only zero costs stay unpriced, rule firings count on unpriced
+    calls, and gross per-rule effects classify new history edits correctly.
+  - The OpenCode plugin sends an allowlisted, text-only copy (no Buffers or
+    provider metadata) and checks its size in bytes; the engine skips an
+    oversized request instead of stopping.
+  - `tokendefrag claude` passes an interrupt on to Claude Code when it has no
+    terminal.
+
 - Replaced the incorrect absolute thinking-block pruning ban with independent
   permissive and enforcing-account scenarios using documented `drop_block`
   pruning behavior.

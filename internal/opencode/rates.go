@@ -93,7 +93,14 @@ func InferRates(path string, since *time.Time) ([]InferredRate, error) {
 				columns = append(columns, i)
 			}
 		}
-		if len(columns) == 0 || !used[0] && !used[2] {
+		// Without observed uncached input there is no evidence for the input
+		// rate, which also prices cache writes; leave such models unpriced.
+		if !used[0] {
+			continue
+		}
+		// All-zero recorded costs are as likely a subscription that records no
+		// cost as a free model; neither gives prices to infer.
+		if mean == 0 {
 			continue
 		}
 		// Scale each column to [0, 1] so the normal equations stay well

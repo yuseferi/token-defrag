@@ -89,7 +89,7 @@ func runEval(args []string, stdout, stderr io.Writer) error {
 		options.Upstream = *upstream
 		options.Agent = eval.ClaudeAgent{Binary: *claude, APIKey: key, Model: *model}
 	}
-	if err := os.MkdirAll(*out, 0o755); err != nil {
+	if err := os.MkdirAll(*out, 0o700); err != nil {
 		return err
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)

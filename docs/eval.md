@@ -41,10 +41,25 @@ see the same provider conditions):
 4. Run the task's `check`. Exit status 0 is a pass.
 5. Price the usage the API reported for every request. That is the run's cost.
 
-The budget is enforced in the proxy: once the billed total reaches it, further
-model requests get `402` and the run stops. Live rewriting exists only inside
+The budget is enforced in the proxy. Before each request is sent, its worst
+case (its whole prompt as a cache write plus its full `max_tokens` of output)
+is checked against what is left; if it does not fit, the request gets `402`
+and the run stops. A request whose usage cannot be priced also stops the run.
+Claude Code can send a few requests in parallel, so the total can pass the
+budget by at most those in flight. Live rewriting exists only inside
 these per-run proxies; `tokendefrag claude` and the OpenCode plugin never
 rewrite.
+
+### What a run stores
+
+Each run directory under `--out` (created owner-only, `0700`) holds the working
+copy, the agent's raw output in `agent.log` (`0600`; it contains the prompts and
+the model's replies), the run's numeric ledger, and the originals stored for
+recovery. Delete `eval-results/` when you no longer need it.
+
+Task `setup` and `check` commands run with a minimal environment (`PATH`, `HOME`,
+locale, and Go variables) and no credentials, but a working copy is not an OS
+sandbox: run only tasks you trust.
 
 ## The tasks
 

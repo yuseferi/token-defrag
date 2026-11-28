@@ -11,6 +11,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"hash/maphash"
 	"regexp"
 	"sort"
 	"strings"
@@ -84,8 +85,9 @@ func DefaultConfig() Config {
 type rewrite struct {
 	Hash, Text, Rule string
 	OriginalTokens   int64
-	// original lets replays skip rehashing when the text is unchanged.
-	original string
+	// quick is a fast in-process fingerprint of the original (maphash plus
+	// length), so replays need not rehash it with SHA-256 or keep its text.
+	quick uint64
 	// textTokens caches tokens(Text); zero means not yet computed.
 	textTokens int64
 	// Parts splits the saving between rules when more than one shaped the
@@ -284,7 +286,7 @@ func (p *Plan) applyStoredRewrites(session *Session) {
 				continue
 			}
 			text, ok := resultText(block)
-			if !ok || (text != stored.original && hashText(text) != stored.Hash) {
+			if !ok || (quickHash(text) != stored.quick && hashText(text) != stored.Hash) {
 				p.Skipped["rewrite_fingerprint_mismatch"]++
 				continue
 			}
@@ -471,7 +473,7 @@ func (p *Plan) addHistoryBatch(session *Session, cfg Config, request Request) {
 				continue
 			}
 			original, ok := resultText(block)
-			if !ok || tokens(original) <= int64(cfg.LargeOutputTokens) {
+			if !ok || !textOnlyResult(block) || tokens(original) <= int64(cfg.LargeOutputTokens) {
 				continue
 			}
 			replacement := trimOutput(original, cfg, id)
@@ -528,12 +530,14 @@ func (p *Plan) considerTrim(session *Session, mi, bi int, fresh bool, cfg Config
 	if _, done := session.Rewrites[id]; done {
 		return
 	}
+	// A rewrite replaces the whole result with text, so results that also
+	// carry an image or document are never rewritten.
 	original, ok := resultText(block)
-	if !ok {
+	if !ok || !textOnlyResult(block) {
 		return
 	}
 	replacement, parts := original, []part(nil)
-	if fresh && cfg.LosslessMinTokens > 0 && textOnlyResult(block) {
+	if fresh && cfg.LosslessMinTokens > 0 {
 		replacement, parts = losslessRewrite(original, cfg.LosslessMinTokens, int64(cfg.LargeOutputTokens))
 	}
 	if tokens(replacement) > int64(cfg.LargeOutputTokens) {
@@ -560,7 +564,7 @@ func (p *Plan) replaceParts(session *Session, mi, bi int, original, replacement 
 		return
 	}
 	setContent(&p.Messages[mi].Content[bi], replacementContent(p.Messages[mi].Content[bi], replacement))
-	stored := rewrite{Hash: hashText(original), Text: replacement, Rule: parts[len(parts)-1].Rule, OriginalTokens: tokens(original), original: original, textTokens: tokens(replacement)}
+	stored := rewrite{Hash: hashText(original), Text: replacement, Rule: parts[len(parts)-1].Rule, OriginalTokens: tokens(original), quick: quickHash(original), textTokens: tokens(replacement)}
 	if len(parts) > 1 {
 		stored.Parts = parts
 	}
@@ -667,6 +671,13 @@ func (p *Plan) recover(cfg Config, trimmedFrom, original string) {
 		return
 	}
 	p.Recovery = append(p.Recovery, RecoveryFile{Path: "condensed/" + trimDigest(trimmedFrom) + ".txt", Data: []byte(original)})
+}
+
+var quickSeed = maphash.MakeSeed()
+
+// quickHash identifies text within this process; a zero value never matches.
+func quickHash(text string) uint64 {
+	return maphash.String(quickSeed, text) ^ uint64(len(text))<<1 | 1
 }
 
 func trimDigest(text string) string {

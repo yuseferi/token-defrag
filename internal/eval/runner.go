@@ -7,9 +7,11 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"math"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"sync"
 	"time"
 
@@ -97,23 +99,47 @@ func Execute(ctx context.Context, options Options) (Results, error) {
 	}
 	var mu sync.Mutex
 	spent := 0.0
-	allow := func() bool {
+	unpriced, denied := false, false
+	// allow reserves a request's worst case before it is sent: its whole
+	// prompt as a cache write plus its full max_tokens of output. A request
+	// whose usage cannot be priced stops the run, since the budget could no
+	// longer be enforced.
+	allow := func(body []byte) bool {
 		mu.Lock()
 		defer mu.Unlock()
-		return options.BudgetUSD <= 0 || spent < options.BudgetUSD
+		if options.BudgetUSD <= 0 {
+			return true
+		}
+		if unpriced || spent+worstCase(options.Prices, body) > options.BudgetUSD {
+			denied = true
+			return false
+		}
+		return true
+	}
+	exhausted := func() bool {
+		mu.Lock()
+		defer mu.Unlock()
+		return options.BudgetUSD > 0 && (unpriced || denied || spent >= options.BudgetUSD)
 	}
 	for _, task := range options.Tasks {
 		for attempt := 1; attempt <= options.Attempts; attempt++ {
 			for _, variant := range []string{Baseline, TokenDefrag} {
-				if !allow() {
+				if exhausted() {
 					results.Stopped = "budget reached"
 					results.Spent = spent
 					return results, nil
 				}
-				run := runOne(ctx, options, task, variant, attempt, allow, func(cost float64) {
+				run := runOne(ctx, options, task, variant, attempt, allow, func(record shadow.Record) {
 					mu.Lock()
-					spent += cost
-					mu.Unlock()
+					defer mu.Unlock()
+					if record.Usage == nil {
+						return
+					}
+					if !record.Priced {
+						unpriced = true
+						return
+					}
+					spent += record.BeforeUSD
 				})
 				fmt.Fprintf(options.Log, "%-18s %-12s #%d  passed=%-5t cost=$%.4f requests=%d rewritten=%d\n",
 					task.Name, variant, attempt, run.Passed, run.CostUSD, run.Requests, run.Rewritten)
@@ -125,19 +151,35 @@ func Execute(ctx context.Context, options Options) (Results, error) {
 	return results, nil
 }
 
-func runOne(ctx context.Context, options Options, task Task, variant string, attempt int, allow func() bool, charge func(float64)) Run {
+func runOne(ctx context.Context, options Options, task Task, variant string, attempt int, allow func([]byte) bool, charge func(shadow.Record)) Run {
 	run := Run{Task: task.Name, Variant: variant, Attempt: attempt}
 	started := time.Now()
 	defer func() { run.Seconds = time.Since(started).Seconds() }()
-	dir := filepath.Join(options.Out, "runs", task.Name, fmt.Sprintf("%s-%d", variant, attempt))
+	root, err := filepath.Abs(filepath.Join(options.Out, "runs"))
+	if err != nil {
+		run.Error = err.Error()
+		return run
+	}
+	dir := filepath.Join(root, task.Name, fmt.Sprintf("%s-%d", variant, attempt))
+	if !validName.MatchString(task.Name) || !strings.HasPrefix(dir, root+string(filepath.Separator)) {
+		run.Error = "unsafe task name"
+		return run
+	}
 	_ = os.RemoveAll(dir)
+	// Run directories hold agent logs with prompts and replies: owner only.
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		run.Error = err.Error()
+		return run
+	}
+	_ = os.Chmod(filepath.Join(options.Out), 0o700)
+	_ = os.Chmod(root, 0o700)
 	workdir := filepath.Join(dir, "repo")
 	home := filepath.Join(dir, "home")
 	if err := copyTree(filepath.Join(task.Dir, "repo"), workdir); err != nil {
 		run.Error = "copy: " + err.Error()
 		return run
 	}
-	logFile, err := os.Create(filepath.Join(dir, "agent.log"))
+	logFile, err := os.OpenFile(filepath.Join(dir, "agent.log"), os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0o600)
 	if err != nil {
 		run.Error = err.Error()
 		return run
@@ -170,11 +212,7 @@ func runOne(ctx context.Context, options Options, task Task, variant string, att
 	} else {
 		engine = shadow.New(options.Prices, rules.DefaultConfig())
 	}
-	engine.OnRecord(func(record shadow.Record) {
-		if record.Priced {
-			charge(record.BeforeUSD)
-		}
-	})
+	engine.OnRecord(charge)
 	if options.Mock != nil {
 		options.Mock.Use(task)
 	}
@@ -201,6 +239,23 @@ func runOne(ctx context.Context, options Options, task Task, variant string, att
 		run.CostUSD, run.Requests, run.Prompt, run.CacheRead, run.Output = simulated.CostUSD, simulated.Requests, simulated.Prompt, simulated.CacheRead, simulated.Output
 	}
 	return run
+}
+
+// worstCase prices a request as if its whole prompt were written to the cache
+// and it produced max_tokens of output. Unknown models cost the budget in full.
+func worstCase(prices *pricing.Table, body []byte) float64 {
+	var request struct {
+		Model     string `json:"model"`
+		MaxTokens int64  `json:"max_tokens"`
+	}
+	if json.Unmarshal(body, &request) != nil {
+		return 0
+	}
+	cost, ok := prices.Price(request.Model, pricing.Usage{Cache1h: int64(len(body)/3) + 1, Output: max(request.MaxTokens, 4096)})
+	if !ok {
+		return math.Inf(1)
+	}
+	return cost.Total()
 }
 
 func collect(run *Run, ledger string) {

@@ -10,6 +10,7 @@ import (
 	"os/signal"
 	"path/filepath"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
@@ -67,9 +68,14 @@ func runClaude(args []string, stderr io.Writer) int {
 		fmt.Fprintln(stderr, "tokendefrag: could not start claude")
 		return 1
 	}
+	// From a terminal, Ctrl-C reaches the whole foreground process group, so
+	// Claude Code already has it. Without a terminal (scripts, supervisors)
+	// an interrupt sent to this process is passed on, so the child never
+	// outlives it.
+	interactive := isTerminal(os.Stdin)
 	go func() {
 		for sig := range signals {
-			if sig != os.Interrupt && command.Process != nil {
+			if command.Process != nil && (sig != os.Interrupt || !interactive) {
 				_ = command.Process.Signal(sig)
 			}
 		}
@@ -91,11 +97,20 @@ func runClaude(args []string, stderr io.Writer) int {
 	return 0
 }
 
-// cachedMode rereads the mode file at most once a second.
+func isTerminal(file *os.File) bool {
+	info, err := file.Stat()
+	return err == nil && info.Mode()&os.ModeCharDevice != 0
+}
+
+// cachedMode rereads the mode file at most once a second. Proxy handlers
+// call it concurrently.
 func cachedMode() func() string {
+	var mu sync.Mutex
 	var mode string
 	var checked time.Time
 	return func() string {
+		mu.Lock()
+		defer mu.Unlock()
 		if time.Since(checked) > time.Second {
 			mode, checked = shadow.ReadMode(), time.Now()
 		}

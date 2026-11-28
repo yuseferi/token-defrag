@@ -79,10 +79,12 @@ type Record struct {
 	PlanMS    float64          `json:"plan_ms"`
 	// Live is set when the rewritten request was actually sent; Usage is then
 	// the billed usage of the shorter request and After equals Usage.
-	Live     bool                        `json:"live,omitempty"`
-	Fallback bool                        `json:"fallback,omitempty"`
-	Error    string                      `json:"error,omitempty"`
-	Recall   *struct{ Hits, Misses int } `json:"recall,omitempty"`
+	Live     bool   `json:"live,omitempty"`
+	Fallback bool   `json:"fallback,omitempty"`
+	Error    string `json:"error,omitempty"`
+	// Recall holds the summary-recall hits and misses new since this
+	// conversation's previous record.
+	Recall *struct{ Hits, Misses int } `json:"recall,omitempty"`
 }
 
 // Engine holds per-conversation frozen state for one process.
@@ -106,6 +108,12 @@ type conversation struct {
 	// lastSaved is the previous plan's reduction, for agents whose usage is
 	// not visible to the engine.
 	lastSaved int64
+	// planned numbers plans; applied is the newest plan whose usage updated
+	// the state, so a late response cannot move the conversation backwards.
+	planned, applied uint64
+	// reportedHits and reportedMisses are the recall totals already written
+	// to the ledger; each record carries only what is new.
+	reportedHits, reportedMisses int
 }
 
 // New creates an engine writing to the default ledger.
@@ -209,6 +217,7 @@ func (e *Engine) LedgerPath() string { return e.ledger }
 type Pending struct {
 	engine *Engine
 	conv   *conversation
+	seq    uint64
 	model  string
 	plan   rules.Plan
 	record Record
@@ -274,6 +283,12 @@ func (e *Engine) Plan(agent, hint, model string, messages []transcript.Message, 
 	}
 	pending.record.Saved = pending.plan.SavedTokens
 	conv.lastSaved = pending.plan.SavedTokens
+	conv.planned++
+	pending.seq = conv.planned
+	if hits, misses := state.Recall(); hits+misses > conv.reportedHits+conv.reportedMisses {
+		pending.record.Recall = &struct{ Hits, Misses int }{hits - conv.reportedHits, misses - conv.reportedMisses}
+		conv.reportedHits, conv.reportedMisses = hits, misses
+	}
 	pending.record.NewPrune = pending.plan.NewPrune
 	pending.record.Edit = pending.plan.HistoryEdit
 	if len(pending.plan.Skipped) > 0 {
@@ -307,14 +322,13 @@ func (p *Pending) Complete(usage *pricing.Usage, at time.Time) {
 		// The usage already belongs to the condensed request.
 		after = *usage
 	}
-	state.PreviousPrompt = after.PromptTokens()
-	state.LastRequest = at
-	hits, misses := state.Recall()
+	if p.seq >= p.conv.applied {
+		state.PreviousPrompt = after.PromptTokens()
+		state.LastRequest = at
+		p.conv.applied = p.seq
+	}
 	p.conv.mu.Unlock()
 	p.record.Usage, p.record.After = usage, &after
-	if hits+misses > 0 {
-		p.record.Recall = &struct{ Hits, Misses int }{hits, misses}
-	}
 	before, okBefore := p.engine.prices.Price(p.model, *usage)
 	cost, okAfter := p.engine.prices.Price(p.model, after)
 	if okBefore && okAfter {

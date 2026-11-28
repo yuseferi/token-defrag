@@ -2,6 +2,7 @@ package eval
 
 import (
 	"context"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -120,5 +121,26 @@ func TestCacheMeterPricesSharedPrefixAsReads(t *testing.T) {
 	run := meter.totals()
 	if run.Requests != 2 || run.Prompt != 3000 || run.CacheRead <= 0 || run.CacheRead >= 2000 {
 		t.Fatalf("unexpected meter totals: %+v", run)
+	}
+}
+
+func TestUnsafeTaskNamesAreRejected(t *testing.T) {
+	root := t.TempDir()
+	dir := filepath.Join(root, "bad")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	_ = os.WriteFile(filepath.Join(dir, "task.yaml"), []byte("name: ../escape\nprompts: [x]\ncheck: \"true\"\n"), 0o644)
+	if _, err := LoadTasks(root, nil); err == nil {
+		t.Fatal("a task name with ../ was accepted")
+	}
+}
+
+func TestTaskCommandsGetNoCredentials(t *testing.T) {
+	t.Setenv("TOKENDEFRAG_EVAL_API_KEY", "sk-should-not-leak")
+	t.Setenv("ANTHROPIC_API_KEY", "sk-also-not")
+	output, failed := runShell(context.Background(), Task{Dir: t.TempDir()}, t.TempDir(), "env")
+	if failed || strings.Contains(output, "sk-should-not-leak") || strings.Contains(output, "sk-also-not") {
+		t.Fatalf("task environment leaked a credential:\n%s", output)
 	}
 }
