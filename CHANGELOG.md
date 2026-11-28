@@ -32,6 +32,9 @@ All notable changes to TokenDefrag are documented here. The format follows
   first and falls back to the original request if the provider rejects it. A
   mock model API with prompt-cache-accurate usage makes `--mock` runs free;
   real runs need `TOKENDEFRAG_EVAL_API_KEY`, `--budget`, and `--yes`.
+- `eval run --simulate-as MODEL`: run real Claude Code against a local,
+  Anthropic-compatible backend (for example Ollama) for free, pricing every
+  sent request as `MODEL` with simulated prompt caching.
 - Request validation for condensed conversations (tool-call pairing, shape).
 - GoReleaser releases with checksums, a Homebrew cask, and a checksum-verifying
   install script.

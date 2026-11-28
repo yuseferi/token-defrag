@@ -51,6 +51,10 @@ type Options struct {
 	// Allow, when set, is asked before each request; false answers 402
 	// without contacting the upstream. The eval uses it as a hard budget cap.
 	Allow func() bool
+	// Meter, when set, receives every measured request body as sent upstream
+	// and the usage its response reported. The eval uses it to price backends
+	// that report no cache usage.
+	Meter func(sent []byte, usage *pricing.Usage)
 }
 
 // Start listens on a random loopback port.
@@ -158,7 +162,7 @@ func newHandler(upstream *url.URL, options Options, address string, pending *tra
 		}
 		_ = original.Close()
 		if options.Live {
-			serveLive(w, r, upstream, body, options.Engine, pending)
+			serveLive(w, r, upstream, body, options.Engine, pending, options.Meter)
 			return
 		}
 		r.Body = io.NopCloser(bytes.NewReader(body))
@@ -170,6 +174,9 @@ func newHandler(upstream *url.URL, options Options, address string, pending *tra
 		capture := &responseCapture{ResponseWriter: w}
 		reverse.ServeHTTP(capture, r)
 		usage := capture.usage()
+		if options.Meter != nil {
+			options.Meter(body, usage)
+		}
 		go func() {
 			defer pending.done()
 			if pending := <-planned; pending != nil {

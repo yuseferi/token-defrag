@@ -76,6 +76,11 @@ func WriteMarkdown(w io.Writer, results Results, mock bool) error {
 		p("**Offline dry run against the mock model API.** The mock replays scripted tool calls and")
 		p("reports usage the way prompt caching would, so this checks the harness and the live")
 		p("rewriting path. It says nothing about model quality; only a run against a real model does.")
+	} else if results.Simulated != "" {
+		p("Real %s runs against a local model (`%s`). Each variant ran %d time(s) per task, alternating.", results.Agent, results.Model, results.Attempts)
+		p("The local model bills nothing, so cost is **simulated**: every request actually sent is priced")
+		p("at `%s` list prices with Anthropic-style prompt caching (the prefix shared with the previous", results.Simulated)
+		p("request is a cache read). Pass rates are real; dollar figures show the relative difference.")
 	} else {
 		p("Real model calls through %s. Each variant ran %d time(s) per task, alternating.", results.Agent, results.Attempts)
 		p("Costs are the billed usage of every request, priced at list prices.")
@@ -103,7 +108,9 @@ func WriteMarkdown(w io.Writer, results Results, mock bool) error {
 			baseTotal, tdTotal, 100*(tdTotal-baseTotal)/baseTotal)
 	}
 	p("")
-	p("Total billed during the run: $%.4f%s.", results.Spent, map[bool]string{true: " (simulated)", false: ""}[mock])
+	if results.Simulated == "" {
+		p("Total billed during the run: $%.4f%s.", results.Spent, map[bool]string{true: " (simulated)", false: ""}[mock])
+	}
 	if results.Stopped != "" {
 		p("The run stopped early: %s.", results.Stopped)
 	}

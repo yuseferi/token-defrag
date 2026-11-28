@@ -39,6 +39,10 @@ type Options struct {
 	Log       io.Writer
 	// Mock is the offline API to script per task, when running offline.
 	Mock *MockAPI
+	// SimulateAs prices every request as if sent to this model with prompt
+	// caching, for local backends that bill nothing and report no cache use.
+	// Such runs spend nothing, so they need no budget.
+	SimulateAs string
 }
 
 // Run is one task attempt in one variant.
@@ -60,20 +64,24 @@ type Run struct {
 
 // Results is everything a run produced.
 type Results struct {
-	Schema   string    `json:"schema"`
-	Agent    string    `json:"agent"`
-	Started  time.Time `json:"started"`
-	Budget   float64   `json:"budget_usd"`
-	Spent    float64   `json:"spent_usd"`
-	Stopped  string    `json:"stopped,omitempty"`
-	Runs     []Run     `json:"runs"`
-	Attempts int       `json:"attempts"`
+	Schema  string    `json:"schema"`
+	Agent   string    `json:"agent"`
+	Started time.Time `json:"started"`
+	Budget  float64   `json:"budget_usd"`
+	// Simulated names the model whose prices and prompt caching were
+	// simulated over the real requests, when the backend was local.
+	Simulated string  `json:"simulated_as,omitempty"`
+	Model     string  `json:"model,omitempty"`
+	Spent     float64 `json:"spent_usd"`
+	Stopped   string  `json:"stopped,omitempty"`
+	Runs      []Run   `json:"runs"`
+	Attempts  int     `json:"attempts"`
 }
 
 // Execute runs every task, alternating variants attempt by attempt so drift
 // in the provider affects both alike.
 func Execute(ctx context.Context, options Options) (Results, error) {
-	if options.BudgetUSD <= 0 && options.Mock == nil {
+	if options.BudgetUSD <= 0 && options.Mock == nil && options.SimulateAs == "" {
 		return Results{}, fmt.Errorf("a budget is required for runs against a real model API")
 	}
 	if options.Attempts <= 0 {
@@ -83,7 +91,10 @@ func Execute(ctx context.Context, options Options) (Results, error) {
 		options.Log = io.Discard
 	}
 	results := Results{Schema: "tokendefrag.eval.v1", Agent: options.Agent.Name(), Started: time.Now().UTC(),
-		Budget: options.BudgetUSD, Attempts: options.Attempts}
+		Budget: options.BudgetUSD, Attempts: options.Attempts, Simulated: options.SimulateAs}
+	if agent, ok := options.Agent.(ClaudeAgent); ok {
+		results.Model = agent.Model
+	}
 	var mu sync.Mutex
 	spent := 0.0
 	allow := func() bool {
@@ -167,7 +178,13 @@ func runOne(ctx context.Context, options Options, task Task, variant string, att
 	if options.Mock != nil {
 		options.Mock.Use(task)
 	}
-	server, err := proxy.Start(proxy.Options{Upstream: options.Upstream, Engine: engine, Live: variant == TokenDefrag, Allow: allow})
+	var meter *CacheMeter
+	proxyOptions := proxy.Options{Upstream: options.Upstream, Engine: engine, Live: variant == TokenDefrag, Allow: allow}
+	if options.SimulateAs != "" {
+		meter = &CacheMeter{Prices: options.Prices, Model: options.SimulateAs}
+		proxyOptions.Meter = meter.Record
+	}
+	server, err := proxy.Start(proxyOptions)
 	if err != nil {
 		run.Error = err.Error()
 		return run
@@ -179,6 +196,10 @@ func runOne(ctx context.Context, options Options, task Task, variant string, att
 	_, failed := runShell(ctx, task, workdir, task.Check)
 	run.Passed = !failed
 	collect(&run, engine.LedgerPath())
+	if meter != nil {
+		simulated := meter.totals()
+		run.CostUSD, run.Requests, run.Prompt, run.CacheRead, run.Output = simulated.CostUSD, simulated.Requests, simulated.Prompt, simulated.CacheRead, simulated.Output
+	}
 	return run
 }
 

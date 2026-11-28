@@ -10,6 +10,12 @@ make build
 tokendefrag eval run --mock                       # offline, free: checks the whole pipeline
 tokendefrag eval run --mock --agent claude        # real Claude Code against the mock model, free
 
+# free, with a real model running locally in Ollama (no account or key)
+ollama pull qwen3-coder:30b
+printf 'FROM qwen3-coder:30b\nPARAMETER num_ctx 32768\n' > Modelfile && ollama create qwen3-coder-32k -f Modelfile
+tokendefrag eval run --agent claude --upstream http://127.0.0.1:11434 --model qwen3-coder-32k \
+  --simulate-as claude-sonnet-5-5 --task quick-fix,noisy-build,json-report
+
 export TOKENDEFRAG_EVAL_API_KEY=sk-ant-...        # a key you are happy to spend
 tokendefrag eval run --budget 5 --yes             # real model calls, hard-capped at $5
 tokendefrag eval report                           # re-render eval-results/REPORT.md
@@ -93,6 +99,22 @@ budget. The four tasks with two attempts each cost roughly $10 to $20 at Sonnet
 5.5 list prices, most of it `long-session`; `--task quick-fix,noisy-build,json-report`
 costs well under $1. Results will be published here with the date, model,
 Claude Code version, and the raw `results.json`.
+
+## Local model mode
+
+`--simulate-as MODEL` runs real Claude Code against any Anthropic-compatible
+backend that bills nothing, such as Ollama. Pass or fail is real: a real model
+does the work. Cost is simulated: every request actually sent upstream is
+priced at `MODEL`'s list prices as if prompt caching applied (tools, system, and
+messages in prompt order; the prefix shared with the previous request is a
+cache read), using the backend's own token counts. Both variants are priced the
+same way, so the relative difference is meaningful; the dollar amounts are not
+a bill.
+
+Limits: a local context window (32k tokens fits a 30B model in 32 GB of memory)
+is far below `long-session`'s needs, so that task is skipped; and a local model
+is slower and less reliable than a hosted one, so expect more failures in both
+variants and use more attempts.
 
 ## Reading the results
 

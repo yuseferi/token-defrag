@@ -110,3 +110,15 @@ func TestCleanEnvDropsOtherCredentials(t *testing.T) {
 		}
 	}
 }
+
+func TestCacheMeterPricesSharedPrefixAsReads(t *testing.T) {
+	meter := &CacheMeter{Prices: prices(t), Model: "claude-sonnet-5-5"}
+	first := `{"system":"s","messages":[{"role":"user","content":"start"}]}`
+	second := `{"system":"s","messages":[{"role":"user","content":"start"},{"role":"assistant","content":"ok"},{"role":"user","content":"next"}]}`
+	meter.Record([]byte(first), &pricing.Usage{Input: 1000, Output: 10})
+	meter.Record([]byte(second), &pricing.Usage{Input: 2000, Output: 10})
+	run := meter.totals()
+	if run.Requests != 2 || run.Prompt != 3000 || run.CacheRead <= 0 || run.CacheRead >= 2000 {
+		t.Fatalf("unexpected meter totals: %+v", run)
+	}
+}

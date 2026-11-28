@@ -32,6 +32,7 @@ func runEval(args []string, stdout, stderr io.Writer) error {
 	claude := flags.String("claude", "claude", "Claude Code executable")
 	upstream := flags.String("upstream", proxy.DefaultUpstream, "model API base URL")
 	yes := flags.Bool("yes", false, "confirm that a real run spends API credit")
+	simulate := flags.String("simulate-as", "", "local backend: price requests as this model with simulated prompt caching (spends nothing)")
 	if err := flags.Parse(args[1:]); err != nil {
 		return err
 	}
@@ -44,7 +45,7 @@ func runEval(args []string, stdout, stderr io.Writer) error {
 		if err := json.Unmarshal(data, &results); err != nil {
 			return err
 		}
-		return eval.WriteMarkdown(stdout, results, results.Agent == "scripted")
+		return eval.WriteMarkdown(stdout, results, results.Agent == "scripted" && results.Simulated == "")
 	}
 	var names []string
 	if *only != "" {
@@ -70,6 +71,10 @@ func runEval(args []string, stdout, stderr io.Writer) error {
 			// Real Claude Code against the mock model: checks the agent wiring for free.
 			options.Agent = eval.ClaudeAgent{Binary: *claude, APIKey: "sk-mock", Model: *model}
 		}
+	} else if *simulate != "" {
+		// A local backend (for example Ollama) bills nothing and needs no key.
+		options.Upstream, options.SimulateAs = *upstream, *simulate
+		options.Agent = eval.ClaudeAgent{Binary: *claude, APIKey: "local", Model: *model}
 	} else {
 		key := os.Getenv("TOKENDEFRAG_EVAL_API_KEY")
 		switch {

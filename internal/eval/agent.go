@@ -140,6 +140,11 @@ func (a ClaudeAgent) Run(ctx context.Context, task Task, workdir, baseURL string
 		cmd.Dir = workdir
 		cmd.Env = append(cleanEnv(), "ANTHROPIC_BASE_URL="+baseURL, "ANTHROPIC_API_KEY="+a.APIKey,
 			"CLAUDE_CONFIG_DIR="+config, "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1", "DISABLE_AUTOUPDATER=1", "TASK_DIR="+task.Dir)
+		if a.Model != "" {
+			// Background requests (titles, summaries) use the same model, so a
+			// local backend that serves only one model can answer all of them.
+			cmd.Env = append(cmd.Env, "ANTHROPIC_DEFAULT_HAIKU_MODEL="+a.Model, "ANTHROPIC_DEFAULT_SONNET_MODEL="+a.Model, "ANTHROPIC_DEFAULT_OPUS_MODEL="+a.Model)
+		}
 		cmd.Stdout, cmd.Stderr = log, log
 		if err := cmd.Run(); err != nil {
 			return fmt.Errorf("claude prompt %d: %w", i+1, err)

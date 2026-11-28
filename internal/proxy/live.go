@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/yuseferi/token-defrag/internal/pricing"
 	"github.com/yuseferi/token-defrag/internal/shadow"
 	"github.com/yuseferi/token-defrag/internal/transcript"
 )
@@ -23,7 +24,7 @@ var liveClient = &http.Client{Transport: http.DefaultTransport}
 // serveLive plans the request first, sends the condensed version when the plan
 // is valid, and resends the original if the provider rejects it with a client
 // error. Everything except the messages array is forwarded byte for byte.
-func serveLive(w http.ResponseWriter, r *http.Request, upstream *url.URL, body []byte, engine *shadow.Engine, pending *tracker) {
+func serveLive(w http.ResponseWriter, r *http.Request, upstream *url.URL, body []byte, engine *shadow.Engine, pending *tracker, meter func([]byte, *pricing.Usage)) {
 	pending.add()
 	plan := planRequest(engine, body)
 	send := body
@@ -38,6 +39,7 @@ func serveLive(w http.ResponseWriter, r *http.Request, upstream *url.URL, body [
 		_, _ = io.Copy(io.Discard, io.LimitReader(response.Body, 1<<20))
 		_ = response.Body.Close()
 		plan.Fallback()
+		send = body
 		response, err = forward(r, upstream, body)
 	}
 	if err != nil {
@@ -69,6 +71,9 @@ func serveLive(w http.ResponseWriter, r *http.Request, upstream *url.URL, body [
 		}
 	}
 	usage := capture.usage()
+	if meter != nil {
+		meter(send, usage)
+	}
 	go func() {
 		defer pending.done()
 		if plan != nil {
