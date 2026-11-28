@@ -99,7 +99,8 @@ the 120 rewritten requests had no fallbacks. Simulated cost at Sonnet 5.5 list
 prices was $7.3278 for baseline and $6.2516 with TokenDefrag. The v0.3.0 eval
 report mistakenly uses the estimated original cost for rewritten requests.
 For this table, costs were summed directly from the run ledgers: `after_usd`
-for records marked `live`, `before_usd` for the rest.
+for records marked `live`, `before_usd` for the rest. Newer versions use this
+accounting in the report and budget counter.
 
 Two things the harness already showed:
 

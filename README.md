@@ -136,8 +136,9 @@ Full tables, per-rule breakdowns, and reproduction steps: **[docs/benchmarks.md]
 ### Paired eval: with and without, same tasks
 
 The paired eval runs the same tasks with and without request rewriting and compares token usage,
-cost at list prices, and task pass rates. Use the mock model to verify the rewriting path for
-free, or use a hosted model to test how the agent behaves with condensed context.
+cost at list prices, and task pass rates. Run these commands from a checkout of this repository
+so the eval can find `eval/tasks`. The mock model exercises the rewriting path for free; a hosted
+model tests how the agent behaves with condensed context.
 
 ```sh
 tokendefrag eval run --mock                     # free: the whole pipeline against a mock model
