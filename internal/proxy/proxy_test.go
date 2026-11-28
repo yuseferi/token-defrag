@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -407,5 +408,160 @@ func TestLiveDoesNotFollowRedirects(t *testing.T) {
 	response.Body.Close()
 	if elsewhere || response.StatusCode != http.StatusTemporaryRedirect {
 		t.Fatalf("redirect followed with credentials: status %d, elsewhere=%v", response.StatusCode, elsewhere)
+	}
+}
+
+func startMode(t *testing.T, upstreamURL string, mode func() string) (*Server, string) {
+	t.Helper()
+	home := t.TempDir()
+	t.Setenv("TOKENDEFRAG_HOME", home)
+	server, err := Start(Options{Upstream: upstreamURL, Engine: shadow.NewLive(testPrices(t), rules.DefaultConfig()), Mode: mode})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = server.Close() })
+	return server, home
+}
+
+func TestModeFileDecidesWhetherRequestsAreCondensed(t *testing.T) {
+	api, requests := upstream(t, func(w http.ResponseWriter) {
+		_, _ = io.WriteString(w, `{"usage":{"input_tokens":3,"output_tokens":4}}`)
+	})
+	var mode atomic.Value
+	mode.Store(shadow.ModeShadow)
+	server, _ := startMode(t, api.URL, func() string { return mode.Load().(string) })
+	body := liveBody(t)
+	for _, want := range []struct {
+		mode      string
+		condensed bool
+	}{{shadow.ModeShadow, false}, {shadow.ModeLive, true}, {shadow.ModeOff, false}} {
+		mode.Store(want.mode)
+		response := post(t, server.URL, body, nil)
+		_, _ = io.ReadAll(response.Body)
+		response.Body.Close()
+		got := <-requests
+		if condensed := string(got.body) != body; condensed != want.condensed {
+			t.Fatalf("mode %s: condensed=%v, want %v", want.mode, condensed, want.condensed)
+		}
+	}
+}
+
+func TestLiveKeepsUneditedMessagesByteForByte(t *testing.T) {
+	api, requests := upstream(t, func(w http.ResponseWriter) {
+		_, _ = io.WriteString(w, `{"usage":{"input_tokens":3,"output_tokens":4}}`)
+	})
+	server, _ := startMode(t, api.URL, func() string { return shadow.ModeLive })
+	var output strings.Builder
+	for i := 0; i < 3000; i++ {
+		output.WriteString("synthetic build line " + strings.Repeat("x", 20) + "\n")
+	}
+	outputJSON, _ := json.Marshal(output.String())
+	// Odd spelling that a decode and re-encode would normalise.
+	body := `{"model":"claude-test","max_tokens":10,"stream":false,"system":[{"type":"text","text":"a\u003cb","cache_control":{"type":"ephemeral"}}],` +
+		`"messages":[{"role":"user","content":"caf\u00e9 <&> 12345678901234567890 1.50"},` +
+		`{"role":"assistant","content":[{"type":"tool_use","id":"t1","name":"Bash","input":{"command":"make","n":12345678901234567890,"f":1.50}}]},` +
+		`{"role":"user","content":[{"type":"tool_result","tool_use_id":"t1","content":` + string(outputJSON) + `}]}],"tools":[]}`
+	response := post(t, server.URL, body, nil)
+	_, _ = io.ReadAll(response.Body)
+	response.Body.Close()
+	got := string((<-requests).body)
+	if !strings.Contains(got, "TokenDefrag:") {
+		t.Fatal("expected a condensed request")
+	}
+	for _, part := range []string{`"system":[{"type":"text","text":"a\u003cb","cache_control":{"type":"ephemeral"}}]`,
+		`{"role":"user","content":"caf\u00e9 <&> 12345678901234567890 1.50"}`,
+		`{"role":"assistant","content":[{"type":"tool_use","id":"t1","name":"Bash","input":{"command":"make","n":12345678901234567890,"f":1.50}}]}`,
+		`"tools":[]}`} {
+		if !strings.Contains(got, part) {
+			t.Fatalf("unedited bytes changed; missing %s in %s", part, got[:min(len(got), 600)])
+		}
+	}
+}
+
+func TestRejectionStopsFurtherRewritesInThatConversation(t *testing.T) {
+	var bodies []string
+	api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		data, _ := io.ReadAll(r.Body)
+		bodies = append(bodies, string(data))
+		if strings.Contains(string(data), "TokenDefrag:") {
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		_, _ = io.WriteString(w, `{"usage":{"input_tokens":3,"output_tokens":4}}`)
+	}))
+	defer api.Close()
+	server, _ := startMode(t, api.URL, func() string { return shadow.ModeLive })
+	body := liveBody(t)
+	for i := 0; i < 2; i++ {
+		response := post(t, server.URL, body, nil)
+		_, _ = io.ReadAll(response.Body)
+		response.Body.Close()
+	}
+	// First request: rewrite rejected, original sent. Second: no new rewrite tried.
+	if len(bodies) != 3 || bodies[2] != body {
+		t.Fatalf("expected rejected rewrite, original, then original only: %d requests", len(bodies))
+	}
+}
+
+func TestLiveSurvivesARestartWithTheSameRewrites(t *testing.T) {
+	api, requests := upstream(t, func(w http.ResponseWriter) {
+		_, _ = io.WriteString(w, `{"usage":{"input_tokens":3,"output_tokens":4}}`)
+	})
+	server, home := startMode(t, api.URL, func() string { return shadow.ModeLive })
+	body := liveBody(t)
+	response := post(t, server.URL, body, nil)
+	_, _ = io.ReadAll(response.Body)
+	response.Body.Close()
+	first := (<-requests).body
+	if string(first) == body {
+		t.Fatal("fixture did not rewrite")
+	}
+	_ = server.Close()
+	// A new engine over the same home must replay the stored rewrite.
+	t.Setenv("TOKENDEFRAG_HOME", home)
+	engine := shadow.NewLive(testPrices(t), rules.DefaultConfig())
+	restarted, err := Start(Options{Upstream: api.URL, Engine: engine, Mode: func() string { return shadow.ModeLive }})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer restarted.Close()
+	response = post(t, restarted.URL, body, nil)
+	_, _ = io.ReadAll(response.Body)
+	response.Body.Close()
+	if second := (<-requests).body; string(second) != string(first) {
+		t.Fatal("a restarted proxy sent different bytes for the same conversation")
+	}
+
+	files, err := filepath.Glob(filepath.Join(home, "condensed", "*.txt"))
+	if err != nil || len(files) != 1 {
+		t.Fatalf("expected one recovery file: %v, %v", files, err)
+	}
+	expired := time.Now().Add(-31 * 24 * time.Hour)
+	if err := os.Chtimes(files[0], expired, expired); err != nil {
+		t.Fatal(err)
+	}
+	if removed := shadow.Retain(home, 30*24*time.Hour); removed != 1 {
+		t.Fatalf("expired recovery files removed: %d", removed)
+	}
+	response = post(t, restarted.URL, body, nil)
+	_, _ = io.ReadAll(response.Body)
+	response.Body.Close()
+	if got := (<-requests).body; string(got) != body {
+		t.Fatal("replay with missing recovery must send the original request")
+	}
+}
+
+func TestLiveForwardsOversizedRequestsUnchanged(t *testing.T) {
+	old := maxShadowBody
+	maxShadowBody = 1 << 10
+	defer func() { maxShadowBody = old }()
+	api, requests := upstream(t, func(w http.ResponseWriter) { _, _ = io.WriteString(w, `{"ok":true}`) })
+	server, _ := startMode(t, api.URL, func() string { return shadow.ModeLive })
+	body := liveBody(t)
+	response := post(t, server.URL, body, nil)
+	_, _ = io.ReadAll(response.Body)
+	response.Body.Close()
+	if got := <-requests; response.StatusCode != http.StatusOK || string(got.body) != body {
+		t.Fatalf("an oversized request must pass through whole: status %d", response.StatusCode)
 	}
 }

@@ -21,9 +21,17 @@ import (
 	"github.com/yuseferi/token-defrag/internal/shadow"
 )
 
-// runClaude starts Claude Code with ANTHROPIC_BASE_URL pointing at a shadow
-// proxy that lives as long as the child. Every argument passes through.
+// retentionDays is how long saved state and stored originals are kept.
+const retentionDays = 30
+
+// runClaude starts Claude Code with ANTHROPIC_BASE_URL pointing at a local
+// proxy that lives as long as the child. A leading --live or --shadow chooses
+// the mode for this session; every other argument passes through to Claude Code.
 func runClaude(args []string, stderr io.Writer) int {
+	override := ""
+	for len(args) > 0 && (args[0] == "--live" || args[0] == "--shadow") {
+		override, args = strings.TrimPrefix(args[0], "--"), args[1:]
+	}
 	binary := os.Getenv("TOKENDEFRAG_CLAUDE")
 	if binary == "" {
 		binary = "claude"
@@ -37,6 +45,7 @@ func runClaude(args []string, stderr io.Writer) int {
 	command.Stdin, command.Stdout, command.Stderr = os.Stdin, os.Stdout, os.Stderr
 	command.Env = os.Environ()
 	var server *proxy.Server
+	var engine *shadow.Engine
 	switch {
 	case shadow.ReadMode() == shadow.ModeOff:
 	case os.Getenv("CLAUDE_CODE_USE_BEDROCK") != "" || os.Getenv("CLAUDE_CODE_USE_VERTEX") != "":
@@ -51,12 +60,21 @@ func runClaude(args []string, stderr io.Writer) int {
 		if upstream == "" {
 			upstream = proxy.DefaultUpstream
 		}
-		server, err = proxy.Start(proxy.Options{Upstream: upstream, Engine: shadow.New(table, rules.DefaultConfig()), Mode: cachedMode()})
+		if shadow.Retain(shadow.Home(), retentionDays*24*time.Hour) > 0 {
+			fmt.Fprintf(stderr, "tokendefrag: removed saved state older than %d days.\n", retentionDays)
+		}
+		engine = shadow.NewLive(table, rules.DefaultConfig())
+		server, err = proxy.Start(proxy.Options{Upstream: upstream, Engine: engine, Mode: sessionMode(override)})
 		if err != nil {
-			fmt.Fprintln(stderr, "tokendefrag: could not start the shadow proxy; starting Claude Code unchanged.")
+			fmt.Fprintln(stderr, "tokendefrag: could not start the local proxy; starting Claude Code unchanged.")
+			engine = nil
 		} else {
 			command.Env = append(command.Env, "ANTHROPIC_BASE_URL="+server.URL)
-			fmt.Fprintln(stderr, "tokendefrag: shadow mode, requests are forwarded unchanged. Run `tokendefrag stats` afterwards.")
+			if sessionMode(override)() == shadow.ModeLive {
+				fmt.Fprintln(stderr, "tokendefrag: LIVE mode (experimental): old turns and bulky output are condensed before they are sent. Originals are kept in "+shadow.Home()+"; `tokendefrag off` bypasses at once, `tokendefrag stats` shows the effect.")
+			} else {
+				fmt.Fprintln(stderr, "tokendefrag: shadow mode, requests are forwarded unchanged. Run `tokendefrag stats` afterwards.")
+			}
 		}
 	}
 	// The terminal delivers Ctrl-C to Claude Code directly; this process stays
@@ -84,6 +102,9 @@ func runClaude(args []string, stderr io.Writer) int {
 	if server != nil {
 		_ = server.Close()
 	}
+	if engine != nil {
+		engine.Save()
+	}
 	var exit *exec.ExitError
 	if errors.As(err, &exit) {
 		if status, ok := exit.Sys().(syscall.WaitStatus); ok && status.Signaled() {
@@ -100,6 +121,19 @@ func runClaude(args []string, stderr io.Writer) int {
 func isTerminal(file *os.File) bool {
 	info, err := file.Stat()
 	return err == nil && info.Mode()&os.ModeCharDevice != 0
+}
+
+// sessionMode applies a --live or --shadow choice for one session on top of
+// the mode file. `tokendefrag off` always wins, at once.
+func sessionMode(override string) func() string {
+	file := cachedMode()
+	return func() string {
+		mode := file()
+		if mode == shadow.ModeOff || override == "" {
+			return mode
+		}
+		return override
+	}
 }
 
 // cachedMode rereads the mode file at most once a second. Proxy handlers

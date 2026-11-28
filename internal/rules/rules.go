@@ -71,7 +71,9 @@ func (c Config) recoveryDir() string {
 type RecoveryFile struct {
 	// Path is relative to Config.RecoveryDir.
 	Path string
-	Data []byte
+	// A nil Data means a replay needs the existing file.
+	Data   []byte
+	toolID string
 }
 
 // DefaultConfig is deliberately conservative about history edits.
@@ -85,6 +87,7 @@ func DefaultConfig() Config {
 type rewrite struct {
 	Hash, Text, Rule string
 	OriginalTokens   int64
+	RecoveryPath     string `json:",omitempty"`
 	// quick is a fast in-process fingerprint of the original (maphash plus
 	// length), so replays need not rehash it with SHA-256 or keep its text.
 	quick uint64
@@ -93,6 +96,8 @@ type rewrite struct {
 	// Parts splits the saving between rules when more than one shaped the
 	// rewrite, for example noise stripping followed by a large-output trim.
 	Parts []part
+	// Seq orders rewrites by creation, so a rejected plan can be rolled back.
+	Seq uint64
 }
 
 func (r rewrite) changes(id string, fresh, created bool) []Change {
@@ -126,6 +131,7 @@ type Session struct {
 	PreviousPrompt int64
 	LastRequest    time.Time
 	recall         *recall
+	nextSeq        uint64
 }
 
 // Request supplies the live signals available to an offline replay.
@@ -137,6 +143,13 @@ type Request struct {
 	WriteMultiplier float64
 	ReadMultiplier  float64
 	Enforced        bool
+	// StripThinking removes signed thinking blocks from the completed turns a
+	// summary keeps. The blocks are bound to the history they followed, so
+	// once that history is summarized the provider would drop or reject them.
+	StripThinking bool
+	// ReplayOnly replays stored rewrites and summaries but creates no new
+	// ones. Live mode uses it after a provider rejected a new rewrite.
+	ReplayOnly bool
 }
 
 // Change is a non-overlapping token reduction attributed to one rule.
@@ -162,6 +175,28 @@ type Plan struct {
 	ReplaySaved      int64
 	FreshSaved       int64
 	Recovery         []RecoveryFile
+	// Applied lists every tool result whose text this plan replaced, new or
+	// replayed, for adapters that edit a request in place.
+	Applied []AppliedRewrite
+	// Prune describes the old-turn summary in this plan, new or replayed.
+	Prune *PruneInfo
+}
+
+// AppliedRewrite is one tool result's replacement text.
+type AppliedRewrite struct {
+	ToolID string
+	Text   string
+}
+
+// PruneInfo locates an old-turn summary in the request the plan was made from.
+type PruneInfo struct {
+	// Boundary is the index of the first kept message after the summarized
+	// span; messages 1 to Boundary-1 are replaced by Summary.
+	Boundary int
+	Summary  string
+	// StripEnd is the index below which kept messages lost their thinking
+	// blocks, when the request asked for that.
+	StripEnd int
 }
 
 // TotalSaved returns non-overlapping approximate prompt tokens removed.
@@ -216,7 +251,10 @@ func ApplyRequest(session *Session, request Request, cfg Config) Plan {
 	if storedPruneMatches && !alreadyPruned {
 		stored := session.Prunes[len(session.Prunes)-1]
 		plan.Changes = visibleRewrites(plan.Changes, request.Messages, stored.Boundary)
-		plan.Messages = appendPrune(plan.Messages, stored.Boundary, stored.Summary)
+		plan.keepVisibleRecovery(request.Messages[stored.Boundary:])
+		stripEnd := stored.Boundary + stored.KeptMessages - 2
+		plan.Messages = appendPrune(plan.Messages, stored.Boundary, stored.Summary, request.StripThinking, stripEnd)
+		plan.Prune = &PruneInfo{Boundary: stored.Boundary, Summary: stored.Summary, StripEnd: stripEnd}
 		plan.Changes = append(plan.Changes, Change{Rule: OldTurns, Tokens: stored.DroppedTokens, Count: 1})
 	}
 	plan.ReplaySaved = plan.TotalSaved()
@@ -238,15 +276,17 @@ func ApplyRequest(session *Session, request Request, cfg Config) Plan {
 			droppedBefore = session.Prunes[len(session.Prunes)-1].DroppedTokens
 		}
 		unpruned := max(request.ContextTokens-session.FloorTokens, 0) + droppedBefore
-		if unpruned-droppedBefore > trigger && !alreadyPruned {
+		if unpruned-droppedBefore > trigger && !alreadyPruned && !request.ReplayOnly {
 			originalPlan := Plan{Messages: shareMessages(request.Messages), Skipped: plan.Skipped}
 			if originalPlan.newPrune(session, request, cfg, cold, unpruned, storedPruneMatches) {
 				latest := session.Prunes[len(session.Prunes)-1]
 				plan.Changes = visibleRewrites(plan.Changes, request.Messages, latest.Boundary)
+				plan.keepVisibleRecovery(request.Messages[latest.Boundary:])
 				plan.ReplaySaved = plan.TotalSaved()
 				plan.Changes = append(plan.Changes, originalPlan.Changes...)
 				plan.Recovery = append(plan.Recovery, originalPlan.Recovery...)
-				plan.Messages = appendPrune(replayMessages, latest.Boundary, latest.Summary)
+				plan.Messages = appendPrune(replayMessages, latest.Boundary, latest.Summary, request.StripThinking, len(request.Messages))
+				plan.Prune = &PruneInfo{Boundary: latest.Boundary, Summary: latest.Summary, StripEnd: len(request.Messages)}
 				plan.NewPrune = true
 				plan.HistoryEdit = true
 				plan.DropThinking = originalPlan.DropThinking
@@ -258,6 +298,15 @@ func ApplyRequest(session *Session, request Request, cfg Config) Plan {
 		}
 	}
 
+	if cfg.CollectRecovery && plan.Prune != nil {
+		stored := session.Prunes[len(session.Prunes)-1]
+		plan.Recovery = append(plan.Recovery, RecoveryFile{Path: historyPath(stored.PrefixHash)})
+	}
+	if request.ReplayOnly {
+		plan.SavedTokens = plan.TotalSaved()
+		plan.validatePairing()
+		return plan
+	}
 	plan.addFreshTrims(session, cfg)
 	plan.FreshSaved = 0
 	for _, change := range plan.Changes {
@@ -265,7 +314,13 @@ func ApplyRequest(session *Session, request Request, cfg Config) Plan {
 			plan.FreshSaved += change.Tokens
 		}
 	}
-	if isPrompt {
+	switch {
+	case isPrompt && request.StripThinking && hasThinking(plan.Messages):
+		// Editing older results would change the history that signed
+		// thinking blocks are bound to. Only a summary (which strips them) is
+		// safe, so in live mode these edits wait until there is none.
+		plan.Skipped["history_edit_before_thinking"]++
+	case isPrompt:
 		plan.addHistoryBatch(session, cfg, request)
 	}
 	plan.SavedTokens = plan.TotalSaved()
@@ -291,6 +346,11 @@ func (p *Plan) applyStoredRewrites(session *Session) {
 				continue
 			}
 			setContent(&p.Messages[mi].Content[bi], replacementContent(block, stored.Text))
+			p.Messages[mi].Edited = true
+			p.Applied = append(p.Applied, AppliedRewrite{ToolID: id, Text: stored.Text})
+			if stored.RecoveryPath != "" {
+				p.Recovery = append(p.Recovery, RecoveryFile{Path: stored.RecoveryPath, toolID: id})
+			}
 			if stored.OriginalTokens == 0 {
 				stored.OriginalTokens = tokens(text)
 				session.Rewrites[id] = stored
@@ -298,6 +358,20 @@ func (p *Plan) applyStoredRewrites(session *Session) {
 			p.Changes = append(p.Changes, stored.changes(id, false, false)...)
 		}
 	}
+}
+
+func (p *Plan) keepVisibleRecovery(messages []transcript.Message) {
+	if len(p.Recovery) == 0 {
+		return
+	}
+	visible := visibleToolResults(messages)
+	kept := p.Recovery[:0]
+	for _, file := range p.Recovery {
+		if visible[file.toolID] {
+			kept = append(kept, file)
+		}
+	}
+	p.Recovery = kept
 }
 
 func visibleRewrites(changes []Change, messages []transcript.Message, boundary int) []Change {
@@ -343,7 +417,7 @@ func (p *Plan) newPrune(session *Session, request Request, cfg Config, cold bool
 	}
 	digest := fingerprintMessages(p.Messages[:boundary])
 	summary := buildSummary(p.Messages, boundary, cfg.MaxSummaryTokens, digest[:16], cfg.recoveryDir())
-	candidate := appendPrune(p.Messages, boundary, summary)
+	candidate := appendPrune(p.Messages, boundary, summary, false, 0)
 	dropped := int64(float64(messageTokens(p.Messages[1:boundary]))*pruneScale(p.Messages, unpruned)) - tokens(summary)
 	if dropped <= 0 {
 		return false
@@ -371,7 +445,7 @@ func (p *Plan) newPrune(session *Session, request Request, cfg Config, cold bool
 			line, _ := json.Marshal(message)
 			history.Write(append(line, '\n'))
 		}
-		p.Recovery = append(p.Recovery, RecoveryFile{Path: "history/" + digest[:16] + ".jsonl", Data: history.Bytes()})
+		p.Recovery = append(p.Recovery, RecoveryFile{Path: historyPath(digest), Data: history.Bytes()})
 	}
 	session.startRecall(p.Messages, boundary, summary)
 	session.Prunes = []prune{{PrefixHash: digest, SuffixHash: fingerprintMessages(p.Messages[boundary:]), Summary: summary, Boundary: boundary, KeptMessages: len(p.Messages) - boundary + 2, DroppedTokens: dropped}}
@@ -492,10 +566,12 @@ func (p *Plan) addHistoryBatch(session *Session, cfg Config, request Request) {
 		return
 	}
 	for _, item := range candidates {
+		var recoveryPath string
 		if item.rule == LargeOutputs {
-			p.recover(cfg, item.original, item.original)
+			recoveryPath = p.recover(cfg, item.original, item.original)
 		}
-		p.replaceResult(session, item.mi, item.bi, item.original, item.text, item.rule, false)
+		parts := []part{{Rule: item.rule, Tokens: tokens(item.original) - tokens(item.text)}}
+		p.replaceParts(session, item.mi, item.bi, item.original, item.text, parts, false, recoveryPath)
 	}
 }
 
@@ -537,13 +613,14 @@ func (p *Plan) considerTrim(session *Session, mi, bi int, fresh bool, cfg Config
 		return
 	}
 	replacement, parts := original, []part(nil)
+	var recoveryPath string
 	if fresh && cfg.LosslessMinTokens > 0 {
 		replacement, parts = losslessRewrite(original, cfg.LosslessMinTokens, int64(cfg.LargeOutputTokens))
 	}
 	if tokens(replacement) > int64(cfg.LargeOutputTokens) {
 		trimmed := trimOutput(replacement, cfg, id)
 		if tokens(trimmed)*4 <= tokens(replacement)*3 {
-			p.recover(cfg, replacement, original)
+			recoveryPath = p.recover(cfg, replacement, original)
 			parts = append(parts, part{Rule: LargeOutputs, Tokens: tokens(replacement) - tokens(trimmed)})
 			replacement = trimmed
 		}
@@ -551,23 +628,24 @@ func (p *Plan) considerTrim(session *Session, mi, bi int, fresh bool, cfg Config
 	if len(parts) == 0 {
 		return
 	}
-	p.replaceParts(session, mi, bi, original, replacement, parts, fresh)
+	p.replaceParts(session, mi, bi, original, replacement, parts, fresh, recoveryPath)
 }
 
-func (p *Plan) replaceResult(session *Session, mi, bi int, original, replacement, rule string, fresh bool) {
-	p.replaceParts(session, mi, bi, original, replacement, []part{{Rule: rule, Tokens: tokens(original) - tokens(replacement)}}, fresh)
-}
-
-func (p *Plan) replaceParts(session *Session, mi, bi int, original, replacement string, parts []part, fresh bool) {
+func (p *Plan) replaceParts(session *Session, mi, bi int, original, replacement string, parts []part, fresh bool, recoveryPath string) {
 	id := stringField(p.Messages[mi].Content[bi], "tool_use_id")
 	if id == "" || replacement == "" || tokens(replacement) >= tokens(original) {
 		return
 	}
 	setContent(&p.Messages[mi].Content[bi], replacementContent(p.Messages[mi].Content[bi], replacement))
+	p.Messages[mi].Edited = true
+	p.Applied = append(p.Applied, AppliedRewrite{ToolID: id, Text: replacement})
 	stored := rewrite{Hash: hashText(original), Text: replacement, Rule: parts[len(parts)-1].Rule, OriginalTokens: tokens(original), quick: quickHash(original), textTokens: tokens(replacement)}
+	stored.RecoveryPath = recoveryPath
 	if len(parts) > 1 {
 		stored.Parts = parts
 	}
+	session.nextSeq++
+	stored.Seq = session.nextSeq
 	session.Rewrites[id] = stored
 	p.Changes = append(p.Changes, stored.changes(id, fresh, true)...)
 	if !fresh {
@@ -655,22 +733,47 @@ func countPrompts(messages []transcript.Message) int {
 	return count
 }
 
-func appendPrune(messages []transcript.Message, boundary int, summary string) []transcript.Message {
+func appendPrune(messages []transcript.Message, boundary int, summary string, strip bool, stripEnd int) []transcript.Message {
 	out := make([]transcript.Message, 0, len(messages)-boundary+2)
 	out = append(out, shareMessage(messages[0]), transcript.Message{Role: "assistant", Content: []transcript.Block{{"type": "text", "text": summary}}})
-	for _, message := range messages[boundary:] {
-		out = append(out, shareMessage(message))
+	for i, message := range messages[boundary:] {
+		kept := shareMessage(message)
+		if strip && boundary+i < stripEnd {
+			kept = withoutThinking(kept)
+		}
+		out = append(out, kept)
 	}
 	return out
 }
 
+// withoutThinking drops thinking and redacted_thinking blocks from a message.
+func withoutThinking(message transcript.Message) transcript.Message {
+	content := make([]transcript.Block, 0, len(message.Content))
+	for _, block := range message.Content {
+		if kind := kind(block); kind == "thinking" || kind == "redacted_thinking" {
+			continue
+		}
+		content = append(content, block)
+	}
+	if len(content) != len(message.Content) {
+		message.Content, message.Edited = content, true
+	}
+	return message
+}
+
 // recover records the original of a trim, named by the digest of the text the
 // trim was computed from, which is the name its stub points at.
-func (p *Plan) recover(cfg Config, trimmedFrom, original string) {
+func (p *Plan) recover(cfg Config, trimmedFrom, original string) string {
 	if !cfg.CollectRecovery {
-		return
+		return ""
 	}
-	p.Recovery = append(p.Recovery, RecoveryFile{Path: "condensed/" + trimDigest(trimmedFrom) + ".txt", Data: []byte(original)})
+	path := "condensed/" + trimDigest(trimmedFrom) + ".txt"
+	p.Recovery = append(p.Recovery, RecoveryFile{Path: path, Data: []byte(original)})
+	return path
+}
+
+func historyPath(digest string) string {
+	return "history/" + digest[:16] + ".jsonl"
 }
 
 var quickSeed = maphash.MakeSeed()
@@ -968,7 +1071,7 @@ func shareMessages(messages []transcript.Message) []transcript.Message {
 }
 
 func shareMessage(message transcript.Message) transcript.Message {
-	return transcript.Message{Role: message.Role, Content: append([]transcript.Block(nil), message.Content...)}
+	return transcript.Message{Role: message.Role, Content: append([]transcript.Block(nil), message.Content...), Origin: message.Origin, Edited: message.Edited}
 }
 
 // setContent swaps *slot for a copy whose content field is replaced.
@@ -990,7 +1093,7 @@ func cloneMessages(messages []transcript.Message) []transcript.Message {
 	return out
 }
 func cloneMessage(message transcript.Message) transcript.Message {
-	out := transcript.Message{Role: message.Role, Content: make([]transcript.Block, len(message.Content))}
+	out := transcript.Message{Role: message.Role, Content: make([]transcript.Block, len(message.Content)), Origin: message.Origin, Edited: message.Edited}
 	for i, block := range message.Content {
 		out.Content[i] = make(transcript.Block, len(block))
 		for key, value := range block {

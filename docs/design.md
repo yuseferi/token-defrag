@@ -13,7 +13,7 @@ sessions while preserving task quality and the prompt cache. The targets are
   already recorded?
 - Shadow mode answers, live: what would they save on real requests, with what
   latency and summary recall, while changing nothing?
-- Live mode (not built) will apply the rules only after shadow numbers and a
+- Live mode applies the rules only after shadow numbers and a
   paired eval support it.
 
 ## Architecture: one engine, two adapters
@@ -199,22 +199,36 @@ OpenCode context hook -- copy of messages --> engine (stdio) -----------------+-
 - Shadow plans use the conservative scenario (thinking-prefix enforced).
 - Frozen rewrite state lives in memory for the life of the proxy or plugin.
 
-## Live mode design (eval only so far)
+## Live mode
 
-The paired eval (`internal/eval`, [eval.md](eval.md)) already uses this path
-inside per-run sandboxes: `shadow.NewLive` plus `proxy.Options.Live`. Everyday
-use waits for real eval results, and then comes per rule:
+Live mode runs in the paired eval's per-run sandboxes and, opt-in, in everyday
+Claude Code sessions: `tokendefrag live on` (or `tokendefrag claude --live`)
+makes the proxy send condensed requests. The OpenCode plugin does not do this
+yet. Per request:
 
-1. Replay stored rewrites, then plan new ones, exactly as shadow does.
+1. Replay stored rewrites, then plan new ones, as shadow does, but with
+   `StripThinking` on: a summary removes the signed thinking blocks from the
+   completed turns it keeps, because they are bound to history that no longer
+   exists, and older history is not edited when thinking blocks follow it.
 2. Validate the transformed request: tool-call pairing, untouched signed
    thinking, alternating roles, no orphaned references. On any failure send the
-   original.
-3. Store every condensed original under `~/.tokendefrag/condensed/` before
-   referencing it, so summaries and stubs point at a file that exists.
-4. Proxy: rewrite the body and recompute `Content-Length`. OpenCode: replace
-   `event.messages` inside the hook.
-5. Persist frozen state so a restart replays the same bytes and the cache stays
-   warm.
+   original, and forget what the plan created so the frozen state only ever
+   holds what the model has seen.
+3. Store every condensed original under `~/.tokendefrag/condensed/` and
+   `history/` before referencing it.
+4. Rebuild the body: only the `messages` array is replaced. A message the rules
+   did not edit keeps its original bytes; every other byte of the request,
+   system prompt and tools included, is copied.
+5. If the provider answers 400, 413, or 422, send the original. The rejected
+   plan's rewrites are rolled back (`Session.Mark`/`Rollback`), and the
+   conversation backs off: first it only replays what was already accepted,
+   and after a rejection of such a replay it sends requests unchanged.
+6. Persist frozen state per conversation under `state/` (atomically, owner-only)
+   so a restart replays the same bytes and the cache stays warm. Shadow and live
+   state never share a conversation.
+7. `stats` prices a live request from the usage the provider reported and
+   compares it with a modelled baseline (what the original prompt would have
+   cost given how much the cache already held). The baseline is an estimate.
 
 ## Storage
 
@@ -223,15 +237,15 @@ Shadow mode writes only `~/.tokendefrag/mode` and the numeric
 `tokendefrag purge --yes` removes `~/.tokendefrag`; transcripts are never
 deleted.
 
-Live phases will add:
+Live mode adds:
 
-- `~/.tokendefrag/rewrites/`: fingerprinted frozen replacements, numeric metadata.
+- `~/.tokendefrag/state/`: one owner-only file per conversation with its frozen rewrites and summaries.
 - `~/.tokendefrag/condensed/`: original tool outputs for local recovery.
 - `~/.tokendefrag/history/`: full old turns referenced by summaries.
-- `~/.tokendefrag/stats/`: numeric ledgers without content or credentials.
 
-These locations are referenced in simulated stubs but are **not created by the
-estimator**. Live mode must not reference a file it has not safely saved.
+Files untouched for 30 days are removed when `tokendefrag claude` starts. The
+estimator creates none of these locations. Live mode never references a file it
+has not safely saved.
 
 ## Failure modes and safety
 

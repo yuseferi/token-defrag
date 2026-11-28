@@ -7,6 +7,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/yuseferi/token-defrag/internal/shadow"
 )
 
 func TestParseSince(t *testing.T) {
@@ -43,13 +45,33 @@ func TestEstimateFixtureNoContent(t *testing.T) {
 	}
 }
 
-func TestLiveModeCannotBeEnabled(t *testing.T) {
+func TestLiveModeIsOffUntilEnabled(t *testing.T) {
 	t.Setenv("TOKENDEFRAG_HOME", t.TempDir())
-	for _, args := range [][]string{{"shadow", "off"}, {"shadow"}} {
-		var stdout, stderr bytes.Buffer
-		if code := Main(args, &stdout, &stderr); code != 2 || !strings.Contains(stderr.String(), "no proxy or live mode") {
-			t.Fatalf("%v: exit %d, %q", args, code, stderr.String())
-		}
+	if mode := shadow.ReadMode(); mode != shadow.ModeShadow {
+		t.Fatalf("a fresh install must start in shadow mode, got %q", mode)
+	}
+	var stdout, stderr bytes.Buffer
+	if code := Main([]string{"live", "on"}, &stdout, &stderr); code != 0 || shadow.ReadMode() != shadow.ModeLive {
+		t.Fatalf("live on: %d %s", code, stderr.String())
+	}
+	if code := Main([]string{"shadow", "on"}, &stdout, &stderr); code != 0 || shadow.ReadMode() != shadow.ModeShadow {
+		t.Fatalf("shadow on: %d", code)
+	}
+	if code := Main([]string{"shadow", "off"}, &stdout, &stderr); code != 0 || shadow.ReadMode() != shadow.ModeLive {
+		t.Fatalf("shadow off means live: %d", code)
+	}
+	if code := Main([]string{"off"}, &stdout, &stderr); code != 0 || shadow.ReadMode() != shadow.ModeOff {
+		t.Fatalf("off: %d", code)
+	}
+	if code := Main([]string{"live"}, &stdout, &stderr); code != 2 {
+		t.Fatalf("a bare `live` must print usage, got %d", code)
+	}
+}
+
+func TestEvalNeedsAVerb(t *testing.T) {
+	var stdout, stderr bytes.Buffer
+	if code := Main([]string{"eval"}, &stdout, &stderr); code != 1 || !strings.Contains(stderr.String(), "usage") {
+		t.Fatalf("eval: %d %q", code, stderr.String())
 	}
 }
 

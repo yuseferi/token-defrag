@@ -10,6 +10,23 @@ from Conventional Commit messages; each release's notes are on the
 
 ### Added
 
+- **Live mode for Claude Code (experimental)**: `tokendefrag live on` (or
+  `tokendefrag claude --live` for one session) makes the local proxy send
+  condensed requests. It is opt-in and `tokendefrag off` bypasses it at once.
+  - Only the `messages` array changes: every message the rules did not edit is
+    re-sent byte for byte, and the system prompt, tools, and headers are never
+    touched.
+  - Signed thinking blocks that a summary would leave bound to history it no
+    longer has are removed from the completed turns it keeps; older history is
+    left alone when thinking blocks follow it.
+  - If the API answers 400, 413, or 422 to a condensed request, the original is
+    sent, the rejected rewrite is forgotten, and that conversation backs off to
+    replaying what the model already accepted, then to no rewriting.
+  - Rewrites and summaries are saved per conversation under `~/.tokendefrag/state`
+    so a restart replays identical bytes; originals are kept under
+    `condensed/` and `history/`. Files untouched for 30 days are removed.
+  - `stats` shows live requests as the billed cost beside a modelled baseline,
+    and counts rejected rewrites.
 - **OpenCode support in `estimate`**: reads OpenCode's local database read-only
   (session and message tables only), rebuilds each call's request, and handles
   compactions, tool errors, and injected notes. `--agent claude|opencode|all`

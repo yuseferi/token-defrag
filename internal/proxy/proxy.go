@@ -143,12 +143,16 @@ func newHandler(upstream *url.URL, options Options, address string, pending *tra
 			http.Error(w, "forbidden", http.StatusForbidden)
 			return
 		}
-		measured := options.Engine != nil && r.Method == http.MethodPost && isMessages(r.URL.Path) &&
-			(options.Mode == nil || options.Mode() != shadow.ModeOff)
-		if options.Live || options.Allow != nil {
-			// The eval needs the whole body first: to rewrite it, or to reserve
-			// its worst-case cost against the budget before sending it.
-			serveBuffered(w, r, upstream, reverse, options, pending, measured)
+		mode := shadow.ModeShadow
+		if options.Mode != nil {
+			mode = options.Mode()
+		}
+		measured := options.Engine != nil && r.Method == http.MethodPost && isMessages(r.URL.Path) && mode != shadow.ModeOff
+		live := measured && (options.Live || mode == shadow.ModeLive)
+		if live || options.Allow != nil {
+			// Live mode needs the whole body first, to rewrite it; the eval's
+			// budget guard needs it to reserve the request's worst-case cost.
+			serveBuffered(w, r, upstream, reverse, options, pending, measured, live)
 			return
 		}
 		if !measured {
@@ -178,7 +182,7 @@ func newHandler(upstream *url.URL, options Options, address string, pending *tra
 		}
 		go func() {
 			defer pending.done()
-			if plan := planRequest(options.Engine, body); plan != nil {
+			if plan, _ := planRequest(options.Engine, body, false); plan != nil {
 				plan.Complete(usage, time.Now())
 			}
 		}()
@@ -204,22 +208,39 @@ func (b *boundedBuffer) Write(data []byte) (int, error) {
 	return len(data), nil
 }
 
-// serveBuffered handles eval traffic: it reads the body, checks the budget,
-// then forwards it as is or, in live mode, condensed.
-func serveBuffered(w http.ResponseWriter, r *http.Request, upstream *url.URL, reverse *httputil.ReverseProxy, options Options, pending *tracker, measured bool) {
-	body, err := io.ReadAll(io.LimitReader(r.Body, maxShadowBody+1))
-	_ = r.Body.Close()
-	if err != nil || int64(len(body)) > maxShadowBody {
-		http.Error(w, "request too large for the eval proxy", http.StatusRequestEntityTooLarge)
+// serveBuffered handles live and budgeted traffic: it reads the body, checks
+// the budget, then forwards it as is or, in live mode, condensed.
+func serveBuffered(w http.ResponseWriter, r *http.Request, upstream *url.URL, reverse *httputil.ReverseProxy, options Options, pending *tracker, measured, live bool) {
+	original := r.Body
+	body, err := io.ReadAll(io.LimitReader(original, maxShadowBody+1))
+	if err != nil {
+		_ = original.Close()
+		http.Error(w, "could not read the request", http.StatusBadRequest)
 		return
 	}
+	if int64(len(body)) > maxShadowBody {
+		if options.Allow != nil {
+			_ = original.Close()
+			http.Error(w, "request too large for the eval proxy", http.StatusRequestEntityTooLarge)
+			return
+		}
+		// Too large to plan: forward it whole and unchanged rather than fail
+		// the user's request.
+		r.Body = struct {
+			io.Reader
+			io.Closer
+		}{io.MultiReader(bytes.NewReader(body), original), original}
+		reverse.ServeHTTP(w, r)
+		return
+	}
+	_ = original.Close()
 	if options.Allow != nil && !options.Allow(body) {
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusPaymentRequired)
 		_, _ = io.WriteString(w, `{"type":"error","error":{"type":"budget_exceeded","message":"TokenDefrag eval budget reached"}}`)
 		return
 	}
-	if measured && options.Live {
+	if live {
 		serveLive(w, r, upstream, body, options.Engine, pending, options.Meter)
 		return
 	}
@@ -238,7 +259,7 @@ func serveBuffered(w http.ResponseWriter, r *http.Request, upstream *url.URL, re
 	}
 	go func() {
 		defer pending.done()
-		if plan := planRequest(options.Engine, body); plan != nil {
+		if plan, _ := planRequest(options.Engine, body, false); plan != nil {
 			plan.Complete(usage, time.Now())
 		}
 	}()
@@ -249,41 +270,59 @@ func isMessages(path string) bool {
 }
 
 type wireRequest struct {
-	Model    string `json:"model"`
-	Messages []struct {
-		Role    string          `json:"role"`
-		Content json.RawMessage `json:"content"`
-	} `json:"messages"`
+	Model    string            `json:"model"`
+	Messages []json.RawMessage `json:"messages"`
 	Metadata struct {
 		UserID string `json:"user_id"`
 	} `json:"metadata"`
 }
 
-// planRequest parses a copy of the request. Any failure means no shadow plan;
-// the request itself is unaffected.
-func planRequest(engine *shadow.Engine, body []byte) (pending *shadow.Pending) {
+// decodeBlocks reads a message's content with numbers kept as written, so a
+// message that is re-sent never changes a big integer or a float's spelling.
+func decodeBlocks(raw json.RawMessage) ([]transcript.Block, error) {
+	decoder := json.NewDecoder(bytes.NewReader(raw))
+	decoder.UseNumber()
+	var blocks []transcript.Block
+	if err := decoder.Decode(&blocks); err == nil {
+		return blocks, nil
+	}
+	var text string
+	if err := json.Unmarshal(raw, &text); err != nil {
+		return nil, err
+	}
+	return []transcript.Block{{"type": "text", "text": text}}, nil
+}
+
+// planRequest parses a copy of the request and plans it. Any failure means no
+// plan; the request itself is unaffected. It also returns each message's
+// original bytes, which live mode re-sends for every message it did not edit.
+func planRequest(engine *shadow.Engine, body []byte, live bool) (pending *shadow.Pending, originals []json.RawMessage) {
 	defer func() {
 		if recover() != nil {
-			pending = nil
+			pending, originals = nil, nil
 		}
 	}()
 	var request wireRequest
 	if json.Unmarshal(body, &request) != nil || len(request.Messages) == 0 {
-		return nil
+		return nil, nil
 	}
 	messages := make([]transcript.Message, 0, len(request.Messages))
-	for _, message := range request.Messages {
-		var blocks []transcript.Block
-		if json.Unmarshal(message.Content, &blocks) != nil {
-			var text string
-			if json.Unmarshal(message.Content, &text) != nil {
-				return nil
-			}
-			blocks = []transcript.Block{{"type": "text", "text": text}}
+	for index, raw := range request.Messages {
+		var message struct {
+			Role    string          `json:"role"`
+			Content json.RawMessage `json:"content"`
 		}
-		messages = append(messages, transcript.Message{Role: message.Role, Content: blocks})
+		if json.Unmarshal(raw, &message) != nil {
+			return nil, nil
+		}
+		blocks, err := decodeBlocks(message.Content)
+		if err != nil {
+			return nil, nil
+		}
+		messages = append(messages, transcript.Message{Role: message.Role, Content: blocks, Origin: index + 1})
 	}
-	return engine.Plan("claude", sessionHint(request.Metadata.UserID), request.Model, messages, false)
+	return engine.PlanRequest(shadow.PlanRequest{Agent: "claude", Hint: sessionHint(request.Metadata.UserID),
+		Model: request.Model, Messages: messages, Live: live}), request.Messages
 }
 
 // sessionHint extracts Claude Code's session UUID from metadata.user_id, so
