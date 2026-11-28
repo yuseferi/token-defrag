@@ -155,9 +155,9 @@ That run was first reported as a 96% saving, because the harness scored refused
 requests as cheap failed runs. That was a harness bug and is fixed: a run whose requests
 the model API refuses (429, 402, 401, 403) now stops the eval and is never scored.
 
-What to do next: use one of Go's flash-class models for `long-session`, run a single
-attempt per invocation, and check `https://opencode.ai/inference/go/v1/usage` between
-runs.
+What to do next: use the cheapest capable model, `deepseek-v4.1-flash` ($0.15 per million
+input tokens, $0.003 cached, $0.60 output, 1M context), run one attempt per invocation, and
+check `https://opencode.ai/inference/go/v1/usage` between runs.
 
 ## Local model mode
 
@@ -180,13 +180,14 @@ variants and use more attempts.
 Any Anthropic-compatible gateway works the same way. [OpenCode Go](https://opencode.ai/docs/console/go)
 serves its models to Claude Code at `https://opencode.ai/inference/go/anthropic` with a Console
 personal API key (`oc_sk_...`, sent as a bearer token). Go is a flat-rate plan, so price the
-requests by simulation, and pick a model with a context window well above 200k tokens so
-`long-session` can trigger old-turn summaries:
+requests by simulation, and pick the cheapest model with a context window well above 200k
+tokens so `long-session` can trigger old-turn summaries (a long-context task on a premium
+model such as Kimi K3 used a whole 5-hour allowance in half a run):
 
 ```sh
 export TOKENDEFRAG_EVAL_AUTH_TOKEN=oc_sk_...      # a key from a workspace with Go
 tokendefrag eval run --agent claude --upstream https://opencode.ai/inference/go/anthropic \
-  --model kimi-k3 --simulate-as claude-sonnet-5-5 --attempts 2
+  --model deepseek-v4.1-flash --simulate-as claude-sonnet-5-5 --attempts 1
 ```
 
 Go's free models are not served to harnesses other than OpenCode, and runs count against the
