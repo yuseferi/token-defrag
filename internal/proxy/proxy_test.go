@@ -372,6 +372,41 @@ func TestLiveFallsBackToOriginalWhenRejected(t *testing.T) {
 	}
 }
 
+func TestLiveValidationForwardsOriginalAndRecordsReasonCodes(t *testing.T) {
+	api, requests := upstream(t, func(w http.ResponseWriter) { w.WriteHeader(http.StatusOK) })
+	server, home := startLive(t, api.URL)
+	// The large result is eligible for trimming, but a pre-existing empty
+	// message is invalid under the local validator, even on the original.
+	base := liveBody(t)
+	body := strings.Replace(base, `"content":"build it","role":"user"},`,
+		`"content":"build it","role":"user"},{"role":"assistant","content":[]},`, 1)
+	if body == base {
+		t.Fatal("fixture did not insert an empty message")
+	}
+	response := post(t, server.URL, body, nil)
+	_, _ = io.ReadAll(response.Body)
+	response.Body.Close()
+	if got := <-requests; string(got.body) != body {
+		t.Fatal("validation failure did not forward the original bytes")
+	}
+	_ = server.Close()
+	data, err := os.ReadFile(filepath.Join(home, "stats", "ledger.jsonl"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var record shadow.Record
+	if err := json.Unmarshal(data, &record); err != nil {
+		t.Fatal(err)
+	}
+	want := shadow.ValidationDiagnostic{Original: "empty_message", Proposed: "empty_message"}
+	if record.Error != "invalid_rewrite" || record.Live || record.Fallback || record.Validation == nil || *record.Validation != want {
+		t.Fatalf("unexpected validation record: %s", data)
+	}
+	if bytes.Contains(data, []byte("synthetic")) {
+		t.Fatal("validation diagnostics must not contain request content")
+	}
+}
+
 func TestProxyAddsNoCompressionOfItsOwn(t *testing.T) {
 	api, requests := upstream(t, func(w http.ResponseWriter) { _, _ = io.WriteString(w, `{"ok":true}`) })
 	server, _ := start(t, api.URL, nil)

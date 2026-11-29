@@ -23,15 +23,17 @@ func TestValidateAcceptsPrunedConversation(t *testing.T) {
 
 func TestValidateRejectsBrokenShapes(t *testing.T) {
 	use := callMessage("t1", "Read", "a.go")
-	for name, messages := range map[string][]transcript.Message{
-		"empty":                 nil,
-		"starts with assistant": {textMessage("assistant", "x"), textMessage("user", "y")},
-		"empty message":         {textMessage("user", "x"), {Role: "assistant"}, textMessage("user", "y")},
-		"orphan use":            {textMessage("user", "x"), use, textMessage("user", "no result")},
-		"orphan result":         {textMessage("user", "x"), textMessage("assistant", "y"), resultMessage("t9", "z")},
+	for code, messages := range map[string][]transcript.Message{
+		"empty_conversation":  nil,
+		"invalid_start_role":  {textMessage("assistant", "x"), textMessage("user", "y")},
+		"invalid_end_role":    {textMessage("user", "x"), textMessage("assistant", "y")},
+		"invalid_role":        {textMessage("user", "x"), textMessage("system", "y"), textMessage("user", "z")},
+		"empty_message":       {textMessage("user", "x"), {Role: "assistant"}, textMessage("user", "y")},
+		"missing_tool_result": {textMessage("user", "x"), use, textMessage("user", "no result")},
+		"orphan_tool_result":  {textMessage("user", "x"), textMessage("assistant", "y"), resultMessage("t9", "z")},
 	} {
-		if Validate(messages) == nil {
-			t.Fatalf("%s accepted", name)
+		if err := Validate(messages); err == nil || err.Code != code {
+			t.Errorf("wanted %s, got %v", code, err)
 		}
 	}
 }

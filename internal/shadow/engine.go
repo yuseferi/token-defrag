@@ -85,13 +85,20 @@ type Record struct {
 	// When visible, Usage is the usage of the shorter request and After equals Usage;
 	// Baseline and BeforeUSD estimate what the original request would have
 	// cost, from the prompt size and how much of it the cache already held.
-	Live     bool           `json:"live,omitempty"`
-	Baseline *pricing.Usage `json:"baseline,omitempty"`
-	Fallback bool           `json:"fallback,omitempty"`
-	Error    string         `json:"error,omitempty"`
+	Live       bool                  `json:"live,omitempty"`
+	Baseline   *pricing.Usage        `json:"baseline,omitempty"`
+	Fallback   bool                  `json:"fallback,omitempty"`
+	Error      string                `json:"error,omitempty"`
+	Validation *ValidationDiagnostic `json:"validation,omitempty"`
 	// Recall holds the summary-recall hits and misses new since this
 	// conversation's previous record.
 	Recall *struct{ Hits, Misses int } `json:"recall,omitempty"`
+}
+
+// ValidationDiagnostic records only stable structural reason codes.
+type ValidationDiagnostic struct {
+	Original string `json:"original"`
+	Proposed string `json:"proposed"`
 }
 
 // Engine holds per-conversation frozen state for one process.
@@ -221,6 +228,11 @@ func (p *Pending) Rewritten() ([]transcript.Message, bool) {
 	}
 	if err := rules.Validate(p.plan.Messages); err != nil {
 		p.record.Error = "invalid_rewrite"
+		original := "ok"
+		if err := rules.Validate(p.original); err != nil {
+			original = err.Code
+		}
+		p.record.Validation = &ValidationDiagnostic{Original: original, Proposed: err.Code}
 		return nil, false
 	}
 	for _, file := range p.plan.Recovery {
@@ -333,6 +345,7 @@ type Pending struct {
 	state     *rules.Session
 	mark      rules.Mark
 	plan      rules.Plan
+	original  []transcript.Message
 	record    Record
 }
 
@@ -369,6 +382,9 @@ func (e *Engine) PlanRequest(r PlanRequest) (pending *Pending) {
 	messages := r.Messages
 	record := Record{Version: 1, Time: start.UTC(), Agent: r.Agent, Model: r.Model, Messages: len(messages)}
 	pending = &Pending{engine: e, model: r.Model, live: r.Live && e.live, freshOnly: r.FreshOnly, record: record}
+	if pending.live {
+		pending.original = messages
+	}
 	defer func() {
 		if recovered := recover(); recovered != nil {
 			if pending.locked {

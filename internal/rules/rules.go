@@ -756,6 +756,11 @@ func appendPrune(messages []transcript.Message, boundary int, summary string, st
 		kept := shareMessage(message)
 		if strip && boundary+i < stripEnd {
 			kept = withoutThinking(kept)
+			// A thinking-only assistant message has no content to send after
+			// stripping. Keep pre-existing empty messages for validation.
+			if message.Role == "assistant" && len(message.Content) > 0 && len(kept.Content) == 0 {
+				continue
+			}
 		}
 		out = append(out, kept)
 	}
