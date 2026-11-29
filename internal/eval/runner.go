@@ -42,9 +42,8 @@ type Options struct {
 	Log       io.Writer
 	// Mock is the offline API to script per task, when running offline.
 	Mock *MockAPI
-	// SimulateAs prices every request as if sent to this model with prompt
-	// caching, for local backends that bill nothing and report no cache use.
-	// Such runs spend nothing, so they need no budget.
+	// SimulateAs selects the price model for rewrite decisions and the
+	// simulated cache meter. A hosted upstream may still consume allowance.
 	SimulateAs string
 	// Threshold overrides the context size that triggers an old-turn summary,
 	// for models whose context window is smaller than the default 200k.
@@ -91,6 +90,11 @@ type Results struct {
 // Execute runs every task, alternating variants attempt by attempt so drift
 // in the provider affects both alike.
 func Execute(ctx context.Context, options Options) (Results, error) {
+	if options.SimulateAs != "" {
+		if price, _, ok := options.Prices.Lookup(options.SimulateAs); !ok || price.Input <= 0 {
+			return Results{}, fmt.Errorf("no input price for simulated model %q", options.SimulateAs)
+		}
+	}
 	if options.BudgetUSD <= 0 && options.Mock == nil && options.SimulateAs == "" {
 		return Results{}, fmt.Errorf("a budget is required for runs against a real model API")
 	}
@@ -240,6 +244,7 @@ func runOne(ctx context.Context, options Options, task Task, variant string, att
 	var meter *CacheMeter
 	proxyOptions := proxy.Options{Upstream: options.Upstream, Engine: engine, Live: variant == TokenDefrag, Allow: allow}
 	if options.SimulateAs != "" {
+		engine.SimulatePlanningAs(options.SimulateAs)
 		meter = &CacheMeter{Prices: options.Prices, Model: options.SimulateAs}
 		proxyOptions.Meter = meter.Record
 	}

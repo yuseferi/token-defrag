@@ -124,6 +124,46 @@ func TestRealRunsNeedABudget(t *testing.T) {
 	}
 }
 
+func TestUnpricedBackendCanRewriteWithSimulatedRates(t *testing.T) {
+	if testing.Short() {
+		t.Skip("runs a task against the mock API")
+	}
+	// The mock wire model is deliberately absent from this table.
+	table, err := pricing.Load(strings.NewReader(`version: 1
+provider: anthropic
+as_of: "2026-11-29"
+currency: USD
+cache_write: {five_minute_multiplier: 1.25, one_hour_multiplier: 2}
+models: {simulated: {input: 3, output: 15, cache_read: 0.30}}
+`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	tasks, err := LoadTasks("../../eval/tasks", []string{"noisy-build"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	api, err := StartMockAPI()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer api.Close()
+	options := Options{Tasks: tasks, Mock: api, Agent: ScriptedAgent{}, Upstream: api.URL, Prices: table,
+		Out: t.TempDir(), Attempts: 1, SimulateAs: "missing"}
+	if _, err := Execute(context.Background(), options); err == nil {
+		t.Fatal("unknown simulation price must fail before running tasks")
+	}
+	options.SimulateAs = "simulated"
+	results, err := Execute(context.Background(), options)
+	if err != nil || len(results.Runs) != 2 {
+		t.Fatalf("pair did not complete: %v, %d runs", err, len(results.Runs))
+	}
+	base, live := results.Runs[0], results.Runs[1]
+	if !base.Passed || !live.Passed || base.Rewritten != 0 || live.Rewritten == 0 || live.CostUSD <= 0 || results.Spent != 0 {
+		t.Fatalf("expected simulated rewrites but no real priced spend: %+v", results)
+	}
+}
+
 func TestBudgetStopsTheRun(t *testing.T) {
 	tasks, err := LoadTasks("../../eval/tasks", []string{"quick-fix"})
 	if err != nil {

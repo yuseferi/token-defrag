@@ -96,11 +96,13 @@ type Record struct {
 
 // Engine holds per-conversation frozen state for one process.
 type Engine struct {
-	prices *pricing.Table
-	config rules.Config
-	ledger string
-	home   string
-	live   bool
+	// planningModel overrides only rewrite economics for simulated evals.
+	planningModel string
+	prices        *pricing.Table
+	config        rules.Config
+	ledger        string
+	home          string
+	live          bool
 	// persist saves each conversation's frozen state under home/state, so a
 	// restart replays the same rewrites and the provider's cache stays warm.
 	persist bool
@@ -212,8 +214,8 @@ func (p *Pending) Rewritten() ([]transcript.Message, bool) {
 		p.skip("live_backed_off")
 		return nil, false
 	}
-	// Break-even and cache-rebuild maths need this model's real prices.
-	if _, _, known := p.engine.prices.Lookup(p.model); !p.freshOnly && !known {
+	// History edits require known cache economics; fresh tool results do not.
+	if _, _, known := p.engine.prices.Lookup(p.engine.modelForPlanning(p.model)); !p.freshOnly && !known {
 		p.skip("live_unpriced_model")
 		return nil, false
 	}
@@ -303,6 +305,17 @@ func (e *Engine) OnRecord(callback func(Record)) { e.onRecord = callback }
 
 // UseLedger writes records to path instead of the default ledger.
 func (e *Engine) UseLedger(path string) { e.ledger = path }
+
+// SimulatePlanningAs selects the eval's price model before serving requests.
+// The wire model, recorded usage, and real-spend accounting are unchanged.
+func (e *Engine) SimulatePlanningAs(model string) { e.planningModel = model }
+
+func (e *Engine) modelForPlanning(actual string) string {
+	if e.planningModel != "" {
+		return e.planningModel
+	}
+	return actual
+}
 
 // LedgerPath is where records are appended.
 func (e *Engine) LedgerPath() string { return e.ledger }
@@ -408,7 +421,7 @@ func (e *Engine) PlanRequest(r PlanRequest) (pending *Pending) {
 	}
 	state := conv.state
 	readMultiplier, writeMultiplier := 0.1, 1.25
-	if price, _, found := e.prices.Lookup(r.Model); found && price.Input > 0 {
+	if price, _, found := e.prices.Lookup(e.modelForPlanning(r.Model)); found && price.Input > 0 {
 		readMultiplier = price.CacheRead / price.Input
 		_, writeMultiplier = e.prices.WriteMultipliers(price)
 	}
