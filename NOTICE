@@ -3,10 +3,12 @@ Copyright (c) 2026 Yusef Mohamadi
 
 This project's estimator design, transcript reconstruction, extractive-summary
 approach, cache counterfactual, text-selection rules, and related tests adapt
-ideas and code from Lightfoot, studied at commit
-0763aa5cc0fa069205406fb3fdd64f2d53e26ebf.
+third-party code from revision 0763aa5cc0fa069205406fb3fdd64f2d53e26ebf
+under the following license:
 
-Lightfoot is Copyright (c) 2026 Miska and is distributed under the MIT License:
+MIT License
+
+Copyright (c) 2026 Miska
 
 Permission is hereby granted, free of charge, to any person obtaining a copy
 of this software and associated documentation files (the "Software"), to deal
@@ -26,6 +28,5 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
-TokenDefrag is an independent project and does not use Lightfoot's branding.
 Claude Code transcript handling was also informed by CodeBurn (MIT), studied at
 commit 29c1de87bbf891d9275a0b9d4be97d04bade4ba9.

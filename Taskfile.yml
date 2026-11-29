@@ -3,8 +3,6 @@ version: '3'
 
 vars:
   BINARY: tokendefrag
-  LIGHTFOOT:
-    sh: command -v lightfoot || true
 
 tasks:
   default:
@@ -45,10 +43,10 @@ tasks:
       - task: build
 
   bench:
-    desc: Regenerate docs/benchmarks.md (set LIGHTFOOT to a lightfoot executable to include the comparison)
+    desc: Regenerate the synthetic benchmark report and dataset
     cmds:
       - task: build
-      - go run ./bench -out docs/benchmarks.md -json docs/assets/benchmarks.json -bin bin/{{.BINARY}}{{if .LIGHTFOOT}} -lightfoot {{.LIGHTFOOT}}{{end}}
+      - go run ./bench -out docs/benchmarks.md -json docs/assets/benchmarks.json -bin bin/{{.BINARY}}
 
   perf:
     desc: Benchmark the estimator on the synthetic corpus

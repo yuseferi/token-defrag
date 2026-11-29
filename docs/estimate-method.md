@@ -256,21 +256,11 @@ The trigger for each request uses the previous **counterfactual transformed**
 prompt size. After a prune, subsequent requests therefore evaluate their actual
 smaller context rather than the original full history.
 
-The Phase 0 reference comparison on 2026-11-27 matched Lightfoot's prune/no-prune
-decision on all 1,188 shared response IDs, including all nine prune boundaries.
-It did **not** establish numerical parity: dropped-token estimates, replay
-amounts, and some output rewrites still differ, and the projects use
-independently pinned price tables. JSON minification and terminal-noise rules
-were added afterwards; they differ from Lightfoot's in ordering (TokenDefrag
-collapses repeats before deciding to trim) and in the history-edit gate. See
-[benchmarks.md](benchmarks.md) for a side-by-side run on the synthetic corpus;
-neither percentage should be substituted for the other.
-
 Most importantly, output and future agent behavior are held constant. A real
 agent might re-read condensed content, take more turns, or solve a task
-differently. This is why a dollar estimate is not a promised saving. Shadow mode
-should next measure actual live usage without changing it, followed by a paired
-quality/cost eval before live mode is approved.
+differently. This is why a dollar estimate is not a promised saving. Use
+shadow mode to measure without editing and the paired eval to compare cost
+and task quality.
 
 ## Benchmark corpus
 

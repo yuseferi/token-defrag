@@ -33,6 +33,7 @@ type AgentStats struct {
 	// cost, from the usage the provider reported; LiveBaselineUSD estimates
 	// what the original requests would have cost.
 	LiveRequests    int     `json:"live_requests"`
+	LiveTokensSaved int64   `json:"live_approx_tokens_saved"`
 	LivePriced      int     `json:"live_priced_requests"`
 	LiveBilledUSD   float64 `json:"live_billed_usd"`
 	LiveBaselineUSD float64 `json:"live_baseline_estimate_usd"`
@@ -82,6 +83,7 @@ func ReadStats(path string, since time.Time) (Stats, error) {
 		switch {
 		case record.Live:
 			agent.LiveRequests++
+			agent.LiveTokensSaved += record.Saved
 			if record.Priced {
 				agent.LivePriced++
 				agent.LiveBaselineUSD += record.BeforeUSD
@@ -152,7 +154,13 @@ func WriteText(w io.Writer, stats Stats) error {
 		p("%s · %d sessions · %d requests", label(name), a.Sessions, a.Requests)
 		row := func(name, value string) { p("  %-48s %14s", name, value) }
 		if a.LiveRequests > 0 {
-			p("  Live: %d requests sent condensed", a.LiveRequests)
+			if name == "opencode" {
+				p("  Live: %d requests condensed before dispatch", a.LiveRequests)
+				row("Approximate tokens removed by live rewrites", fmt.Sprint(a.LiveTokensSaved))
+				p("  Usage is not visible to the plugin; no live cost is reported.")
+			} else {
+				p("  Live: %d requests sent condensed", a.LiveRequests)
+			}
 			if a.LivePriced > 0 {
 				row("Billed (provider-reported usage, list prices)", money(a.LiveBilledUSD))
 				row("Estimated without TokenDefrag (modelled)", money(a.LiveBaselineUSD))
@@ -170,12 +178,14 @@ func WriteText(w io.Writer, stats Stats) error {
 		} else if a.LiveRequests == 0 {
 			p("  No request could be priced (the usage is not visible, or the model has no known price); for dollars run `tokendefrag estimate --agent %s`.", name)
 		}
-		row("Approximate tokens removed or removable", fmt.Sprint(a.TokensSaved))
+		if name != "opencode" || a.LiveRequests == 0 {
+			row("Approximate tokens removed or removable", fmt.Sprint(a.TokensSaved))
+		}
 		row("Old-turn summaries", fmt.Sprint(a.Prunes))
 		if total := a.RecallHits + a.RecallMisses; total > 0 {
 			row("Summary recall", fmt.Sprintf("%.1f%% of %d", 100*float64(a.RecallHits)/float64(total), total))
 		}
-		row("Planning time p50 / p95, off the request path", fmt.Sprintf("%.1f / %.1f ms", a.PlanP50MS, a.PlanP95MS))
+		row("Planning time p50 / p95", fmt.Sprintf("%.1f / %.1f ms", a.PlanP50MS, a.PlanP95MS))
 		if a.Errors > 0 {
 			row("Shadow errors (requests still went out unchanged)", fmt.Sprint(a.Errors))
 		}

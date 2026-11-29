@@ -45,18 +45,14 @@ const bench = JSON.parse(fs.readFileSync(path.join(out, 'benchmarks.json'), 'utf
 const rows = [...bench.rows, { ...bench.total, name: 'all workloads' }];
 const chartWidth = 1600, rowHeight = 74, top = 150, left = 330, barMax = 1000;
 const chartHeight = top + rows.length * rowHeight + 70;
-const hasLightfoot = rows.some(r => r.lightfoot);
 const bars = rows.map((r, i) => {
   const y = top + i * rowHeight;
   const td = Math.max(0, r.savings_percent) / 100 * barMax;
-  const lf = r.lightfoot ? Math.max(0, r.lightfoot.savings_percent) / 100 * barMax : 0;
   const bold = r.name === 'all workloads';
   return `<text x="60" y="${y + 24}" ${font(21, text, bold ? '700' : '500', true)}>${esc(r.name)}</text>
     <text x="60" y="${y + 50}" ${font(15, muted)}>${r.calls.toLocaleString('en-US')} calls · $${r.before_usd.toFixed(2)} before</text>
-    <rect x="${left}" y="${y + 6}" width="${Math.max(td, 3)}" height="${hasLightfoot ? 26 : 40}" rx="6" fill="${mint}"/>
-    <text x="${left + Math.max(td, 3) + 14}" y="${y + 27}" ${font(19, text, '700')}>${r.savings_percent.toFixed(1)}%</text>
-    ${r.lightfoot ? `<rect x="${left}" y="${y + 38}" width="${Math.max(lf, 3)}" height="16" rx="5" fill="${edge}"/>
-    <text x="${left + Math.max(lf, 3) + 14}" y="${y + 52}" ${font(15, muted)}>${r.lightfoot.savings_percent.toFixed(1)}% Lightfoot</text>` : ''}`;
+    <rect x="${left}" y="${y + 6}" width="${Math.max(td, 3)}" height="40" rx="6" fill="${mint}"/>
+    <text x="${left + Math.max(td, 3) + 14}" y="${y + 32}" ${font(19, text, '700')}>${r.savings_percent.toFixed(1)}%</text>`;
 }).join('');
 const chart = `<svg xmlns="http://www.w3.org/2000/svg" width="${chartWidth}" height="${chartHeight}" viewBox="0 0 ${chartWidth} ${chartHeight}">
 <rect width="${chartWidth}" height="${chartHeight}" rx="24" fill="${bg}"/>

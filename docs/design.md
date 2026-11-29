@@ -1,7 +1,7 @@
 # TokenDefrag design
 
-Status: **offline estimator and shadow mode implemented for Claude Code and
-OpenCode; live rewriting not implemented.**
+Status: **offline estimates, shadow mode, and opt-in experimental live rewriting
+for Claude Code and OpenCode.**
 
 ## Goals and non-goals
 
@@ -13,8 +13,7 @@ sessions while preserving task quality and the prompt cache. The targets are
   already recorded?
 - Shadow mode answers, live: what would they save on real requests, with what
   latency and summary recall, while changing nothing?
-- Live mode applies the rules only after shadow numbers and a
-  paired eval support it.
+- Live mode applies rewrites before the agent sends a request.
 
 ## Architecture: one engine, two adapters
 
@@ -34,7 +33,7 @@ converts its agent's request shape into Messages-API blocks:
 | Providers covered | Anthropic API, subscriptions, existing gateways | Every OpenCode provider, including Bedrock |
 | Usage for pricing | Read from the response stream | Not visible to the plugin; `estimate --agent opencode` prices from the database |
 | Engine process | Inside `tokendefrag claude` | `tokendefrag engine --stdio`, a child of the plugin |
-| Request latency added | None: planning runs beside the upstream call | None: the plugin writes the copy and does not wait |
+| Planning latency | Off the request path in shadow; synchronous in live | Asynchronous in shadow; bounded wait in live |
 
 **Why a plugin for OpenCode, not a proxy.** OpenCode's V2 `context` hook edits
 the provider-neutral messages of each outgoing call without touching stored
@@ -194,17 +193,17 @@ OpenCode context hook -- copy of messages --> engine (stdio) -----------------+-
   Any parse failure or panic drops only the measurement.
 - Only `POST .../v1/messages` is planned; `count_tokens` and everything else is
   forwarded without inspection.
-- `tokendefrag off` is read by running proxies at most a second later and by the
-  engine on every request.
+- Running proxies and plugins recheck `tokendefrag off` within one second.
 - Shadow plans use the conservative scenario (thinking-prefix enforced).
 - Frozen rewrite state lives in memory for the life of the proxy or plugin.
 
 ## Live mode
 
 Live mode runs in the paired eval's per-run sandboxes and, opt-in, in everyday
-Claude Code sessions: `tokendefrag live on` (or `tokendefrag claude --live`)
-makes the proxy send condensed requests. The OpenCode plugin does not do this
-yet. Per request:
+Claude Code and OpenCode sessions. `tokendefrag live on` enables both.
+`tokendefrag claude --live` also opts in for one Claude Code session.
+
+### Claude Code proxy
 
 1. Replay stored rewrites, then plan new ones, as shadow does, but with
    `StripThinking` on: a summary removes the signed thinking blocks from the
@@ -230,6 +229,16 @@ yet. Per request:
    compares it with a modelled baseline (what the original prompt would have
    cost given how much the cache already held). The baseline is an estimate.
 
+### OpenCode plugin
+
+The `context` hook requests edits over stdio and applies them as a batch to
+plain-text tool results. The engine only creates edits to fresh results, so it
+does not introduce old-turn summaries or edits to an already-cached prefix.
+The plugin verifies tool IDs and shape and acknowledges applied edits before
+the engine freezes them for replay. An unavailable engine, a missing recovery
+file, or an invalid or late reply leaves the request unchanged. This hook
+cannot confirm provider acceptance or measure billed usage.
+
 ## Storage
 
 Shadow mode writes only `~/.tokendefrag/mode` and the numeric
@@ -243,9 +252,8 @@ Live mode adds:
 - `~/.tokendefrag/condensed/`: original tool outputs for local recovery.
 - `~/.tokendefrag/history/`: full old turns referenced by summaries.
 
-Files untouched for 30 days are removed when `tokendefrag claude` starts. The
-estimator creates none of these locations. Live mode never references a file it
-has not safely saved.
+Files untouched for 30 days are removed when either live-capable adapter's
+engine starts. The estimator creates none of these locations.
 
 ## Failure modes and safety
 

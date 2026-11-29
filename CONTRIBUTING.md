@@ -57,8 +57,7 @@ CI tests on Linux and macOS and cross-builds static binaries for amd64/arm64.
 `task bench` generates the synthetic corpus from `internal/synth`, estimates every
 workload, and rewrites `docs/benchmarks.md` and `docs/assets/benchmarks.json`.
 Run it after any change to rules or accounting and commit the result, so the
-README numbers stay honest. With Lightfoot installed, `task bench
-LIGHTFOOT=$(command -v lightfoot)` adds the head-to-head table.
+README numbers stay honest.
 
 A change that moves the benchmark should say why in its pull request. Do not
 tune rules to the synthetic corpus: it exists to catch regressions and to compare
@@ -72,9 +71,8 @@ terminal image is real CLI output on the synthetic corpus; the chart reads
 
 ## Shadow mode and the OpenCode plugin
 
-- The proxy and the plugin must never change, delay, or fail a request. Any
-  new code on that path needs a test that the original bytes still go out when
-  it fails.
+- Shadow mode never changes a request. Live mode must leave the original
+  request usable when local planning, validation, or recovery fails.
 - The ledger is numeric. `internal/proxy` and `internal/shadow` tests check that
   prompts, outputs, and credentials never reach it; extend them for new fields.
 - Do not test against real model APIs. `internal/proxy` uses a mock upstream; to

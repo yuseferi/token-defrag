@@ -34,6 +34,16 @@ type hookResult struct {
 // rules use. Tool messages become user tool_result turns and in-conversation
 // system messages become reminders, which never count as prompts.
 func FromHook(messages []HookMessage) []transcript.Message {
+	return fromHook(messages, false)
+}
+
+// FromLiveHook limits rewrites to plain text results; all other result types
+// still participate in tool pairing but remain opaque to the rules.
+func FromLiveHook(messages []HookMessage) []transcript.Message {
+	return fromHook(messages, true)
+}
+
+func fromHook(messages []HookMessage, live bool) []transcript.Message {
 	var out []transcript.Message
 	appendTo := func(role string, blocks ...transcript.Block) {
 		if len(blocks) == 0 {
@@ -68,7 +78,11 @@ func FromHook(messages []HookMessage) []transcript.Message {
 				}
 				blocks = append(blocks, transcript.Block{"type": "tool_use", "id": part.ID, "name": part.Name, "input": input})
 			case "tool-result":
-				blocks = append(blocks, hookResultBlock(part))
+				block := hookResultBlock(part)
+				if live && (message.Role != "tool" || part.Result == nil || part.Result.Type != "text") {
+					block["content"] = []any{map[string]any{"type": "image"}}
+				}
+				blocks = append(blocks, block)
 			}
 		}
 		switch message.Role {

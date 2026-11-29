@@ -76,7 +76,7 @@ func TestCounterfactualGoldenHistoryRewrite(t *testing.T) {
 	base := pricing.Usage{Input: 100, Cache5m: 1000, CacheRead: 200000}
 	plan := rules.Plan{HistoryEdit: true, SavedTokens: 50000, Changes: []rules.Change{{Rule: rules.StaleReads, Tokens: 50000, Created: true}}}
 	got := counterfactual(base, plan, 10000)
-	// Lightfoot-style batch edit: 50k replay tokens first reduce reads,
+	// Batch edit: 50k replay tokens first reduce reads,
 	// then the invalidated suffix moves from reads to writes.
 	if got.CacheRead != 8900 || got.Cache5m != 142100 || got.Input != 100 {
 		t.Fatalf("wrong rewrite: %#v", got)

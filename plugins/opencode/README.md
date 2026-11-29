@@ -1,15 +1,16 @@
 # TokenDefrag plugin for OpenCode
 
-Shadow mode for OpenCode: before every model request, the plugin hands a copy of
-the outgoing messages to `tokendefrag engine --stdio`, which works out what
-TokenDefrag would condense and records the numbers in `~/.tokendefrag`. The
-request is never changed, delayed, or blocked.
+The OpenCode V2 plugin uses a local `tokendefrag engine --stdio` process.
+By default it measures what it could shorten. In experimental live mode it
+shortens eligible plain-text tool results before dispatch.
 
 ## Install
 
 ```sh
 tokendefrag opencode install     # writes ~/.config/opencode/plugins/tokendefrag/index.ts
+tokendefrag live on              # optional; enables live mode in both adapters
 tokendefrag stats                # after some sessions
+tokendefrag live off             # back to shadow mode
 tokendefrag opencode uninstall
 ```
 
@@ -23,21 +24,25 @@ optional binary path:
 }
 ```
 
-## How it stays out of the way
+## How it works
 
 - It uses OpenCode's `context` hook, which runs before the request is built for
   a provider. That is why it works the same for Anthropic, Bedrock, OpenAI-style
   gateways, and every other provider.
-- The copy is written to the engine's standard input without waiting for an
-  answer. If the engine falls behind, requests are skipped rather than queued.
-- If the binary is missing or crashes, the plugin stops measuring after three
-  attempts. The session is unaffected.
-- Media bytes are never sent. Nothing is written except the numeric ledger.
-- `tokendefrag off` stops measuring immediately.
+- Shadow sends a copy asynchronously. Live waits up to 250 ms for the local
+  engine's reply and leaves the request unchanged if the engine is busy,
+  unavailable, or cannot produce a valid edit.
+- Live only creates edits to fresh plain-text tool results. It preserves
+  messages, tool IDs, media, and provider metadata, and replays frozen edits
+  for matching results. Original trimmed output and frozen rewrites are
+  stored locally with owner-only permissions.
+- `tokendefrag off` bypasses both modes. The mode file is rechecked at most
+  once a second.
 
-Usage is not visible inside the hook, so `stats` reports approximate tokens for
-OpenCode; `tokendefrag estimate --agent opencode` prices the same sessions from
-OpenCode's database.
+Usage is not visible inside the hook, so `stats` reports applied rewrites and
+approximate tokens for OpenCode. It cannot tell whether a provider accepted the
+request. `tokendefrag estimate --agent opencode` prices usage from OpenCode's
+database.
 
 ## Tests
 
