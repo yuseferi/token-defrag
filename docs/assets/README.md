@@ -7,8 +7,10 @@ sessions.
 - `logo-dark.svg`, `logo-light.svg`, `mark.svg` (and `mark.png`): the logo. The
   mark shows scattered fragments settling into compact rows.
 - `demo.gif`: recorded with [vhs](https://github.com/charmbracelet/vhs) from
-  `docs/demo.tape` by `task demo`. It shows how to enable live rewriting and
-  the stats from the synthetic `noisy-build` eval against the mock API.
+  `docs/demo.tape` by `task demo` (requires VHS, OpenCode V2 and Python 3).
+  The Claude Code proxy stats come from the scripted `noisy-build` eval. The
+  OpenCode stats come from an isolated CLI session whose local mock provider
+  verifies that the tool result was shortened before dispatch.
 - `hero.png` and `social-preview.png` (1280x640, for the repository's social
   preview setting).
 - `concept-rereading.png`, `concept-defrag.png`, `concept-frozen.png`, and

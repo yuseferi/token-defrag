@@ -67,7 +67,7 @@ tasks:
       - node scripts/render-assets.mjs
 
   demo:
-    desc: Record the live-mode GIF with VHS and a synthetic mock eval
+    desc: Record Claude Code and OpenCode live-mode stats (requires VHS, OpenCode V2 and Python 3)
     cmds:
       - task: build
       - |
@@ -78,4 +78,7 @@ tasks:
         export PATH="{{.ROOT_DIR}}/bin:$PATH"
         export TOKENDEFRAG_HOME="$demo/eval/runs/noisy-build/tokendefrag-1/home"
         tokendefrag stats | grep -Eq 'Live: [1-9][0-9]* requests sent condensed'
+        python3 scripts/demo-opencode.py "$demo/opencode" > "$demo/opencode.log"
+        tokendefrag stats | grep -Eq 'Live: [1-9][0-9]* requests condensed before dispatch'
+        export XDG_CONFIG_HOME="$demo/opencode/config"
         vhs docs/demo.tape

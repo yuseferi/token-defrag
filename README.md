@@ -82,9 +82,9 @@ measure realized OpenCode savings. Hosted long-session savings and task quality 
 [still unverified](docs/eval.md#real-agent-results).
 
 <div align="center">
-<img src="docs/assets/demo.gif" alt="How to enable live rewriting in Claude Code and see condensed requests in stats" width="760">
+<img src="docs/assets/demo.gif" alt="Claude Code and OpenCode live-mode setup and stats for condensed tool output" width="760">
 <br>
-<sub>Claude Code live-mode stats from the <a href="docs/eval.md#offline-results">synthetic noisy-build eval</a> with a mock model.</sub>
+<sub>Actual stats from the Claude Code proxy's <a href="docs/eval.md#offline-results">scripted noisy-build eval</a> and an OpenCode session against a local mock model.</sub>
 </div>
 
 ## The problem

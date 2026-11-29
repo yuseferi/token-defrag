@@ -1,5 +1,5 @@
 # Demo GIF for the README. Regenerate with `task demo` (needs vhs).
-# The home directory is populated by a synthetic paired eval against a mock API.
+# The isolated home contains synthetic measurements from both adapters.
 
 Output docs/assets/demo.gif
 
@@ -9,7 +9,7 @@ Set Shell "bash"
 Set FontSize 22
 Set FontFamily "Menlo"
 Set Width 1120
-Set Height 380
+Set Height 490
 Set Padding 28
 Set Margin 0
 Set WindowBar Colorful
@@ -23,14 +23,17 @@ Enter
 Sleep 500ms
 Show
 
-Type "# Start a Claude Code session with live rewriting:"
-Enter
-Type "# tokendefrag claude --live"
+Type "# Claude Code: tokendefrag claude --live"
 Enter
 Enter
-Sleep 700ms
-Type "# Example stats from a synthetic noisy build (mock model):"
+Type "# OpenCode V2: install the plugin, then enable live mode"
 Enter
-Type "tokendefrag stats | grep -E 'Live:|Approximate tokens'"
+Type "tokendefrag opencode install >/dev/null && tokendefrag live on >/dev/null"
+Enter
+Sleep 1s
+Enter
+Type "# Synthetic tool output, local mock models"
+Enter
+Type "tokendefrag stats | grep -E '^Claude Code|^OpenCode|Live:|tokens removed'"
 Enter
 Sleep 6s
