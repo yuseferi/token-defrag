@@ -143,8 +143,11 @@ TOKENDEFRAG_EVAL_API_KEY=sk-ant-... tokendefrag eval run --budget 5 --yes   # re
 Against the scripted mock, prompt tokens went from **50.6M to 31.7M**, with **14.7% lower simulated
 cost** and all 8 runs per variant passing. The smaller cost reduction reflects prompt-cache pricing:
 cached tokens are already cheaper, and rewriting old turns can require a cache rebuild.
-With real Claude Code and a local model, short tasks passed in both variants and **no request was
-rewritten**. See [the eval results and methodology](docs/eval.md#offline-results).
+With real Claude Code, the local-model run on short tasks and the hosted DeepSeek Flash run on
+all four tasks (including `long-session`) passed in both variants. **Neither run rewrote a
+request**, so neither demonstrates a saving or tests the quality of condensed context. The hosted
+suite used one percentage point of the displayed OpenCode Go rolling allowance and had no
+fallbacks, invalid rewrites, or recovery-write errors. See [the real-agent results](docs/eval.md#real-agent-results).
 
 ## How it works
 

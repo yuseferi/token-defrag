@@ -161,9 +161,30 @@ That run was first reported as a 96% saving, because the harness scored refused
 requests as cheap failed runs. That was a harness bug and is fixed: a run whose requests
 the model API refuses (429, 402, 401, 403) now stops the eval and is never scored.
 
-What to do next: use the cheapest capable model, `deepseek-v4.1-flash` ($0.15 per million
-input tokens, $0.003 cached, $0.60 output, 1M context), run one attempt per invocation, and
-check `https://opencode.ai/inference/go/v1/usage` between runs.
+### 2026-11-29: Claude Code on OpenCode Go with DeepSeek Flash
+
+TokenDefrag v0.3.1 ran all four synthetic tasks against `deepseek-v4.1-flash` through
+the Go gateway: one baseline and one live-mode attempt per task, using the default
+summary thresholds. This tests the Claude Code proxy, not the native OpenCode plugin.
+
+| Task | Baseline | Live mode | Requests (baseline / live) | Requests rewritten | Fallbacks |
+|---|---|---|---:|---:|---:|
+| `long-session` | Pass | Pass | 134 / 140 | 0 | 0 |
+| `quick-fix` | Pass | Pass | 5 / 5 | 0 | 0 |
+| `noisy-build` | Pass | Pass | 5 / 6 | 0 | 0 |
+| `json-report` | Pass | Pass | 7 / 6 | 0 | 0 |
+
+**No token or cost saving attributable to rewriting was observed.** The largest
+reported prompt on the live `long-session` run was 165,811 tokens, below the
+200,000-token warm summary threshold. On `noisy-build`, one proposed rewrite
+was skipped because the actual model had no price in the pinned table.
+`--simulate-as claude-sonnet-5-5` prices the comparison but does not supply the
+live planner with a price for DeepSeek. No ledger recorded `invalid_rewrite` or
+`recovery_write`. With no edits applied, these passes do not test summary quality.
+
+During the suite the Go usage endpoint's rolling counter moved from 0% to 1%
+(one percentage point). The weekly and monthly counters did not change at the
+displayed precision. These are allowance readings, not dollar charges.
 
 ## Local model mode
 
