@@ -85,7 +85,7 @@ test("the engine payload carries no binary data", () => {
   expect(out).toContain('"text":"ok"')
 })
 
-test("live mode rewrites fresh text, preserves attachments, and replays after reload", async () => {
+test.each(["text", "failed shell"])("live mode rewrites %s, preserves attachments, and replays after reload", async (shape) => {
   const home = mkdtempSync(join(tmpdir(), "tokendefrag-live-plugin-"))
   process.env.TOKENDEFRAG_HOME = home
   writeFileSync(join(home, "mode"), "live\n")
@@ -100,15 +100,18 @@ test("live mode rewrites fresh text, preserves attachments, and replays after re
   }
   const original = Array.from({ length: 3000 }, (_, i) => `synthetic build output with context ${i}`).join("\n")
   const metadata = { provider: { field: "kept" } }
-  const media = { type: "tool-result", id: "t2", name: "read", result: { type: "content", value: [{ type: "file", data: Buffer.from("image") }] } }
+  const status = { type: "text", text: "Exit code: 1", providerMetadata: metadata }
+  const log = { type: "text", text: original, providerMetadata: metadata }
+  const result = shape === "text" ? { type: "text", value: original } : { type: "content", value: [log, status] }
+  const media = { type: "tool-result", id: "t2", name: "shell", result: { type: "content", value: [log, status, { type: "file", data: Buffer.from("image") }] } }
   const messages = [
     { role: "user", content: [{ type: "text", text: "Run the build" }] },
     { role: "assistant", content: [
-      { type: "tool-call", id: "t1", name: "bash", input: {} },
-      { type: "tool-call", id: "t2", name: "read", input: {} },
+      { type: "tool-call", id: "t1", name: "shell", input: {} },
+      { type: "tool-call", id: "t2", name: "shell", input: {} },
     ] },
     { role: "tool", content: [
-      { type: "tool-result", id: "t1", name: "bash", providerMetadata: metadata, result: { type: "text", value: original } },
+      { type: "tool-result", id: "t1", name: "shell", providerMetadata: metadata, result },
       media,
     ] },
   ]
@@ -127,12 +130,19 @@ test("live mode rewrites fresh text, preserves attachments, and replays after re
   try {
     await hook!(event)
     const rewritten = event.messages[2].content[0]
-    expect(rewritten.result?.value).toContain("TokenDefrag")
-    expect((rewritten.result?.value as string).length).toBeLessThan(original.length)
+    const value = rewritten.result!.value
+    expect(rewritten.result?.type).toBe(result.type)
+    if (Array.isArray(value)) {
+      expect(value[0].providerMetadata).toBe(metadata)
+      expect(value[1]).toBe(status)
+    }
+    const body = typeof value === "string" ? value : value[0].text
+    expect(body).toContain("TokenDefrag")
+    expect(body.length).toBeLessThan(original.length)
     expect(rewritten.providerMetadata).toBe(metadata)
     expect(event.messages[2].content[1]).toBe(media)
     expect(event.messages[1]).toBe(messages[1])
-    expect(messages[2].content[0].result?.value).toBe(original)
+    expect(messages[2].content[0].result).toBe(result)
     const ledger = join(home, "stats", "ledger.jsonl")
     for (let i = 0; i < 100 && !existsSync(ledger); i++) await Bun.sleep(10)
     expect(readFileSync(ledger, "utf8")).toContain('"live":true')

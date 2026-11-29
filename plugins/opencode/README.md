@@ -2,7 +2,7 @@
 
 The OpenCode V2 plugin uses a local `tokendefrag engine --stdio` process.
 By default it measures what it could shorten. In experimental live mode it
-shortens eligible plain-text tool results before dispatch.
+shortens eligible plain-text tool results and failed shell logs before dispatch.
 
 ## Install
 
@@ -32,10 +32,10 @@ optional binary path:
 - Shadow sends a copy asynchronously. Live waits up to 250 ms for the local
   engine's reply and leaves the request unchanged if the engine is busy,
   unavailable, or cannot produce a valid edit.
-- Live only creates edits to fresh plain-text tool results. It preserves
-  messages, tool IDs, media, and provider metadata, and replays frozen edits
-  for matching results. Original trimmed output and frozen rewrites are
-  stored locally with owner-only permissions.
+- Live edits fresh plain-text results and the log part of a failed shell result,
+  keeping the exit status, media, tool IDs, and provider metadata intact. It replays
+  frozen edits for matching results. Original shortened logs and frozen rewrites
+  are stored locally with owner-only permissions.
 - `tokendefrag off` bypasses both modes. The mode file is rechecked at most
   once a second.
 
@@ -50,6 +50,6 @@ database.
 task test-plugin   # bun test against a freshly built binary
 ```
 
-It was also checked end to end against OpenCode 2.4.2 in an isolated
-configuration with a mock Anthropic-compatible provider, including a real tool
-call.
+`task demo` also runs an isolated OpenCode CLI session against a mock provider
+and checks that the outgoing failed shell log is shorter and still contains the
+buried diagnostic and exit status.

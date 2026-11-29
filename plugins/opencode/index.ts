@@ -4,7 +4,7 @@
 // request it sends a copy of the outgoing messages to the engine, which works
 // out what TokenDefrag would have condensed and records the numbers locally
 // (see `tokendefrag stats`). Shadow never waits for an answer. Opt-in live
-// mode waits briefly for text-only tool-result edits and otherwise leaves the
+// mode waits briefly for tool-result text edits and otherwise leaves the
 // request unchanged.
 //
 // Install with `tokendefrag opencode install`, or add this file's directory to
@@ -40,6 +40,15 @@ const liveTimeoutMs = 250
 // arrays, base64) and provider metadata never reach the engine.
 type Part = Record<string, unknown>
 
+// OpenCode wraps failed shell commands as two text parts. Only the log is
+// editable; the exit-status part and any metadata stay on the original shape.
+function failedShellParts(part: Part, result: Part | undefined) {
+  if (part.name !== "shell" || result?.type !== "content" || !Array.isArray(result.value) || result.value.length !== 2) return
+  const [log, status] = result.value
+  if (log?.type === "text" && typeof log.text === "string" &&
+      status?.type === "text" && typeof status.text === "string" && /^Exit code: [1-9]\d*$/.test(status.text)) return { log, status }
+}
+
 function textValue(value: unknown): unknown {
   if (typeof value === "string" || typeof value === "number" || typeof value === "boolean" || value === null) return value
   if (Array.isArray(value)) {
@@ -73,6 +82,8 @@ function part(raw: unknown): Part | undefined {
       return { type: p.type, id: p.id, name: p.name, input: textValue(p.input) }
     case "tool-result": {
       const result = p.result as Part | undefined
+      const failed = failedShellParts(p, result)
+      if (failed) return { type: p.type, id: p.id, name: p.name, result: { type: "text", value: failed.log.text } }
       return { type: p.type, id: p.id, name: p.name, result: result ? { type: result.type, value: textValue(result.value) } : undefined }
     }
     case "media":
@@ -109,13 +120,16 @@ function applyEdits(messages: unknown[], edits: unknown): unknown[] | undefined 
       if (part?.type !== "tool-result" || typeof part.id !== "string" || !ids.has(part.id)) return part
       const result = part.result as Part | undefined
       const replacement = remaining.get(part.id)
-      if (message.role !== "tool" || result?.type !== "text" || typeof result.value !== "string" || replacement === undefined) {
+      const failed = failedShellParts(part, result)
+      if (message.role !== "tool" || replacement === undefined || !result ||
+          (!failed && (result.type !== "text" || typeof result.value !== "string"))) {
         valid = false
         return part
       }
+      const value = failed ? [{ ...failed.log, text: replacement }, failed.status] : replacement
       remaining.delete(part.id)
       changed = true
-      return { ...part, result: { ...result, value: replacement } }
+      return { ...part, result: { ...result, value } }
     })
     return changed ? { ...message, content } : raw
   })

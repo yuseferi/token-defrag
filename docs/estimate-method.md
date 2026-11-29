@@ -85,17 +85,19 @@ price. Their calls are counted and excluded from all dollar totals.
 2. **Stale reads and repeated searches.** Superseded reads and identical repeated
    search inputs become short pointers to the retained newer result.
 3. **Large outputs.** Output over 4,000 approximate tokens keeps its head, tail,
-   and error lines with context. Fresh unseen output reduces a cache write;
+   and detected diagnostics with context, including file locations and stack
+   frames. Fresh unseen output reduces a cache write;
    historical output is batched at a new prompt.
 4. **JSON minify.** A fresh tool result that is entirely pretty-printed JSON is
    compacted with Go's `json.Compact`: key order, string escapes, and numbers are
    kept byte for byte; only whitespace between tokens goes. If the minified
    document is still larger than the large-output threshold, it stays
-   pretty-printed so rule 3 can keep its head, tail, and error lines.
+   pretty-printed so rule 3 can keep its head, tail, and detected diagnostics.
 5. **Terminal noise.** A fresh tool result loses ANSI escape sequences, keeps
-   only the final state of carriage-return redraws (progress bars), and runs of
+   only the final state of recognizable progress redraws, and runs of
    three or more identical lines become one line plus a
-   `[TokenDefrag: previous line repeated N more times]` marker.
+   `[TokenDefrag: previous line repeated N more times]` marker. In live mode,
+   the rewrite includes a path to the original even when only this rule fires.
 
 Rules 4 and 5 run before rule 3 and only on output the model has not seen yet,
 so they never invalidate a cached prefix. They need at least 50 approximate

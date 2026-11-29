@@ -552,7 +552,7 @@ func (p *Plan) addHistoryBatch(session *Session, cfg Config, request Request) {
 			if !ok || !textOnlyResult(block) || tokens(original) <= int64(cfg.LargeOutputTokens) {
 				continue
 			}
-			replacement := trimOutput(original, cfg, id)
+			replacement := trimOutput(original, cfg, id, trimDigest(original))
 			if tokens(replacement)*4 <= tokens(original)*3 {
 				candidates = append(candidates, candidate{mi, bi, replacement, LargeOutputs, id, original})
 				savings += tokens(original) - tokens(replacement)
@@ -570,7 +570,7 @@ func (p *Plan) addHistoryBatch(session *Session, cfg Config, request Request) {
 	for _, item := range candidates {
 		var recoveryPath string
 		if item.rule == LargeOutputs {
-			recoveryPath = p.recover(cfg, item.original, item.original)
+			recoveryPath = p.recover(cfg, trimDigest(item.original), item.original)
 		}
 		parts := []part{{Rule: item.rule, Tokens: tokens(item.original) - tokens(item.text)}}
 		p.replaceParts(session, item.mi, item.bi, item.original, item.text, parts, false, recoveryPath)
@@ -615,20 +615,34 @@ func (p *Plan) considerTrim(session *Session, mi, bi int, fresh bool, cfg Config
 		return
 	}
 	replacement, parts := original, []part(nil)
-	var recoveryPath string
 	if fresh && cfg.LosslessMinTokens > 0 {
 		replacement, parts = losslessRewrite(original, cfg.LosslessMinTokens, int64(cfg.LargeOutputTokens))
 	}
-	if tokens(replacement) > int64(cfg.LargeOutputTokens) {
-		trimmed := trimOutput(replacement, cfg, id)
-		if tokens(trimmed)*4 <= tokens(replacement)*3 {
-			recoveryPath = p.recover(cfg, replacement, original)
-			parts = append(parts, part{Rule: LargeOutputs, Tokens: tokens(replacement) - tokens(trimmed)})
+	replacementTokens := tokens(replacement)
+	var recoveryPath string
+	if replacementTokens > int64(cfg.LargeOutputTokens) {
+		digest := trimDigest(original)
+		trimmed := trimOutput(replacement, cfg, id, digest)
+		if trimmedTokens := tokens(trimmed); trimmedTokens*4 <= replacementTokens*3 {
+			recoveryPath = p.recover(cfg, digest, original)
+			parts = append(parts, part{Rule: LargeOutputs, Tokens: replacementTokens - trimmedTokens})
 			replacement = trimmed
 		}
 	}
 	if len(parts) == 0 {
 		return
+	}
+	// Normalization can hide details such as terminal hyperlink targets even
+	// when the result is small enough to avoid a large-output trim.
+	if len(parts) == 1 && parts[0].Rule == NoiseStrip {
+		digest := trimDigest(original)
+		withNote := replacement + "\n" + outputRecoveryNote(cfg, id, digest)
+		parts[0].Tokens -= tokens(withNote) - replacementTokens
+		if parts[0].Tokens < cfg.LosslessMinTokens {
+			return
+		}
+		recoveryPath = p.recover(cfg, digest, original)
+		replacement = withNote
 	}
 	p.replaceParts(session, mi, bi, original, replacement, parts, fresh, recoveryPath)
 }
@@ -763,13 +777,13 @@ func withoutThinking(message transcript.Message) transcript.Message {
 	return message
 }
 
-// recover records the original of a trim, named by the digest of the text the
-// trim was computed from, which is the name its stub points at.
-func (p *Plan) recover(cfg Config, trimmedFrom, original string) string {
+// recover names the file by the original bytes, so two originals that
+// normalize to the same text still have separate recovery pointers.
+func (p *Plan) recover(cfg Config, digest, original string) string {
 	if !cfg.CollectRecovery {
 		return ""
 	}
-	path := "condensed/" + trimDigest(trimmedFrom) + ".txt"
+	path := "condensed/" + digest + ".txt"
 	p.Recovery = append(p.Recovery, RecoveryFile{Path: path, Data: []byte(original)})
 	return path
 }
@@ -790,7 +804,7 @@ func trimDigest(text string) string {
 	return hex.EncodeToString(digest[:])[:16]
 }
 
-func trimOutput(original string, cfg Config, id string) string {
+func trimOutput(original string, cfg Config, id, digest string) string {
 	lines := strings.Split(original, "\n")
 	keep := make(map[int]bool)
 	for i := 0; i < len(lines) && i < cfg.HeadLines; i++ {
@@ -800,7 +814,7 @@ func trimOutput(original string, cfg Config, id string) string {
 		keep[i] = true
 	}
 	for i, line := range lines {
-		if errorLine(line) {
+		if diagnosticLine(line) {
 			for j := max(0, i-cfg.ErrorContext); j <= min(len(lines)-1, i+cfg.ErrorContext); j++ {
 				keep[j] = true
 			}
@@ -823,8 +837,23 @@ func trimOutput(original string, cfg Config, id string) string {
 	if previous+1 < len(lines) {
 		out = append(out, fmt.Sprintf("… [TokenDefrag: lines %d-%d omitted] …", previous+2, len(lines)))
 	}
-	out = append(out, fmt.Sprintf("[TokenDefrag: kept head, tail, and every error line from %d lines. Full output in live mode: %s/condensed/%s.txt (tool result %s).]", len(lines), cfg.recoveryDir(), trimDigest(original), id))
+	out = append(out, fmt.Sprintf("[TokenDefrag: kept head, tail, and detected diagnostics from %d lines.]", len(lines)), outputRecoveryNote(cfg, id, digest))
 	return strings.Join(out, "\n")
+}
+
+func outputRecoveryNote(cfg Config, id, digest string) string {
+	return fmt.Sprintf("[TokenDefrag: full output in live mode: %s/condensed/%s.txt (tool result %s).]", cfg.recoveryDir(), digest, id)
+}
+
+var sourceLocation = regexp.MustCompile(`(?:^|[\s("'])(?:[A-Za-z]:)?[\w./\\-]+\.[\w+-]+:[0-9]+(?::[0-9]+)?(?:\W|$)`)
+
+func diagnosticLine(line string) bool {
+	if errorLine(line) || (strings.ContainsRune(line, ':') && sourceLocation.MatchString(line)) {
+		return true
+	}
+	trimmed := strings.TrimLeft(line, " \t")
+	return strings.HasPrefix(trimmed, "Caused by:") || strings.HasPrefix(trimmed, "Suppressed:") ||
+		(len(trimmed) < len(line) && (strings.HasPrefix(trimmed, "at ") || strings.HasPrefix(trimmed, `File "`)))
 }
 
 var errorPattern = regexp.MustCompile(`(?i)(?:\berrors?\b|\bexception\b|\btraceback\b|\bfail(?:ed|ure|ing|s)?\b|\bfatal\b|\bpanic(?:ked)?\b|\bassert(?:ion)?\b|\bdenied\b|\bcannot\b|\bunable\b|not found|✗|✘|❌)`)

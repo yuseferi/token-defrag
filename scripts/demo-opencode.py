@@ -9,6 +9,9 @@ import sys
 from threading import Thread
 
 
+DIAGNOSTIC = 'settings.env:2 ROUTE_BACKUP expected quartz (reference TD-4821)'
+
+
 class MockModel(BaseHTTPRequestHandler):
     def log_message(self, *_):
         pass
@@ -20,10 +23,15 @@ class MockModel(BaseHTTPRequestHandler):
         reason = 'stop'
         delta = {'content': 'Synthetic build'}
         if results:
-            self.server.condensed |= 'TokenDefrag:' in json.dumps(results[-1])
-            delta = {'content': 'Build complete.'}
+            result = json.dumps(results[-1])
+            self.server.condensed |= ('TokenDefrag:' in result and DIAGNOSTIC in result
+                                      and 'Exit code: 1' in result and len(result.encode()) < 20_000)
+            delta = {'content': 'Build failed: the backup route should be quartz.'}
         elif 'shell' in tools:
-            command = "awk 'BEGIN {for(i=1;i<=450;i++) print \"synthetic build log with useful diagnostic context for module processing line\",i}'"
+            command = ("awk 'BEGIN {for(i=1;i<=450;i++) {"
+                       'print "synthetic build log with useful diagnostic context for module processing line",i; '
+                       f'if(i==225) print "{DIAGNOSTIC}"'
+                       "}}'; exit 1")
             delta = {'tool_calls': [{'index': 0, 'id': 'demo_shell', 'type': 'function',
                                      'function': {'name': 'shell', 'arguments': json.dumps({'command': command})}}]}
             reason = 'tool_calls'
@@ -65,7 +73,7 @@ def run(root):
         finally:
             server.shutdown()
         if not server.condensed:
-            raise SystemExit('OpenCode did not send a condensed result to the mock model')
+            raise SystemExit('OpenCode did not send a condensed failure log with its diagnostic and exit status')
 
 
 if __name__ == '__main__':

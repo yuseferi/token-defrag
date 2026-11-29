@@ -14,16 +14,18 @@ import (
 // lines, runs of identical lines, and JSON indentation.
 
 var (
-	ansiCSI = regexp.MustCompile(`\x1b\[[0-?]*[ -/]*[@-~]`)
-	ansiOSC = regexp.MustCompile(`\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)`)
-	ansiESC = regexp.MustCompile(`\x1b[@-Z\\-_]`)
+	ansiCSI         = regexp.MustCompile(`\x1b\[[0-?]*[ -/]*[@-~]`)
+	ansiOSC         = regexp.MustCompile(`\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)`)
+	ansiESC         = regexp.MustCompile(`\x1b[@-Z\\-_]`)
+	progressPercent = regexp.MustCompile(`^(.*?)([0-9]{1,3})%([ \t]*\]?[ \t]*)$`)
+	progressLabel   = regexp.MustCompile(`(?i)^(download(?:ing)?|upload(?:ing)?|fetch(?:ing)?|progress)\b`)
 )
 
 // minRepeatRun is the shortest run of identical lines that gets collapsed.
 const minRepeatRun = 3
 
 // stripNoise removes terminal escape codes, keeps only the final state of
-// carriage-return redraws, and collapses runs of identical lines while
+// recognizable progress redraws, and collapses runs of identical lines while
 // recording how many were removed.
 func stripNoise(text string) string {
 	if strings.ContainsRune(text, '\x1b') {
@@ -34,15 +36,9 @@ func stripNoise(text string) string {
 	lines := strings.Split(text, "\n")
 	out := make([]string, 0, len(lines))
 	for i := 0; i < len(lines); {
-		line := lines[i]
-		if strings.ContainsRune(line, '\r') {
-			line = strings.TrimSuffix(line, "\r")
-			if index := strings.LastIndexByte(line, '\r'); index >= 0 {
-				line = line[index+1:]
-			}
-		}
+		line := normalizeLogLine(lines[i])
 		run := 1
-		for i+run < len(lines) && sameLine(lines[i+run], line) {
+		for i+run < len(lines) && normalizeLogLine(lines[i+run]) == line {
 			run++
 		}
 		out = append(out, line)
@@ -61,14 +57,29 @@ func stripNoise(text string) string {
 	return strings.Join(out, "\n")
 }
 
-func sameLine(raw, normalized string) bool {
-	if strings.ContainsRune(raw, '\r') {
-		raw = strings.TrimSuffix(raw, "\r")
-		if index := strings.LastIndexByte(raw, '\r'); index >= 0 {
-			raw = raw[index+1:]
+func normalizeLogLine(raw string) string {
+	line := strings.TrimSuffix(raw, "\r")
+	last := strings.LastIndexByte(line, '\r')
+	if last < 0 {
+		return line
+	}
+	final := line[last+1:]
+	match := progressPercent.FindStringSubmatch(final)
+	if match == nil || diagnosticLine(final) {
+		return line
+	}
+	label := strings.TrimRight(match[1], " \t")
+	if !progressLabel.MatchString(strings.TrimLeft(label, " \t")) && !(strings.HasSuffix(label, "[") && strings.Contains(match[3], "]")) {
+		return line
+	}
+	for frame := range strings.SplitSeq(strings.TrimPrefix(line[:last], "\r"), "\r") {
+		previous := progressPercent.FindStringSubmatch(frame)
+		if previous == nil || strings.TrimRight(previous[1], " \t") != label ||
+			previous[3] != match[3] || diagnosticLine(frame) {
+			return line
 		}
 	}
-	return raw == normalized
+	return final
 }
 
 // minifyJSON compacts a tool result that is entirely pretty-printed JSON.

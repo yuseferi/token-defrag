@@ -63,9 +63,10 @@ tokendefrag live on
 tokendefrag stats --since 1d
 ```
 
-Live mode is experimental. It edits fresh plain-text tool results and replays those edits on later
-requests. It leaves conversation turns, reasoning, and attachments alone. `stats` counts applied
-rewrites and approximate tokens removed; the plugin does not see the provider's usage after dispatch.
+Live mode is experimental. It shortens fresh plain-text results and failed shell logs, preserving
+the exit status, and replays those edits on later requests. It leaves conversation turns, reasoning,
+and attachments alone. `stats` counts applied rewrites and approximate tokens removed; the plugin
+does not see the provider's usage after dispatch.
 
 Use `tokendefrag estimate --agent opencode --since 7d` to compare recorded input and cache costs
 across similar sessions. Use `tokendefrag live off` to restore the shadow default.
@@ -170,7 +171,7 @@ thin adapter:
 | How TokenDefrag sees requests | A loopback proxy via `ANTHROPIC_BASE_URL`, started by `tokendefrag claude` | A plugin on OpenCode's `context` hook |
 | Providers | Anthropic API, Pro/Max logins, an existing gateway | Every OpenCode provider, including Bedrock, which a proxy cannot rewrite |
 | Shadow mode | Byte-for-byte forwarding; usage read from the response | The plugin hands a copy to the engine and never waits |
-| Live mode | Shortens tool results and older turns | Shortens fresh plain-text tool results and replays frozen edits |
+| Live mode | Shortens tool results and older turns | Shortens fresh plain-text results and failed shell logs; replays frozen edits |
 | Offline estimate | `~/.claude/projects` transcripts | OpenCode's local database |
 
 The rules:

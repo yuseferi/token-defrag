@@ -23,6 +23,41 @@ func TestStripNoiseKeepsFinalRedraw(t *testing.T) {
 	}
 }
 
+func TestStripNoisePreservesUnrecognizedRedraws(t *testing.T) {
+	in := "diagnostic reference 9341\rreplacement\n" +
+		"settings.env:2 actual state 10%\rsettings.env:2 actual state 50%\n" +
+		"fetching module [  0%]\rfetching module [ 25%]\rfetching module [100%]"
+	want := "diagnostic reference 9341\rreplacement\n" +
+		"settings.env:2 actual state 10%\rsettings.env:2 actual state 50%\nfetching module [100%]"
+	if got := stripNoise(in); got != want {
+		t.Fatalf("got %q, want %q", got, want)
+	}
+}
+
+func TestNoiseOnlyRewriteKeepsOriginal(t *testing.T) {
+	cfg := DefaultConfig()
+	cfg.CollectRecovery = true
+	// Both originals normalize to the same visible text. Their recovery files
+	// must remain distinct so either tool result can be read back verbatim.
+	var paths []string
+	for _, color := range []string{"\x1b[31m", "\x1b[32m"} {
+		original := strings.Repeat(color+"waiting for compilation\x1b[0m\n", 800)
+		messages := []transcript.Message{textMessage("user", "build"), callMessage("b1", "shell", ""), resultMessage("b1", original)}
+		plan := Apply(&Session{}, messages, 10000, cfg)
+		if len(plan.Recovery) != 1 || string(plan.Recovery[0].Data) != original || len(plan.Changes) != 1 || plan.Changes[0].Rule != NoiseStrip {
+			t.Fatal("expected a normalization-only rewrite with the original in recovery")
+		}
+		text, _ := resultText(plan.Messages[2].Content[0])
+		if !strings.Contains(text, plan.Recovery[0].Path) || plan.TotalSaved() != tokens(original)-tokens(text) {
+			t.Fatalf("bad recovery pointer or token count: %q", text)
+		}
+		paths = append(paths, plan.Recovery[0].Path)
+	}
+	if paths[0] == paths[1] {
+		t.Fatal("different originals use the same recovery path")
+	}
+}
+
 func TestStripNoiseCollapsesRunsAndKeepsCount(t *testing.T) {
 	in := "start\n" + strings.Repeat("warning: retrying\n", 5) + "a\na\nend"
 	want := "start\nwarning: retrying\n[TokenDefrag: previous line repeated 4 more times]\na\na\nend"
