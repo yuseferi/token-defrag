@@ -32,7 +32,7 @@ func runEval(args []string, stdout, stderr io.Writer) error {
 	claude := flags.String("claude", "claude", "Claude Code executable")
 	upstream := flags.String("upstream", proxy.DefaultUpstream, "model API base URL")
 	yes := flags.Bool("yes", false, "confirm that a real run spends API credit")
-	simulate := flags.String("simulate-as", "", "price requests as this model with simulated prompt caching (local backends, flat-rate plans)")
+	simulate := flags.String("simulate-as", "", "use this model's prices for planning and simulated cost (local backends, flat-rate plans)")
 	threshold := flags.Int64("threshold", 0, "context size that triggers an old-turn summary (default 200000)")
 	if err := flags.Parse(args[1:]); err != nil {
 		return err
@@ -74,8 +74,8 @@ func runEval(args []string, stdout, stderr io.Writer) error {
 		}
 	} else if *simulate != "" {
 		// A local backend (for example Ollama) or a flat-rate plan (for
-		// example OpenCode Go) is priced by simulation. A gateway token, if
-		// any, comes from TOKENDEFRAG_EVAL_AUTH_TOKEN and is sent as a bearer.
+		// example OpenCode Go) uses simulated pricing for planning and reporting.
+		// A gateway token comes from TOKENDEFRAG_EVAL_AUTH_TOKEN.
 		options.Upstream, options.SimulateAs = *upstream, *simulate
 		options.Agent = eval.ClaudeAgent{Binary: *claude, APIKey: "local", AuthToken: os.Getenv("TOKENDEFRAG_EVAL_AUTH_TOKEN"), Model: *model}
 	} else {

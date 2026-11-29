@@ -178,8 +178,8 @@ summary thresholds. This tests the Claude Code proxy, not the native OpenCode pl
 reported prompt on the live `long-session` run was 165,811 tokens, below the
 200,000-token warm summary threshold. On `noisy-build`, one proposed rewrite
 was skipped because the actual model had no price in the pinned table.
-`--simulate-as claude-sonnet-5-5` prices the comparison but does not supply the
-live planner with a price for DeepSeek. No ledger recorded `invalid_rewrite` or
+In v0.3.1, `--simulate-as claude-sonnet-5-5` priced the comparison but did not
+supply the live planner with a price for DeepSeek. No ledger recorded `invalid_rewrite` or
 `recovery_write`. With no edits applied, these passes do not test summary quality.
 
 During the suite the Go usage endpoint's rolling counter moved from 0% to 1%
@@ -188,7 +188,12 @@ displayed precision. These are allowance readings, not dollar charges.
 
 ## Local model mode
 
-`--simulate-as MODEL` runs real Claude Code against any Anthropic-compatible
+`--simulate-as MODEL` uses the named price table entry both for rewrite planning
+and for the simulated cost comparison. The wire request still names the actual
+upstream model, and simulation does not change the normal live proxy or prices
+used to guard real spend. An unknown simulation price is rejected before the run.
+
+The flag runs real Claude Code against any Anthropic-compatible
 backend that bills nothing, such as Ollama. Pass or fail is real: a real model
 does the work. Cost is simulated: every request actually sent upstream is
 priced at `MODEL`'s list prices as if prompt caching applied (tools, system, and

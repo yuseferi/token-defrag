@@ -77,8 +77,8 @@ func WriteMarkdown(w io.Writer, results Results, mock bool) error {
 		p("reports usage the way prompt caching would, so this checks the harness and the live")
 		p("rewriting path. It says nothing about model quality; only a run against a real model does.")
 	} else if results.Simulated != "" {
-		p("Real %s runs against a local model (`%s`). Each variant ran %d time(s) per task, alternating.", results.Agent, results.Model, results.Attempts)
-		p("The local model bills nothing, so cost is **simulated**: every request actually sent is priced")
+		p("Real %s runs against `%s`. Each variant was scheduled for %d attempt(s) per task.", results.Agent, results.Model, results.Attempts)
+		p("Cost is **simulated**, not the upstream bill: every request actually sent is priced")
 		p("at `%s` list prices with Anthropic-style prompt caching (the prefix shared with the previous", results.Simulated)
 		p("request is a cache read). Pass rates are real; dollar figures show the relative difference.")
 	} else {
