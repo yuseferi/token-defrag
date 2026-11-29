@@ -186,6 +186,36 @@ During the suite the Go usage endpoint's rolling counter moved from 0% to 1%
 (one percentage point). The weekly and monthly counters did not change at the
 displayed precision. These are allowance readings, not dollar charges.
 
+### 2026-11-29: Tuned 64k long-session pair
+
+We repeated only `long-session` with `--threshold 64000 --attempts 1` and the
+simulated-planner pricing fix from [PR #13](https://github.com/yuseferi/token-defrag/pull/13).
+Claude Code used `deepseek-v4.1-flash` through OpenCode Go; `--simulate-as claude-sonnet-5-5`
+provided the planning and reporting prices. This was a tuned run, separate from the default-settings suite.
+
+| Result | Baseline | Live mode |
+|---|---:|---:|
+| Task check | Pass | Pass |
+| Correct module-owner pairs in `SUMMARY.md` | 108/108 | 108/108 |
+| Correct pairs from the first file group | 12/12 | 12/12 |
+| Requests | 152 | 146 |
+| Cumulative prompt tokens | 13,822,343 | 13,882,979 |
+| Output tokens | 95,986 | 50,215 |
+| Simulated cost | $3.8615 | $3.2782 |
+
+**Zero rewrites or summaries were sent.** The live ledger recorded two
+`invalid_rewrite` errors: local validation rejected the proposed edits, so the proxy
+sent the originals. It also recorded one summary deferral at the cache break-even
+check, no unpriced-model skips, no recovery-write errors, and no upstream fallbacks.
+The ledger does not identify the specific validation check that failed.
+
+Live mode used 0.4% more prompt tokens in this pair. Its 15.1% lower simulated
+cost cannot be credited to TokenDefrag: the agent took different numbers of turns
+and generated different amounts of output without receiving condensed context.
+Both final files were correct, but neither tested recall after a summary. The Go
+allowance readings moved from 1% to 3% rolling and 40% to 41% weekly; monthly
+stayed at 20% at the displayed precision.
+
 ## Local model mode
 
 `--simulate-as MODEL` uses the named price table entry both for rewrite planning

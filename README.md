@@ -141,7 +141,10 @@ With real Claude Code, the local-model run on short tasks and the hosted DeepSee
 all four tasks (including `long-session`) passed in both variants. **Neither run rewrote a
 request**, so neither demonstrates a saving or tests the quality of condensed context. The hosted
 suite used one percentage point of the displayed OpenCode Go rolling allowance and had no
-fallbacks, invalid rewrites, or recovery-write errors. See [the real-agent results](docs/eval.md#real-agent-results).
+fallbacks, invalid rewrites, or recovery-write errors. In a separate
+[64k-threshold long-session pair](docs/eval.md#2026-11-29-tuned-64k-long-session-pair), both variants
+identified all 108 module owners. Local validation rejected two proposed rewrites and no summary
+was sent, so the lower simulated cost in that run is not evidence of savings.
 
 ## How it works
 
