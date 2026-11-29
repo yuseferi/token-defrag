@@ -232,8 +232,9 @@ Claude Code and OpenCode sessions. `tokendefrag live on` enables both.
 ### OpenCode plugin
 
 The `context` hook requests edits over stdio and applies them as a batch to
-plain-text tool results. The engine only creates edits to fresh results, so it
-does not introduce old-turn summaries or edits to an already-cached prefix.
+plain-text tool results or the log part of a failed shell result. The exit
+status stays in its own part. The engine only creates edits to fresh results,
+so it does not introduce old-turn summaries or edits to an already-cached prefix.
 The plugin verifies tool IDs and shape and acknowledges applied edits before
 the engine freezes them for replay. An unavailable engine, a missing recovery
 file, or an invalid or late reply leaves the request unchanged. This hook

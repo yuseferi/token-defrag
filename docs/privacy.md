@@ -57,8 +57,8 @@ gateway stays the upstream.
 writes a copy of the outgoing messages to the child's standard input. Binary
 media and provider metadata are omitted. In shadow mode the copy stays in
 memory and the request is unchanged. In live mode the engine may shorten
-plain-text tool results; trimmed originals and frozen replacements are stored
-locally as described below.
+plain-text tool results and failed shell logs. Shortened originals and frozen
+replacements are stored locally as described below.
 `tokendefrag opencode uninstall` removes the file.
 
 ## What TokenDefrag writes

@@ -28,8 +28,8 @@ func TestSyntheticFixtureGolden(t *testing.T) {
 	if math.Abs(result.Summary.Before.Total()-.175) > 1e-12 {
 		t.Fatalf("baseline = %.12f, want .175", result.Summary.Before.Total())
 	}
-	if math.Abs(result.Summary.SavingsUSD-.0230204) > 1e-9 {
-		t.Fatalf("saving = %.12f, want .0230204", result.Summary.SavingsUSD)
+	if math.Abs(result.Summary.SavingsUSD-.0229944) > 1e-9 {
+		t.Fatalf("saving = %.12f, want .0229944", result.Summary.SavingsUSD)
 	}
 	if result.Rules[rules.LargeOutputs].Firings != 1 {
 		t.Fatalf("expected one large output trim: %#v", result.Rules)

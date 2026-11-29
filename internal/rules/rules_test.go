@@ -422,16 +422,25 @@ func TestPruneOnlyAtPromptKeepsRecentAndPairs(t *testing.T) {
 	}
 }
 
-func TestTrimKeepsErrorsHeadAndTail(t *testing.T) {
+func TestTrimKeepsDiagnosticsHeadAndTail(t *testing.T) {
 	var lines []string
 	for i := 0; i < 500; i++ {
 		lines = append(lines, "routine compiler information")
 	}
-	lines[200] = "ERROR: synthetic fixture failed"
+	lines[0], lines[499] = "build started", "build finished"
+	lines[120] = "ERROR: synthetic fixture failed"
+	lines[180] = "[verify] settings.env:2 ROUTE_BACKUP expected quartz (reference LT-3857)"
+	lines[240] = "./settings.go:21:13: undefined: BackupRoute"
+	lines[300] = "Error: configuration invalid"
+	for i := 1; i <= 6; i++ {
+		lines[300+i] = fmt.Sprintf("    at frame%d (native)", i)
+	}
 	output := strings.Join(lines, "\n")
-	trimmed := trimOutput(output, DefaultConfig(), "tool1")
-	if !strings.Contains(trimmed, lines[0]) || !strings.Contains(trimmed, lines[200]) || !strings.Contains(trimmed, lines[499]) {
-		t.Fatal("required lines missing")
+	trimmed := trimOutput(output, DefaultConfig(), "tool1", trimDigest(output))
+	for _, required := range append([]string{lines[0], lines[120], lines[180], lines[240], lines[499]}, lines[300:307]...) {
+		if !strings.Contains(trimmed, required) {
+			t.Errorf("missing %q", required)
+		}
 	}
 	if Tokens(trimmed) >= Tokens(output) {
 		t.Fatal("trim did not shrink output")
