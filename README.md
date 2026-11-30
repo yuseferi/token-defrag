@@ -12,7 +12,7 @@ TokenDefrag shortens noisy tool output, keeps diagnostics, and can summarize old
 [![Release](https://img.shields.io/github/v/release/yuseferi/token-defrag?color=69e5bd)](https://github.com/yuseferi/token-defrag/releases)
 [![Go version](https://img.shields.io/github/go-mod/go-version/yuseferi/token-defrag)](go.mod)
 [![License: MIT](https://img.shields.io/badge/license-MIT-69e5bd)](LICENSE)
-[![Claude Code live mode](https://img.shields.io/badge/Claude_Code-live_beta-6bb5ff)](#save-tokens-in-claude-code)
+[![Claude Code live mode](https://img.shields.io/badge/Claude_Code-live_mode-6bb5ff)](#save-tokens-in-claude-code)
 
 **Claude Code:** summaries and tool-output rewrites · **OpenCode:** tool-output rewrites · opt-in live mode · no telemetry
 
@@ -66,7 +66,7 @@ tokendefrag live on
 tokendefrag stats --since 1d
 ```
 
-Live mode is experimental. It shortens fresh plain-text results and failed shell logs, preserving
+Live mode shortens fresh plain-text results and failed shell logs, preserving
 the exit status, and replays those edits on later requests. It leaves conversation turns, reasoning,
 and attachments alone. `stats` counts applied rewrites and approximate tokens removed; the plugin
 does not see the provider's usage after dispatch.
@@ -228,7 +228,7 @@ provider-reported usage for each run. The full method is in
 | Shows where your spend went | Yes | No | Yes |
 | Models cache-aware savings | Yes | No | No |
 | Measures live without changing requests | Yes, shadow mode | No | No |
-| Rewrites live requests to reduce tokens | Experimental, opt-in in both clients | Shrinks shell output before it reaches the agent | No |
+| Rewrites live requests to reduce tokens | Opt-in in both clients | Shrinks shell output before it reaches the agent | No |
 | Reproducible, free benchmark | Synthetic corpus and mock eval | No | n/a |
 
 ## Private by design
@@ -255,7 +255,7 @@ or `task build` from the checkout.
 |---|---|
 | `tokendefrag estimate` | Replay past sessions offline and estimate the saving |
 | `tokendefrag claude [--live\|--shadow] [args...]` | Run Claude Code through the local proxy (shadow unless live is on); the exit code passes through |
-| `tokendefrag live on \| off` | Enable experimental rewriting for Claude Code and the OpenCode plugin, or return to shadow |
+| `tokendefrag live on \| off` | Enable rewriting for Claude Code and the OpenCode plugin, or return to shadow |
 | `tokendefrag opencode install \| uninstall` | Add, update, or remove the OpenCode V2 plugin |
 | `tokendefrag stats [--since 7d] [--json]` | Shadow estimates and live rewrite counts, usage-based costs, and estimated savings |
 | `tokendefrag off` / `on` | Bypass TokenDefrag immediately, or resume shadow mode |
@@ -287,8 +287,8 @@ All amounts are API-equivalent list prices in USD, not invoices or subscription 
 | **1** | Shadow mode: Claude Code proxy, OpenCode plugin, `stats` | **Done** |
 | **1b** | OpenCode `compaction` hook: supply the extractive summary and skip the summarization model call | Next |
 | **2a** | `eval`: paired cost and pass-rate runs with Claude Code, live rewriting inside the eval sandbox, recovery files, fallback to the original | **Built**; real-model results pending |
-| **2b** | Live rewriting for Claude Code (`tokendefrag live on`): saved state, fallback, measured stats | **Built, experimental**; real-model validation pending |
-| **2c** | Live tool-output rewriting in the OpenCode plugin | **Built, experimental**; OpenCode paired eval planned |
+| **2b** | Live rewriting for Claude Code (`tokendefrag live on`): saved state, fallback, measured stats | **Built**; real-model validation pending |
+| **2c** | Live tool-output rewriting in the OpenCode plugin | **Built**; OpenCode paired eval planned |
 
 `estimate` and the OpenCode plugin add no network hop; `tokendefrag claude` adds one local hop
 on `127.0.0.1`. The architecture is in [docs/design.md](docs/design.md).
