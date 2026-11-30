@@ -1,7 +1,7 @@
 # TokenDefrag plugin for OpenCode
 
 The OpenCode V2 plugin uses a local `tokendefrag engine --stdio` process.
-By default it measures what it could shorten. In experimental live mode it
+By default it measures what it could shorten. In live mode it
 shortens eligible plain-text tool results and failed shell logs before dispatch.
 
 ## Install
