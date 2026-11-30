@@ -2,6 +2,7 @@ package rules
 
 import (
 	"encoding/json"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -160,6 +161,32 @@ func TestShadowPlansKeepThinkingForAccounting(t *testing.T) {
 	plan := ApplyRequest(&Session{FloorTokens: 10000}, pruneRequest(thinkingConversation(), 260000, nil), DefaultConfig())
 	if !plan.NewPrune || countThinking(plan.Messages) == 0 {
 		t.Fatal("without StripThinking the estimate keeps the kept turns as they are")
+	}
+}
+
+func TestPruneOmitsThinkingOnlyMessagesFromKeptTurns(t *testing.T) {
+	messages := thinkingConversation()
+	thinkOnly := func(kind string) transcript.Message {
+		return transcript.Message{Role: "assistant", Content: []transcript.Block{{"type": kind}}}
+	}
+	index := len(messages) - 1
+	messages = append(slices.Clone(messages[:index]), thinkOnly("thinking"), thinkOnly("redacted_thinking"), messages[index])
+	if err := Validate(messages); err != nil {
+		t.Fatalf("fixture is invalid: %v", err)
+	}
+	session := &Session{FloorTokens: 10000}
+	request := pruneRequest(messages, 260000, func(r *Request) { r.StripThinking = true })
+	plan := ApplyRequest(session, request, DefaultConfig())
+	if !plan.NewPrune || plan.Prune.Boundary >= index {
+		t.Fatal("fixture must summarize history and keep the turns with thinking-only messages")
+	}
+	if err := Validate(plan.Messages); err != nil {
+		t.Fatalf("summary left an invalid message: %v", err)
+	}
+	request.ContextTokens = 130000
+	replay := ApplyRequest(session, request, DefaultConfig())
+	if replay.NewPrune || encode(t, replay.Messages) != encode(t, plan.Messages) {
+		t.Fatal("frozen rewrite did not replay identically")
 	}
 }
 
