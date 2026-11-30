@@ -5,12 +5,11 @@
 **Send less repeated context from Claude Code and OpenCode.**<br>
 TokenDefrag shortens noisy tool output, keeps diagnostics, and can summarize older turns in Claude Code.
 
-**Up to 26% estimated saving on long sessions** · **28.4% fewer prompt tokens** in a hosted OpenCode test ·
-**42.8%** on the synthetic benchmark. [Results by source](#results)
+**Up to 26% estimated saving on long sessions** (the author's own 30 days) · **28.4% fewer prompt tokens** in a hosted
+OpenCode test · **42.8%** on the synthetic benchmark. [Results by source](#results)
 
 [![CI](https://github.com/yuseferi/token-defrag/actions/workflows/ci.yml/badge.svg)](https://github.com/yuseferi/token-defrag/actions/workflows/ci.yml)
 [![Release](https://img.shields.io/github/v/release/yuseferi/token-defrag?color=69e5bd)](https://github.com/yuseferi/token-defrag/releases)
-[![Go version](https://img.shields.io/github/go-mod/go-version/yuseferi/token-defrag)](go.mod)
 [![License: MIT](https://img.shields.io/badge/license-MIT-69e5bd)](LICENSE)
 [![Claude Code live mode](https://img.shields.io/badge/Claude_Code-live_mode-6bb5ff)](#save-tokens-in-claude-code)
 
@@ -106,7 +105,7 @@ users. Dollar figures are API-equivalent estimates, not invoices.
 
 In one [hosted OpenCode noisy-build test](docs/eval.md#2026-11-29-native-opencode-noisy-build-on-opencode-go),
 TokenDefrag cut the failed log from **38.0 KB to 12.7 KB**, with **28.4% fewer prompt tokens**
-and **27.0% less Go allowance** over the whole task. Both runs found the buried diagnostic and
+and **27.0% less of the OpenCode Go plan allowance** over the whole task. Both runs found the buried diagnostic and
 fixed the build; live mode ran one extra verification build. It is one task and one pair of runs.
 A hosted Claude Code long-session pair has not yet sent a condensed request, so it shows no saving either way.
 
@@ -191,7 +190,7 @@ replays it byte for byte, so the cache is rebuilt once and then stays warm on a 
 
 ![Rewrite once, replay forever: naive compression misses the cache every call; frozen rewrites hit it](docs/assets/concept-frozen.png)
 
-One Go engine holds the rules, the frozen rewrites, and the cache accounting. Each agent gets a
+One engine holds the rules, the frozen rewrites, and the cache accounting. Each agent gets a
 thin adapter:
 
 ![One engine, two ways in: a loopback proxy for Claude Code, a plugin for OpenCode, a numbers-only ledger](docs/assets/architecture.png)
