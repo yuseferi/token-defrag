@@ -134,7 +134,9 @@ re-read is cheaper per token, but it happens on every call, and the conversation
 On the [reproducible benchmark corpus](docs/benchmarks.md), re-reading and rewriting the context
 cache accounted for **$108.73 of $118.57** in modeled cost across 20 synthetic Claude Code sessions.
 Run `tokendefrag estimate` to see the breakdown for your own history. It reads the last 30 days of
-Claude Code transcripts and OpenCode's local database without modifying them.
+Claude Code transcripts and OpenCode's local database without modifying them. It also reads Codex CLI
+rollouts and Pi sessions, offline and read-only, so you can see where those agents' spend goes. Live
+rewriting is available for Claude Code and OpenCode only.
 
 ## Benchmarks
 
@@ -295,7 +297,7 @@ or `task build` from the checkout.
 
 | `estimate` flag | Default | Meaning |
 |---|---|---|
-| `--agent NAME` | `all` | `claude`, `opencode`, or `all` that exist |
+| `--agent NAME` | `all` | `claude`, `opencode`, `codex`, `pi`, or `all` that exist |
 | `--since DATE` | `30d` | `YYYY-MM-DD`, `Nd`, or `Nh`; `0d` disables the filter |
 | `--project TEXT` | all | Project-directory substring; never printed |
 | `--threshold N` | `200000` | Context size that triggers the old-turn summary |
