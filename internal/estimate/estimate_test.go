@@ -42,13 +42,26 @@ func TestCounterfactualGoldenReplay(t *testing.T) {
 
 func TestAutomaticCacheRebuildAndFreshTrim(t *testing.T) {
 	base := pricing.Usage{Input: 1000, CacheRead: 100000, Output: 100}
-	got := counterfactualFor(base, rules.Plan{HistoryEdit: true, SavedTokens: 20000}, 10000, true)
+	got := counterfactualFor(base, rules.Plan{HistoryEdit: true, SavedTokens: 20000}, 10000, true, false)
 	if got.Input != 72000 || got.CacheRead != 9000 || got.Cache5m != 0 || got.Output != 100 {
 		t.Fatalf("rebuild: %+v", got)
 	}
-	got = counterfactualFor(base, rules.Plan{FreshSaved: 400}, 10000, true)
+	got = counterfactualFor(base, rules.Plan{FreshSaved: 400}, 10000, true, false)
 	if got.Input != 600 || got.CacheRead != 100000 {
 		t.Fatalf("fresh: %+v", got)
+	}
+}
+
+func TestPremiumCacheRebuild(t *testing.T) {
+	base := pricing.Usage{Input: 1000, CacheRead: 100000, Output: 100}
+	plan := rules.Plan{HistoryEdit: true, SavedTokens: 20000}
+	got := counterfactualFor(base, plan, 10000, true, true)
+	if got.Input != 1000 || got.Cache5m != 71000 || got.CacheRead != 9000 {
+		t.Fatalf("premium rebuild: %+v", got)
+	}
+	base.Cache5m = 300
+	if got := counterfactualFor(base, rules.Plan{}, 10000, true, true); got != base {
+		t.Fatalf("unchanged observed writes: %+v", got)
 	}
 }
 

@@ -10,6 +10,10 @@ from Conventional Commit messages; each release's notes are on the
 
 ### Added
 
+- Price current OpenAI models for Codex estimates, including long-context tiers
+  and published historical Codex model rates; account for reported cache writes
+  and model-specific rebuild premiums.
+
 - Estimate local Codex CLI and Pi sessions read-only, with automatic-cache
   accounting and Pi recorded-cost price inference.
 

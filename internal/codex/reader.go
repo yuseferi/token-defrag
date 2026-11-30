@@ -63,6 +63,7 @@ func Discover(home string, since *time.Time, project string) ([]transcript.File,
 type usage struct {
 	Input  int64 `json:"input_tokens"`
 	Cached int64 `json:"cached_input_tokens"`
+	Write  int64 `json:"cache_write_input_tokens"`
 	Output int64 `json:"output_tokens"`
 }
 type item struct {
@@ -129,7 +130,7 @@ func Read(file transcript.File) ([]transcript.Call, int, error) {
 				x := *p.Info.Total
 				total = &x
 			}
-			if u.Input < 0 || u.Cached < 0 || u.Cached > u.Input || u.Output < 0 || u.Input+u.Output == 0 {
+			if u.Input < 0 || u.Cached < 0 || u.Write < 0 || u.Cached > u.Input || u.Write > u.Input-u.Cached || u.Output < 0 || u.Input+u.Output == 0 {
 				continue
 			}
 			ctx := request
@@ -140,7 +141,7 @@ func Read(file transcript.File) ([]transcript.Call, int, error) {
 				ctx = []transcript.Message{{Role: "user", Content: []transcript.Block{{"type": "text", "text": ""}}}}
 			}
 			at, _ := time.Parse(time.RFC3339Nano, e.Timestamp)
-			calls = append(calls, transcript.Call{ID: fmt.Sprintf("%s:%d", file.ID, n), Root: file.ID, Model: model, Provider: "codex", At: at, Usage: pricing.Usage{Input: u.Input - u.Cached, CacheRead: u.Cached, Output: u.Output}, Messages: append([]transcript.Message(nil), ctx...)})
+			calls = append(calls, transcript.Call{ID: fmt.Sprintf("%s:%d", file.ID, n), Root: file.ID, Model: model, Provider: "codex", At: at, Usage: pricing.Usage{Input: u.Input - u.Cached - u.Write, CacheRead: u.Cached, Cache5m: u.Write, Output: u.Output}, Messages: append([]transcript.Message(nil), ctx...)})
 			responsePending = false
 			request = nil
 			continue

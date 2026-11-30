@@ -54,6 +54,20 @@ used. Provider-specific or subscription pricing may differ from list prices.
 Verified OpenAI standard list prices are scoped to Codex; other agents retain
 their existing pinned or provider-inferred prices. Unlisted models stay unpriced.
 
+The [Codex protocol](https://github.com/openai/codex/blob/main/codex-rs/protocol/src/protocol.rs)
+defines `cache_write_input_tokens` in `TokenUsage`, alongside cached reads, but
+older rollouts may omit it. When present, writes are separated from ordinary
+input and charged at the default 30-minute rate. The protocol does not expose a
+write lifetime split; 12-hour writes may therefore cost more. When the field is
+absent, the baseline assumes no observable writes, so it can understate the
+bill. For counterfactual history rebuilds, the invalidated cached suffix is
+conservatively charged as a 30-minute write on models with a write premium;
+ordinary uncached input is not assumed to have been written. Actual breakpoints,
+retention and whether a write occurred are not recoverable from these logs.
+The [prompt caching guide](https://developers.openai.com/api/docs/guides/prompt-caching)
+documents the Responses API's write counts and lifetime split and confirms
+that write rates replace, rather than add to, ordinary input rates.
+
 ### Pi
 
 Pi session JSONL lives under `~/.pi/agent/sessions/--<escaped-cwd>--/`.
@@ -97,10 +111,13 @@ before = (I*i + O*o + R*r + I*W5*w5 + I*W1*w1) / 1,000,000
 
 The table supplies explicit cache-read prices, including models with nonstandard
 cache multipliers. Cache write multipliers are global unless a model specifies an
-absolute write price. Automatic OpenAI-style cache rebuilds are ordinary input
-(multiplier 1), not premium cache writes. Haiku
-5.5's documented over-100k-prompt tier replaces the relevant input/output/read
-rates for that call.
+absolute write price. OpenAI models without a write premium price rebuilds as
+ordinary input; newer models use the pinned default write rate. Haiku 5.5's
+over-100k tier and the applicable OpenAI over-272k tiers replace all relevant
+rates for the whole call, based on total input including cached tokens. The
+OpenAI tiers are evaluated separately before and after the rewrite. Where a
+model page publishes only a single rate, that rate is used across its documented
+range. Standard prices do not reflect service tiers or regional premiums.
 
 Unknown model IDs are **unpriced**, not free and not assigned another model's
 price. Their calls are counted and excluded from all dollar totals.
