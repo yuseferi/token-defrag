@@ -309,8 +309,10 @@ func planRequest(engine *shadow.Engine, body []byte, live bool) (pending *shadow
 	messages := make([]transcript.Message, 0, len(request.Messages))
 	for index, raw := range request.Messages {
 		var message struct {
-			Role    string          `json:"role"`
-			Content json.RawMessage `json:"content"`
+			Role         string          `json:"role"`
+			Content      json.RawMessage `json:"content"`
+			ClearAt      string          `json:"clear_at"`
+			OutputConfig json.RawMessage `json:"output_config"`
 		}
 		if json.Unmarshal(raw, &message) != nil {
 			return nil, nil
@@ -319,7 +321,8 @@ func planRequest(engine *shadow.Engine, body []byte, live bool) (pending *shadow
 		if err != nil {
 			return nil, nil
 		}
-		messages = append(messages, transcript.Message{Role: message.Role, Content: blocks, Origin: index + 1})
+		messages = append(messages, transcript.Message{Role: message.Role, Content: blocks,
+			ClearAt: message.ClearAt, OutputConfig: message.OutputConfig, Origin: index + 1})
 	}
 	return engine.PlanRequest(shadow.PlanRequest{Agent: "claude", Hint: sessionHint(request.Metadata.UserID),
 		Model: request.Model, Messages: messages, Live: live}), request.Messages

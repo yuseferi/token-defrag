@@ -190,6 +190,58 @@ func TestPruneOmitsThinkingOnlyMessagesFromKeptTurns(t *testing.T) {
 	}
 }
 
+func TestPruneKeepsSystemMessagesAndReplaysWithTrailingSystem(t *testing.T) {
+	first := textMessage("system", "Always report the result")
+	toolChange := transcript.Message{Role: "system", Content: []transcript.Block{{"type": "tool_removal", "tool": map[string]any{"type": "tool_reference", "name": "old_tool"}}}}
+	latest := textMessage("system", "Synthetic reminder on the latest prompt")
+	messages := longSyntheticConversation(false)
+	messages = slices.Insert(messages, 3, toolChange)
+	messages = append(slices.Insert(messages, 1, first), latest)
+	if err := Validate(messages); err != nil {
+		t.Fatalf("fixture is invalid: %v", err)
+	}
+	session := &Session{FloorTokens: 10000}
+	request := pruneRequest(messages, 260000, func(r *Request) { r.StripThinking = true })
+	plan := ApplyRequest(session, request, DefaultConfig())
+	if !plan.NewPrune || session.Prunes[0].CarriedSystems != 2 {
+		t.Fatal("trailing system message hid a user prompt, or older system messages were lost")
+	}
+	if err := Validate(plan.Messages); err != nil {
+		t.Fatalf("new summary is invalid: %v", err)
+	}
+	want := encode(t, []transcript.Message{first, toolChange, latest})
+	var got []transcript.Message
+	for _, m := range plan.Messages {
+		if m.Role == "system" {
+			got = append(got, m)
+		}
+	}
+	if encode(t, got) != want {
+		t.Fatal("summary changed the system messages or their order")
+	}
+	request.ContextTokens = 130000
+	replay := ApplyRequest(session, request, DefaultConfig())
+	if replay.NewPrune || encode(t, replay.Messages) != encode(t, plan.Messages) {
+		t.Fatal("frozen rewrite did not replay identically")
+	}
+	request.Messages = replay.Messages
+	resumed := ApplyRequest(session, request, DefaultConfig())
+	if resumed.NewPrune || resumed.Skipped["pruned_resume_suffix_mismatch"] != 0 || encode(t, resumed.Messages) != encode(t, replay.Messages) {
+		t.Fatal("request containing the existing summary did not resume")
+	}
+}
+
+func TestPruneDoesNotRelocateTurnScopedSystemMessage(t *testing.T) {
+	note := textMessage("system", "For this turn only")
+	note.ClearAt = "next_user_message"
+	messages := slices.Insert(thinkingConversation(), 1, note)
+	request := pruneRequest(messages, 260000, func(r *Request) { r.StripThinking = true })
+	plan := ApplyRequest(&Session{FloorTokens: 10000}, request, DefaultConfig())
+	if plan.NewPrune || plan.Skipped["prune_turn_scoped_system_message"] != 1 || encode(t, plan.Messages) != encode(t, messages) {
+		t.Fatalf("summary must not relocate turn-scoped system content: prune=%v, skips=%v", plan.NewPrune, plan.Skipped)
+	}
+}
+
 func TestUneditedMessagesKeepTheirOrigin(t *testing.T) {
 	messages := longSyntheticConversation(false)
 	for i := range messages {
