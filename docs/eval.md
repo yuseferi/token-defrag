@@ -115,6 +115,36 @@ Two things the harness already showed:
 
 ## Real-agent results
 
+### 2026-11-29: Native OpenCode noisy-build on OpenCode Go
+
+OpenCode 2.4.2 used `deepseek-v4.1-flash` on OpenCode Go with TokenDefrag v0.5.0.
+We ran one shadow attempt and one live attempt on a synthetic failed build. The
+agent had to use the diagnostic buried in the log to fix one setting, verify the
+build, and report the diagnostic reference ID. A loopback proxy recorded what
+the native OpenCode plugin sent and the usage OpenCode Go returned.
+
+| Result | Shadow | Live |
+|---|---:|---:|
+| Correct fix, passing build, and correct diagnostic ID | Yes | Yes |
+| Build executions | 2 | 3 |
+| Model requests | 7 | 7 |
+| Requests carrying the shortened log | 0 | 5 |
+| First failed log on the wire | 37,955 bytes | 12,710 bytes |
+| Prompt tokens | 88,824 | 63,571 |
+| Of which cache reads | 72,832 | 52,608 |
+| Cache-write tokens | 0 | 0 |
+| Output tokens | 1,314 | 1,142 |
+| Go allowance used (USD equivalent of plan allowance) | $0.00204343 | $0.00149248 |
+| Pay-as-you-go charge | $0 | $0 |
+
+The failed log was **66.5% smaller** and retained the diagnostic and failed exit
+status. Live used **28.4% fewer prompt tokens** and **27.0% less Go allowance** in
+this pair, with no validation errors, recovery errors, or fallbacks. Both agents
+solved the task, but their tool use differed: live ran one extra verification
+build, and shadow created and removed a temporary file despite the instructions.
+These are observations from one task and one pair. The allowance figures come
+from per-request usage; the rolling dashboard stayed at 0% at displayed precision.
+
 ### 2026-11-28: Claude Code with a local model
 
 Real Claude Code 2.1.304 against `qwen3-coder:30b` (32k context) in Ollama on an

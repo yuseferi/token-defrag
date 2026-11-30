@@ -2,9 +2,11 @@
 
 ![TokenDefrag: less re-reading, more building](docs/assets/hero.png)
 
-**Send fewer tokens in Claude Code and OpenCode.**<br>
-TokenDefrag can shorten bulky tool output before it reaches the model, and condense old turns in Claude Code.
-Estimate potential savings offline for Claude Code and OpenCode.
+**Send less repeated context from Claude Code and OpenCode.**<br>
+TokenDefrag shortens noisy tool output, keeps diagnostics, and can summarize older turns in Claude Code.
+
+**66.5% smaller failed-build log · 27.0% less OpenCode Go allowance** in one
+[hosted OpenCode noisy-build test](docs/eval.md#2026-11-29-native-opencode-noisy-build-on-opencode-go).
 
 [![CI](https://github.com/yuseferi/token-defrag/actions/workflows/ci.yml/badge.svg)](https://github.com/yuseferi/token-defrag/actions/workflows/ci.yml)
 [![Release](https://img.shields.io/github/v/release/yuseferi/token-defrag?color=69e5bd)](https://github.com/yuseferi/token-defrag/releases)
@@ -30,7 +32,8 @@ brew install --cask yuseferi/tap/tokendefrag        # macOS, Homebrew
 
 ### Save tokens in Claude Code
 
-Live mode is available starting with **v0.3.0**. Try it in one long debugging or refactoring session:
+Try live mode in one long debugging or refactoring session. Use **v0.5.2** or later for Claude Code
+sessions with mid-conversation system messages:
 
 ```sh
 tokendefrag claude --live         # run Claude Code with rewriting enabled for this session
@@ -75,12 +78,15 @@ or start a new session with `/new` for unrelated work.
 
 ### What the benchmarks show
 
-The [offline synthetic benchmark](docs/benchmarks.md) estimates **44.4% lower API-equivalent cost**
-overall (**51.2%** in marathon sessions, **1.0%** in quick fixes). In the
-[paired mock eval](docs/eval.md#offline-results), live mode rewrote 120 requests and sent
-**37.3% fewer prompt tokens** across the same tasks. These are Claude Code results; they don't
-measure realized OpenCode savings. Hosted long-session savings and task quality are
-[still unverified](docs/eval.md#real-agent-results).
+In one [hosted OpenCode noisy-build test](docs/eval.md#2026-11-29-native-opencode-noisy-build-on-opencode-go),
+TokenDefrag cut the failed log from **38.0 KB to 12.7 KB**, with **28.4% fewer prompt tokens**
+and **27.0% less Go allowance** over the whole task. Both runs found the buried diagnostic and
+fixed the build; live mode ran one extra verification build.
+
+In the Claude Code [paired mock eval](docs/eval.md#offline-results), live mode rewrote 120
+requests and sent **37.3% fewer prompt tokens**. The separate [offline synthetic benchmark](docs/benchmarks.md)
+estimates **44.4% lower API-equivalent cost** overall. These tests use synthetic workloads
+and simulated prices.
 
 <div align="center">
 <img src="docs/assets/demo.gif" alt="Claude Code and OpenCode live-mode setup and stats for condensed tool output" width="760">
@@ -138,14 +144,8 @@ TOKENDEFRAG_EVAL_API_KEY=sk-ant-... tokendefrag eval run --budget 5 --yes   # re
 Against the scripted mock, prompt tokens went from **50.6M to 31.7M**, with **14.7% lower simulated
 cost** and all 8 runs per variant passing. The smaller cost reduction reflects prompt-cache pricing:
 cached tokens are already cheaper, and rewriting old turns can require a cache rebuild.
-With real Claude Code, the local-model run on short tasks and the hosted DeepSeek Flash run on
-all four tasks (including `long-session`) passed in both variants. **Neither run rewrote a
-request**, so neither demonstrates a saving or tests the quality of condensed context. The hosted
-suite used one percentage point of the displayed OpenCode Go rolling allowance and had no
-fallbacks, invalid rewrites, or recovery-write errors. In a separate
-[64k-threshold long-session pair](docs/eval.md#2026-11-29-tuned-64k-long-session-pair), both variants
-identified all 108 module owners. Local validation rejected two proposed rewrites and no summary
-was sent, so the lower simulated cost in that run is not evidence of savings.
+See [the real-agent results](docs/eval.md#real-agent-results) for the hosted OpenCode pair and
+earlier Claude Code runs, including when the proxy sent requests unchanged.
 
 ## How it works
 
@@ -217,8 +217,8 @@ lesson.
   and for accounts that allow history edits.
 
 What an offline estimate cannot know: whether the agent does the same work as well with a
-condensed context. That needs a [paired evaluation](docs/eval.md), and long-session validation
-with a hosted model is still pending. The full method is in
+condensed context. A [paired evaluation](docs/eval.md) records the outcome, tool calls, and
+provider-reported usage for each run. The full method is in
 **[docs/estimate-method.md](docs/estimate-method.md)**.
 
 ## How it compares
