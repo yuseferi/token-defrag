@@ -167,6 +167,11 @@ func Read(file transcript.File) ([]transcript.Call, int, error) {
 			responsePending = false
 			request = nil
 		}
+		if (p.Type == "function_call_output" || p.Type == "custom_tool_call_output") && responsePending {
+			missing++
+			responsePending = false
+			request = nil
+		}
 		if (p.Role == "assistant" || p.Type == "reasoning" || p.Type == "function_call" || p.Type == "custom_tool_call") && !responsePending {
 			request = append([]transcript.Message(nil), messages...)
 			responsePending = true
