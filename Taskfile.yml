@@ -48,6 +48,12 @@ tasks:
       - task: build
       - go run ./bench -out docs/benchmarks.md -json docs/assets/benchmarks.json -bin bin/{{.BINARY}}
 
+  bench-extended:
+    desc: Regenerate the separate extended synthetic benchmark report and dataset
+    cmds:
+      - task: build
+      - go run ./bench -corpus extended -out docs/benchmarks-extended.md -json docs/assets/benchmarks-extended.json -bin bin/{{.BINARY}}
+
   perf:
     desc: Benchmark the estimator on the synthetic corpus
     cmds:
