@@ -1,0 +1,305 @@
+{
+  "corpus": "extended",
+  "seed": 42,
+  "rows": [
+    {
+      "name": "ci-triage",
+      "description": "Investigate noisy CI failures with few edits",
+      "sessions": 3,
+      "calls": 144,
+      "before_usd": 3.8743317999999998,
+      "after_usd": 2.689481399999999,
+      "savings_percent": 30.582058046757915,
+      "permissive_savings_percent": 30.582058046757915,
+      "rules": {
+        "json_minify": {
+          "firings": 0,
+          "avoided_cost_usd": 0,
+          "net_savings_usd": 0,
+          "approx_tokens_removed": 0
+        },
+        "large_output_trim": {
+          "firings": 35,
+          "avoided_cost_usd": 0.29263770000000006,
+          "net_savings_usd": 0.37783477551397104,
+          "approx_tokens_removed": 1431596
+        },
+        "noise_strip": {
+          "firings": 45,
+          "avoided_cost_usd": 0.5973844,
+          "net_savings_usd": 0.8070156244860295,
+          "approx_tokens_removed": 3045518
+        },
+        "old_turn_summary": {
+          "firings": 0,
+          "avoided_cost_usd": 0,
+          "net_savings_usd": 0,
+          "approx_tokens_removed": 0
+        },
+        "repeated_searches": {
+          "firings": 0,
+          "avoided_cost_usd": 0,
+          "net_savings_usd": 0,
+          "approx_tokens_removed": 0
+        },
+        "stale_reads": {
+          "firings": 0,
+          "avoided_cost_usd": 0,
+          "net_savings_usd": 0,
+          "approx_tokens_removed": 0
+        }
+      }
+    },
+    {
+      "name": "monorepo-refactor",
+      "description": "Cross-package refactor with many files and rereads",
+      "sessions": 3,
+      "calls": 286,
+      "before_usd": 8.0840156,
+      "after_usd": 8.053760800000003,
+      "savings_percent": 0.3742545969356866,
+      "permissive_savings_percent": 0.3742545969356866,
+      "rules": {
+        "json_minify": {
+          "firings": 0,
+          "avoided_cost_usd": 0,
+          "net_savings_usd": 0,
+          "approx_tokens_removed": 0
+        },
+        "large_output_trim": {
+          "firings": 1,
+          "avoided_cost_usd": 0.028144000000000002,
+          "net_savings_usd": 0.0302548,
+          "approx_tokens_removed": 14072
+        },
+        "noise_strip": {
+          "firings": 0,
+          "avoided_cost_usd": 0,
+          "net_savings_usd": 0,
+          "approx_tokens_removed": 0
+        },
+        "old_turn_summary": {
+          "firings": 0,
+          "avoided_cost_usd": 0,
+          "net_savings_usd": 0,
+          "approx_tokens_removed": 0
+        },
+        "repeated_searches": {
+          "firings": 0,
+          "avoided_cost_usd": 0,
+          "net_savings_usd": 0,
+          "approx_tokens_removed": 0
+        },
+        "stale_reads": {
+          "firings": 0,
+          "avoided_cost_usd": 0,
+          "net_savings_usd": 0,
+          "approx_tokens_removed": 0
+        }
+      }
+    },
+    {
+      "name": "code-review",
+      "description": "Short read-and-search review with little editing",
+      "sessions": 5,
+      "calls": 59,
+      "before_usd": 0.8529504999999997,
+      "after_usd": 0.8529504999999997,
+      "savings_percent": 0,
+      "permissive_savings_percent": 0,
+      "rules": {
+        "json_minify": {
+          "firings": 0,
+          "avoided_cost_usd": 0,
+          "net_savings_usd": 0,
+          "approx_tokens_removed": 0
+        },
+        "large_output_trim": {
+          "firings": 0,
+          "avoided_cost_usd": 0,
+          "net_savings_usd": 0,
+          "approx_tokens_removed": 0
+        },
+        "noise_strip": {
+          "firings": 0,
+          "avoided_cost_usd": 0,
+          "net_savings_usd": 0,
+          "approx_tokens_removed": 0
+        },
+        "old_turn_summary": {
+          "firings": 0,
+          "avoided_cost_usd": 0,
+          "net_savings_usd": 0,
+          "approx_tokens_removed": 0
+        },
+        "repeated_searches": {
+          "firings": 0,
+          "avoided_cost_usd": 0,
+          "net_savings_usd": 0,
+          "approx_tokens_removed": 0
+        },
+        "stale_reads": {
+          "firings": 0,
+          "avoided_cost_usd": 0,
+          "net_savings_usd": 0,
+          "approx_tokens_removed": 0
+        }
+      }
+    },
+    {
+      "name": "mcp-research",
+      "description": "Research using MCP issue searches and source reads",
+      "sessions": 3,
+      "calls": 128,
+      "before_usd": 9.339198200000002,
+      "after_usd": 3.732205800000001,
+      "savings_percent": 60.037192486181524,
+      "permissive_savings_percent": 60.037192486181524,
+      "rules": {
+        "json_minify": {
+          "firings": 19,
+          "avoided_cost_usd": 0.22576400000000002,
+          "net_savings_usd": 0.3455318117121199,
+          "approx_tokens_removed": 642262
+        },
+        "large_output_trim": {
+          "firings": 41,
+          "avoided_cost_usd": 4.1183260000000015,
+          "net_savings_usd": 5.261460588287892,
+          "approx_tokens_removed": 9048231
+        },
+        "noise_strip": {
+          "firings": 0,
+          "avoided_cost_usd": 0,
+          "net_savings_usd": 0,
+          "approx_tokens_removed": 0
+        },
+        "old_turn_summary": {
+          "firings": 0,
+          "avoided_cost_usd": 0,
+          "net_savings_usd": 0,
+          "approx_tokens_removed": 0
+        },
+        "repeated_searches": {
+          "firings": 0,
+          "avoided_cost_usd": 0,
+          "net_savings_usd": 0,
+          "approx_tokens_removed": 0
+        },
+        "stale_reads": {
+          "firings": 0,
+          "avoided_cost_usd": 0,
+          "net_savings_usd": 0,
+          "approx_tokens_removed": 0
+        }
+      }
+    },
+    {
+      "name": "long-feature",
+      "description": "Multi-prompt feature development with tests",
+      "sessions": 2,
+      "calls": 281,
+      "before_usd": 14.9211328,
+      "after_usd": 14.207311199999996,
+      "savings_percent": 4.783963855612923,
+      "permissive_savings_percent": 12.558156442384892,
+      "rules": {
+        "json_minify": {
+          "firings": 0,
+          "avoided_cost_usd": 0,
+          "net_savings_usd": 0,
+          "approx_tokens_removed": 0
+        },
+        "large_output_trim": {
+          "firings": 8,
+          "avoided_cost_usd": 0.19883260000000003,
+          "net_savings_usd": 0.7138216000000064,
+          "approx_tokens_removed": 1933058
+        },
+        "noise_strip": {
+          "firings": 0,
+          "avoided_cost_usd": 0,
+          "net_savings_usd": 0,
+          "approx_tokens_removed": 0
+        },
+        "old_turn_summary": {
+          "firings": 0,
+          "avoided_cost_usd": 0,
+          "net_savings_usd": 0,
+          "approx_tokens_removed": 0
+        },
+        "repeated_searches": {
+          "firings": 0,
+          "avoided_cost_usd": 0,
+          "net_savings_usd": 0,
+          "approx_tokens_removed": 0
+        },
+        "stale_reads": {
+          "firings": 0,
+          "avoided_cost_usd": 0,
+          "net_savings_usd": 0,
+          "approx_tokens_removed": 0
+        }
+      }
+    }
+  ],
+  "total": {
+    "name": "all workloads",
+    "description": "",
+    "sessions": 16,
+    "calls": 898,
+    "before_usd": 37.07162890000003,
+    "after_usd": 29.535709699999984,
+    "savings_percent": 20.32799589229822,
+    "permissive_savings_percent": 23.45706692159956,
+    "rules": {
+      "json_minify": {
+        "firings": 19,
+        "avoided_cost_usd": 0.22576400000000002,
+        "net_savings_usd": 0.3455318117121199,
+        "approx_tokens_removed": 642262
+      },
+      "large_output_trim": {
+        "firings": 85,
+        "avoided_cost_usd": 4.637940300000002,
+        "net_savings_usd": 6.3833717638018515,
+        "approx_tokens_removed": 12426957
+      },
+      "noise_strip": {
+        "firings": 45,
+        "avoided_cost_usd": 0.5973844,
+        "net_savings_usd": 0.8070156244860295,
+        "approx_tokens_removed": 3045518
+      },
+      "old_turn_summary": {
+        "firings": 0,
+        "avoided_cost_usd": 0,
+        "net_savings_usd": 0,
+        "approx_tokens_removed": 0
+      },
+      "repeated_searches": {
+        "firings": 0,
+        "avoided_cost_usd": 0,
+        "net_savings_usd": 0,
+        "approx_tokens_removed": 0
+      },
+      "stale_reads": {
+        "firings": 0,
+        "avoided_cost_usd": 0,
+        "net_savings_usd": 0,
+        "approx_tokens_removed": 0
+      }
+    }
+  },
+  "performance": {
+    "files": 16,
+    "megabytes": 8.704008,
+    "calls": 898,
+    "median_ms": 331.355,
+    "calls_per_second": 2710.0819624151345,
+    "allocated_mb_per_run": 238.26524,
+    "cli_seconds": 0.6983965,
+    "go_version": "go1.27.4",
+    "platform": "darwin/arm64"
+  }
+}

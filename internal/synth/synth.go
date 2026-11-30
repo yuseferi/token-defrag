@@ -62,6 +62,23 @@ func Workloads() []Workload {
 	}
 }
 
+// ExtendedWorkloads is a separate set of synthetic scenarios for comparison
+// with, not replacement of, the standard benchmark corpus.
+func ExtendedWorkloads() []Workload {
+	return []Workload{
+		{Name: "ci-triage", Description: "Investigate noisy CI failures with few edits", Sessions: 3, Prompts: 6, Steps: 7,
+			Weights: map[string]int{stepBuild: 5, stepTest: 3, stepRead: 2, stepGrep: 2, stepEdit: 1}, Files: 18, FileLines: 180, Model: "claude-sonnet-5-5"},
+		{Name: "monorepo-refactor", Description: "Cross-package refactor with many files and rereads", Sessions: 3, Prompts: 12, Steps: 7,
+			Weights: map[string]int{stepRead: 4, stepReread: 3, stepGrep: 3, stepEdit: 2, stepTest: 1}, Files: 60, FileLines: 110, Model: "claude-opus-5-5"},
+		{Name: "code-review", Description: "Short read-and-search review with little editing", Sessions: 5, Prompts: 2, Steps: 4,
+			Weights: map[string]int{stepRead: 3, stepGrep: 5, stepEdit: 1}, Files: 30, FileLines: 80, Model: "claude-sonnet-5-5"},
+		{Name: "mcp-research", Description: "Research using MCP issue searches and source reads", Sessions: 3, Prompts: 6, Steps: 6,
+			Weights: map[string]int{stepAPI: 4, stepRead: 2, stepGrep: 2}, Files: 12, FileLines: 160, Model: "claude-opus-5-5"},
+		{Name: "long-feature", Description: "Multi-prompt feature development with tests", Sessions: 2, Prompts: 16, Steps: 8,
+			Weights: map[string]int{stepRead: 4, stepEdit: 3, stepReread: 2, stepGrep: 2, stepTest: 2}, Files: 24, FileLines: 200, ColdGapEvery: 10, Model: "claude-opus-5-5"},
+	}
+}
+
 // SystemFloorTokens approximates the system prompt and tool definitions that
 // every request carries before the first message.
 const SystemFloorTokens = 18000
