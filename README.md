@@ -5,8 +5,8 @@
 **Send less repeated context from Claude Code and OpenCode.**<br>
 TokenDefrag shortens noisy tool output, keeps diagnostics, and can summarize older turns in Claude Code.
 
-**66.5% smaller failed-build log · 27.0% less OpenCode Go allowance** in one
-[hosted OpenCode noisy-build test](docs/eval.md#2026-11-29-native-opencode-noisy-build-on-opencode-go).
+**Up to 26% estimated saving on long sessions** · **28.4% fewer prompt tokens** in a hosted OpenCode test ·
+**44.4%** on the synthetic benchmark. [Results by source](#results)
 
 [![CI](https://github.com/yuseferi/token-defrag/actions/workflows/ci.yml/badge.svg)](https://github.com/yuseferi/token-defrag/actions/workflows/ci.yml)
 [![Release](https://img.shields.io/github/v/release/yuseferi/token-defrag?color=69e5bd)](https://github.com/yuseferi/token-defrag/releases)
@@ -67,7 +67,8 @@ tokendefrag stats --since 1d
 ```
 
 Live mode shortens fresh plain-text results and failed shell logs, preserving
-the exit status, and replays those edits on later requests. It leaves conversation turns, reasoning,
+the exit status, and replays those edits on later requests. Old-turn summaries, the larger part of
+the estimated saving in long sessions, are Claude Code only for now. It leaves conversation turns, reasoning,
 and attachments alone. `stats` counts applied rewrites and approximate tokens removed; the plugin
 does not see the provider's usage after dispatch.
 
@@ -76,17 +77,47 @@ across similar sessions. Use `tokendefrag live off` to restore the shadow defaul
 If old context dominates in OpenCode, use its [built-in compaction](https://opencode.ai/docs/compaction)
 or start a new session with `/new` for unrelated work.
 
-### What the benchmarks show
+## Results
+
+The numbers come from three different kinds of test. They answer different questions, so they are
+kept apart here.
+
+### Real sessions: one developer, 30 days
+
+`tokendefrag estimate` on the author's own history: **1,212 sessions, 18,746 API calls, $1,134 at
+list prices**, mostly OpenCode with some Claude Code. One developer's mix of work, not a sample of
+users. Dollar figures are API-equivalent estimates, not invoices.
+
+| Session length | Share of spend | Estimated saving |
+|---|---:|---:|
+| 1-49 calls | 43.8% | 0.2% |
+| 50-199 calls | 26.0% | 7.3% |
+| 200+ calls | 30.2% | **26.3%** |
+| **All sessions** | 100% | **9.9%** ($112.69) |
+
+- Short sessions are left alone; the saving is in the 15 sessions of 200+ calls, which were 30% of spend.
+- Claude Code: **14.3%** estimated overall. OpenCode: **9.4%** estimated, but about a third of that comes
+  from trimming tool output, which live mode does today. The rest is old-turn summaries, which OpenCode live mode does not do yet.
+- Summary recall in this history was 84.8% of 7,037 later references still in context.
+- Live Claude Code requests (80, five sessions) billed **$1.33** against a modelled **$1.99** without TokenDefrag.
+  That baseline is estimated, and the sample is small.
+
+### Hosted tests: real models, small samples
 
 In one [hosted OpenCode noisy-build test](docs/eval.md#2026-11-29-native-opencode-noisy-build-on-opencode-go),
 TokenDefrag cut the failed log from **38.0 KB to 12.7 KB**, with **28.4% fewer prompt tokens**
 and **27.0% less Go allowance** over the whole task. Both runs found the buried diagnostic and
-fixed the build; live mode ran one extra verification build.
+fixed the build; live mode ran one extra verification build. It is one task and one pair of runs.
+A hosted Claude Code long-session pair has not yet sent a condensed request, so it shows no saving either way.
 
-In the Claude Code [paired mock eval](docs/eval.md#offline-results), live mode rewrote 120
-requests and sent **37.3% fewer prompt tokens**. The separate [offline synthetic benchmark](docs/benchmarks.md)
-estimates **44.4% lower API-equivalent cost** overall. These tests use synthetic workloads
-and simulated prices.
+### Synthetic benchmark and mock eval: controlled, reproducible
+
+On the [offline synthetic benchmark](docs/benchmarks.md), the estimate is **44.4% lower API-equivalent
+cost** overall, from 1.0% on quick fixes to 62.3% on API-heavy workloads. In the Claude Code
+[paired mock eval](docs/eval.md#offline-results), live mode rewrote 120 requests and sent
+**37.3% fewer prompt tokens** with every task still passing. These use generated workloads that are
+rich in long sessions and noisy output, plus simulated prices. They check the mechanism and compare
+designs; the real-session table above is the better guide to what you will see.
 
 <div align="center">
 <img src="docs/assets/demo.gif" alt="Claude Code and OpenCode live-mode setup and stats for condensed tool output" width="760">
