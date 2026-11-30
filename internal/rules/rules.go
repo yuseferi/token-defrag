@@ -118,6 +118,8 @@ func (r rewrite) changes(id string, fresh, created bool) []Change {
 type prune struct {
 	PrefixHash, SuffixHash, Summary string
 	Boundary, KeptMessages          int
+	CarriedSystems                  int    `json:",omitempty"`
+	CarriedHash                     string `json:",omitempty"`
 	DroppedTokens                   int64
 }
 
@@ -230,14 +232,17 @@ func ApplyRequest(session *Session, request Request, cfg Config) Plan {
 	storedPruneMatches, alreadyPruned := false, false
 	if len(session.Prunes) > 0 {
 		stored := session.Prunes[len(session.Prunes)-1]
+		summaryIndex := 1 + stored.CarriedSystems
 		if stored.Boundary < len(request.Messages) && fingerprintMessages(request.Messages[:stored.Boundary]) == stored.PrefixHash {
 			storedPruneMatches = true
-		} else if stored.Boundary > 1 && len(request.Messages) > 1 && len(request.Messages[1].Content) > 0 && stringField(request.Messages[1].Content[0], "text") == stored.Summary {
+		} else if stored.Boundary > 1 && len(request.Messages) > summaryIndex && len(request.Messages[summaryIndex].Content) > 0 && stringField(request.Messages[summaryIndex].Content[0], "text") == stored.Summary {
 			// The client already contains the frozen summary. Its retained prefix
 			// must match, but ordinary new turns may extend the suffix.
 			alreadyPruned = true
-			storedPruneMatches = stored.KeptMessages > 0 && len(request.Messages) >= stored.KeptMessages &&
-				fingerprintMessages(request.Messages[2:stored.KeptMessages]) == stored.SuffixHash
+			keptEnd := stored.KeptMessages + stored.CarriedSystems
+			storedPruneMatches = keptEnd > summaryIndex && len(request.Messages) >= keptEnd &&
+				fingerprintMessages(request.Messages[summaryIndex+1:keptEnd]) == stored.SuffixHash &&
+				(stored.CarriedHash == "" || fingerprintMessages(request.Messages[1:summaryIndex]) == stored.CarriedHash)
 			if !storedPruneMatches {
 				plan.Skipped["pruned_resume_suffix_mismatch"]++
 				return plan
@@ -264,7 +269,8 @@ func ApplyRequest(session *Session, request Request, cfg Config) Plan {
 	if request.Enforced && storedPruneMatches && len(session.Prunes) > 0 {
 		plan.DropThinking = true
 	}
-	isPrompt := len(plan.Messages) > 0 && userPrompt(plan.Messages[len(plan.Messages)-1])
+	lastTurn := lastConversationTurn(plan.Messages)
+	isPrompt := lastTurn >= 0 && userPrompt(plan.Messages[lastTurn])
 
 	if isPrompt && request.ContextTokens > 0 && !request.FreshOnly {
 		cold := session.LastRequest.IsZero() || (!request.At.IsZero() && request.At.Sub(session.LastRequest) > request.CacheTTL)
@@ -411,6 +417,14 @@ func (p *Plan) newPrune(session *Session, request Request, cfg Config, cold bool
 	if boundary < 2 {
 		return false
 	}
+	for _, message := range p.Messages[1:boundary] {
+		if message.Role == "system" && message.ClearAt != "" && message.ClearAt != "never" {
+			// Moving a scoped instruction to another turn can reactivate it or
+			// change when it expires. Keep the original history in that case.
+			p.Skipped["prune_turn_scoped_system_message"]++
+			return false
+		}
+	}
 	if request.Enforced && hasThinking(p.Messages[boundary:]) {
 		p.DropThinking = true
 	}
@@ -420,7 +434,10 @@ func (p *Plan) newPrune(session *Session, request Request, cfg Config, cold bool
 	digest := fingerprintMessages(p.Messages[:boundary])
 	summary := buildSummary(p.Messages, boundary, cfg.MaxSummaryTokens, digest[:16], cfg.recoveryDir())
 	candidate := appendPrune(p.Messages, boundary, summary, false, 0)
-	dropped := int64(float64(messageTokens(p.Messages[1:boundary]))*pruneScale(p.Messages, unpruned)) - tokens(summary)
+	carried := len(candidate) - (len(p.Messages) - boundary + 2)
+	carriedMessages := candidate[1 : 1+carried]
+	removedTokens := messageTokens(p.Messages[1:boundary]) - messageTokens(carriedMessages)
+	dropped := int64(float64(removedTokens)*pruneScale(p.Messages, unpruned)) - tokens(summary)
 	if dropped <= 0 {
 		return false
 	}
@@ -450,7 +467,12 @@ func (p *Plan) newPrune(session *Session, request Request, cfg Config, cold bool
 		p.Recovery = append(p.Recovery, RecoveryFile{Path: historyPath(digest), Data: history.Bytes()})
 	}
 	session.startRecall(p.Messages, boundary, summary)
-	session.Prunes = []prune{{PrefixHash: digest, SuffixHash: fingerprintMessages(p.Messages[boundary:]), Summary: summary, Boundary: boundary, KeptMessages: len(p.Messages) - boundary + 2, DroppedTokens: dropped}}
+	stored := prune{PrefixHash: digest, SuffixHash: fingerprintMessages(p.Messages[boundary:]), Summary: summary,
+		Boundary: boundary, KeptMessages: len(p.Messages) - boundary + 2, DroppedTokens: dropped, CarriedSystems: carried}
+	if carried > 0 {
+		stored.CarriedHash = fingerprintMessages(carriedMessages)
+	}
+	session.Prunes = []prune{stored}
 	p.Messages = candidate
 	// Keep the attribution non-overlapping with output rewrites inside the prune.
 	p.SavedTokens = dropped
@@ -462,16 +484,21 @@ func (p *Plan) newPrune(session *Session, request Request, cfg Config, cold bool
 }
 
 func (p *Plan) addFreshTrims(session *Session, cfg Config) {
-	if len(p.Messages) == 0 {
-		return
-	}
-	last := len(p.Messages) - 1
-	if userPrompt(p.Messages[last]) {
+	last := lastConversationTurn(p.Messages)
+	if last < 0 || userPrompt(p.Messages[last]) {
 		return
 	}
 	for bi := range p.Messages[last].Content {
 		p.considerTrim(session, last, bi, true, cfg)
 	}
+}
+
+func lastConversationTurn(messages []transcript.Message) int {
+	last := len(messages) - 1
+	for last >= 0 && messages[last].Role == "system" {
+		last--
+	}
+	return last
 }
 
 func (p *Plan) addHistoryBatch(session *Session, cfg Config, request Request) {
@@ -751,7 +778,15 @@ func countPrompts(messages []transcript.Message) int {
 
 func appendPrune(messages []transcript.Message, boundary int, summary string, strip bool, stripEnd int) []transcript.Message {
 	out := make([]transcript.Message, 0, len(messages)-boundary+2)
-	out = append(out, shareMessage(messages[0]), transcript.Message{Role: "assistant", Content: []transcript.Block{{"type": "text", "text": summary}}})
+	out = append(out, shareMessage(messages[0]))
+	// Keep persistent system messages in their original order and role. They
+	// form a system section after the first user turn, before the summary.
+	for _, message := range messages[1:boundary] {
+		if message.Role == "system" {
+			out = append(out, shareMessage(message))
+		}
+	}
+	out = append(out, transcript.Message{Role: "assistant", Content: []transcript.Block{{"type": "text", "text": summary}}})
 	for i, message := range messages[boundary:] {
 		kept := shareMessage(message)
 		if strip && boundary+i < stripEnd {
@@ -1107,7 +1142,8 @@ func shareMessages(messages []transcript.Message) []transcript.Message {
 }
 
 func shareMessage(message transcript.Message) transcript.Message {
-	return transcript.Message{Role: message.Role, Content: append([]transcript.Block(nil), message.Content...), Origin: message.Origin, Edited: message.Edited}
+	message.Content = append([]transcript.Block(nil), message.Content...)
+	return message
 }
 
 // setContent swaps *slot for a copy whose content field is replaced.
@@ -1129,7 +1165,8 @@ func cloneMessages(messages []transcript.Message) []transcript.Message {
 	return out
 }
 func cloneMessage(message transcript.Message) transcript.Message {
-	out := transcript.Message{Role: message.Role, Content: make([]transcript.Block, len(message.Content)), Origin: message.Origin, Edited: message.Edited}
+	out := message
+	out.Content = make([]transcript.Block, len(message.Content))
 	for i, block := range message.Content {
 		out.Content[i] = make(transcript.Block, len(block))
 		for key, value := range block {
@@ -1161,6 +1198,11 @@ func fingerprintMessages(messages []transcript.Message) string {
 	hash := sha256.New()
 	for _, message := range messages {
 		hash.Write([]byte(message.Role))
+		if message.Role == "system" {
+			hash.Write([]byte(canonical(message)))
+			hash.Write([]byte{0})
+			continue
+		}
 		for _, block := range message.Content {
 			kind := kind(block)
 			hash.Write([]byte(kind))

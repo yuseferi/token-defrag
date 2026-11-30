@@ -209,8 +209,8 @@ Claude Code and OpenCode sessions. `tokendefrag live on` enables both.
    `StripThinking` on: a summary removes the signed thinking blocks from the
    completed turns it keeps, because they are bound to history that no longer
    exists, and older history is not edited when thinking blocks follow it.
-2. Validate the transformed request: tool-call pairing, untouched signed
-   thinking, alternating roles, no orphaned references. On any failure send the
+2. Validate the transformed request: supported roles and system-message
+   placement, nonempty turns, and tool-call/result pairing. On any failure send the
    original, and forget what the plan created so the frozen state only ever
    holds what the model has seen.
 3. Store every condensed original under `~/.tokendefrag/condensed/` and
@@ -228,6 +228,12 @@ Claude Code and OpenCode sessions. `tokendefrag live on` enables both.
 7. `stats` prices a live request from the usage the provider reported and
    compares it with a modelled baseline (what the original prompt would have
    cost given how much the cache already held). The baseline is an estimate.
+
+Trailing `system` messages do not hide the user prompt or fresh tool result
+immediately before them. A summary retains persistent `system` messages from
+the removed turns in their original order, in a system section before the
+summary. It skips summarizing that span if it would move a turn-scoped system
+message and change when it expires.
 
 ### OpenCode plugin
 

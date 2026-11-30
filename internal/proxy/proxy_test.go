@@ -344,6 +344,50 @@ func TestLiveSendsCondensedRequestAndStoresOriginal(t *testing.T) {
 	}
 }
 
+func TestLiveShortensToolResultBeforeTrailingSystemMessages(t *testing.T) {
+	api, requests := upstream(t, func(w http.ResponseWriter) { w.WriteHeader(http.StatusOK) })
+	server, home := startLive(t, api.URL)
+	base := []byte(liveBody(t))
+	var req wireRequest
+	if err := json.Unmarshal(base, &req); err != nil {
+		t.Fatal(err)
+	}
+	note := json.RawMessage(`{ "role": "system", "content": "synthetic turn reminder", "clear_at": "next_user_message" }`)
+	effort := json.RawMessage(`{ "role": "system", "content": [], "output_config": { "effort": "low" } }`)
+	messages, err := json.Marshal(append(req.Messages, note, effort))
+	if err != nil {
+		t.Fatal(err)
+	}
+	body, err := replaceField(base, "messages", messages)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Capture the actual input bytes; json.Marshal compacts the raw messages.
+	if err := json.Unmarshal(body, &req); err != nil {
+		t.Fatal(err)
+	}
+	response := post(t, server.URL, string(body), nil)
+	response.Body.Close()
+	got := <-requests
+	if len(got.body) >= len(body) || !bytes.Contains(got.body, []byte("TokenDefrag: kept head, tail")) {
+		_ = server.Close()
+		ledger, _ := os.ReadFile(filepath.Join(home, "stats", "ledger.jsonl"))
+		t.Fatalf("trailing system messages hid an eligible fresh result: %s", ledger)
+	}
+	var rewritten wireRequest
+	if err := json.Unmarshal(got.body, &rewritten); err != nil {
+		t.Fatal(err)
+	}
+	if len(rewritten.Messages) != len(req.Messages) {
+		t.Fatal("rewrite changed the message count")
+	}
+	for i := len(req.Messages) - 2; i < len(req.Messages); i++ {
+		if !bytes.Equal(rewritten.Messages[i], req.Messages[i]) {
+			t.Fatal("system message did not retain its bytes and position")
+		}
+	}
+}
+
 func TestLiveFallsBackToOriginalWhenRejected(t *testing.T) {
 	var bodies []string
 	api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

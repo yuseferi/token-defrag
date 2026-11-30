@@ -23,8 +23,10 @@ type Block map[string]any
 
 // Message is one Messages-API conversation turn.
 type Message struct {
-	Role    string  `json:"role"`
-	Content []Block `json:"content"`
+	Role         string          `json:"role"`
+	Content      []Block         `json:"content"`
+	ClearAt      string          `json:"clear_at,omitempty"`
+	OutputConfig json.RawMessage `json:"output_config,omitempty"`
 	// Origin is 1 plus the message's index in the request it was read from,
 	// or 0 for a message TokenDefrag created. Edited is set once its content
 	// differs from that original. Live mode re-sends unedited messages with

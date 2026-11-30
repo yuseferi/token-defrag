@@ -1,7 +1,9 @@
 package rules
 
 import (
+	"encoding/json"
 	"fmt"
+	"strings"
 
 	"github.com/yuseferi/token-defrag/internal/transcript"
 )
@@ -17,7 +19,8 @@ func (e *ValidationError) Error() string {
 }
 
 // Validate checks that a transformed request is still a well-formed Messages
-// API conversation: it starts and ends with the user, every
+// API conversation: it starts with the user and ends with the user or a
+// supported system message. Every
 // tool_use is answered by a tool_result in the next message, and every
 // tool_result answers a tool_use in the previous message. Live mode sends the
 // original request whenever this fails.
@@ -28,16 +31,19 @@ func Validate(messages []transcript.Message) *ValidationError {
 	if messages[0].Role != "user" {
 		return &ValidationError{Code: "invalid_start_role"}
 	}
-	if last := len(messages) - 1; messages[last].Role != "user" {
+	if last := len(messages) - 1; messages[last].Role != "user" && messages[last].Role != "system" {
 		return &ValidationError{Code: "invalid_end_role", Message: last}
 	}
 	for i, message := range messages {
-		if message.Role != "user" && message.Role != "assistant" {
+		if message.Role != "user" && message.Role != "assistant" && message.Role != "system" {
 			return &ValidationError{Code: "invalid_role", Message: i}
 		}
-		if len(message.Content) == 0 {
+		if len(message.Content) == 0 && !effortOnly(message) {
 			return &ValidationError{Code: "empty_message", Message: i}
 		}
+	}
+	if err := validateSystemMessages(messages); err != nil {
+		return err
 	}
 	for i, message := range messages {
 		uses := map[string]bool{}
@@ -83,6 +89,52 @@ func Validate(messages []transcript.Message) *ValidationError {
 				}
 			}
 		}
+	}
+	return nil
+}
+
+func effortOnly(message transcript.Message) bool {
+	if message.Role != "system" || len(message.Content) != 0 || len(message.OutputConfig) == 0 || message.ClearAt != "" {
+		return false
+	}
+	var config map[string]json.RawMessage
+	var effort string
+	return json.Unmarshal(message.OutputConfig, &config) == nil && len(config) == 1 &&
+		json.Unmarshal(config["effort"], &effort) == nil && effort != ""
+}
+
+// Consecutive system messages act as one section. Text and tool changes must
+// follow a user (or a server tool result) and precede an assistant or the end.
+// An effort-only section can follow any turn, but cannot interrupt a tool pair.
+func validateSystemMessages(messages []transcript.Message) *ValidationError {
+	for start := 1; start < len(messages); {
+		if messages[start].Role != "system" {
+			start++
+			continue
+		}
+		end := start
+		content, toolChange := false, false
+		for end < len(messages) && messages[end].Role == "system" {
+			for _, block := range messages[end].Content {
+				switch kind(block) {
+				case "text":
+				case "tool_addition", "tool_removal":
+					toolChange = true
+				default:
+					return &ValidationError{Code: "invalid_system_content", Message: end}
+				}
+				content = true
+			}
+			end++
+		}
+		if content {
+			before := messages[start-1]
+			serverResult := before.Role == "assistant" && strings.HasSuffix(kind(before.Content[len(before.Content)-1]), "_tool_result")
+			if (before.Role != "user" && !(serverResult && !toolChange)) || (end < len(messages) && messages[end].Role != "assistant") {
+				return &ValidationError{Code: "invalid_system_placement", Message: start}
+			}
+		}
+		start = end
 	}
 	return nil
 }
