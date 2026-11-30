@@ -76,6 +76,22 @@ across similar sessions. Use `tokendefrag live off` to restore the shadow defaul
 If old context dominates in OpenCode, use its [built-in compaction](https://opencode.ai/docs/compaction)
 or start a new session with `/new` for unrelated work.
 
+### Estimate Codex CLI and Pi sessions
+
+Codex CLI and Pi get the same offline estimate, with no setup. Use **v0.8.0** or later for current
+OpenAI model prices:
+
+```sh
+tokendefrag doctor                                  # shows which agent histories it found
+tokendefrag estimate --agent codex --since 30d      # ~/.codex (or $CODEX_HOME)
+tokendefrag estimate --agent pi --since 30d         # ~/.pi/agent
+```
+
+Use `--codex-home` or `--pi-dir` if your sessions live elsewhere, or plain `tokendefrag estimate` to
+cover every agent it finds. The report is read-only and numeric. Models without a known price are
+counted as unpriced and left out of the dollar totals. Live rewriting and shadow mode are for Claude
+Code and OpenCode only; for Codex and Pi this is an estimate of where the spend goes.
+
 ## Results
 
 The numbers come from three different kinds of test. They answer different questions, so they are
