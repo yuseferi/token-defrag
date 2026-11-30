@@ -76,6 +76,22 @@ across similar sessions. Use `tokendefrag live off` to restore the shadow defaul
 If old context dominates in OpenCode, use its [built-in compaction](https://opencode.ai/docs/compaction)
 or start a new session with `/new` for unrelated work.
 
+### Estimate Codex CLI and Pi sessions
+
+Codex CLI and Pi get the same offline estimate, with no setup. Use **v0.8.0** or later for current
+OpenAI model prices:
+
+```sh
+tokendefrag doctor                                  # shows which agent histories it found
+tokendefrag estimate --agent codex --since 30d      # ~/.codex (or $CODEX_HOME)
+tokendefrag estimate --agent pi --since 30d         # ~/.pi/agent
+```
+
+Use `--codex-home` or `--pi-dir` if your sessions live elsewhere, or plain `tokendefrag estimate` to
+cover every agent it finds. The report is read-only and numeric. Models without a known price are
+counted as unpriced and left out of the dollar totals. Live rewriting and shadow mode are for Claude
+Code and OpenCode only; for Codex and Pi this is an estimate of where the spend goes.
+
 ## Results
 
 The numbers come from three different kinds of test. They answer different questions, so they are
@@ -134,7 +150,9 @@ re-read is cheaper per token, but it happens on every call, and the conversation
 On the [reproducible benchmark corpus](docs/benchmarks.md), re-reading and rewriting the context
 cache accounted for **$108.73 of $118.57** in modeled cost across 20 synthetic Claude Code sessions.
 Run `tokendefrag estimate` to see the breakdown for your own history. It reads the last 30 days of
-Claude Code transcripts and OpenCode's local database without modifying them.
+Claude Code transcripts and OpenCode's local database without modifying them. It also reads Codex CLI
+rollouts and Pi sessions, offline and read-only, so you can see where those agents' spend goes. Live
+rewriting is available for Claude Code and OpenCode only.
 
 ## Benchmarks
 
@@ -295,7 +313,7 @@ or `task build` from the checkout.
 
 | `estimate` flag | Default | Meaning |
 |---|---|---|
-| `--agent NAME` | `all` | `claude`, `opencode`, or `all` that exist |
+| `--agent NAME` | `all` | `claude`, `opencode`, `codex`, `pi`, or `all` that exist |
 | `--since DATE` | `30d` | `YYYY-MM-DD`, `Nd`, or `Nh`; `0d` disables the filter |
 | `--project TEXT` | all | Project-directory substring; never printed |
 | `--threshold N` | `200000` | Context size that triggers the old-turn summary |
