@@ -399,6 +399,10 @@ func (s *scenario) visit(file transcript.File, call transcript.Call) {
 	before, priced := options.Prices.Price(model, call.Usage)
 	automaticCache := file.Agent == codex.Agent || (file.Agent == pi.Agent && call.Provider == "openai" && call.Usage.Cache5m+call.Usage.Cache1h == 0)
 	readMultiplier, writeMultiplier := 0.1, 1.25
+	premiumRebuild := false
+	if automaticCache {
+		writeMultiplier = 1
+	}
 	if price, _, found := options.Prices.Lookup(model); found && price.Input > 0 {
 		readMultiplier = price.CacheRead / price.Input
 		fiveMinute, oneHour := options.Prices.WriteMultipliers(price)
@@ -407,16 +411,24 @@ func (s *scenario) visit(file transcript.File, call transcript.Call) {
 		} else {
 			writeMultiplier = fiveMinute
 		}
-	}
-	if automaticCache {
-		writeMultiplier = 1
+		if automaticCache {
+			writeMultiplier = 1
+			if price.CacheWrite != nil {
+				writeMultiplier = fiveMinute
+				premiumRebuild = fiveMinute > 1
+			}
+		}
 	}
 	plan := rules.Plan{}
 	if !call.Auxiliary {
+		ttl := cacheTTL(call.Usage)
+		if automaticCache && premiumRebuild {
+			ttl = 30 * time.Minute
+		}
 		plan = rules.ApplyRequest(state, rules.Request{Messages: call.Messages, ContextTokens: state.PreviousPrompt,
-			At: call.At, CacheTTL: cacheTTL(call.Usage), WriteMultiplier: writeMultiplier, ReadMultiplier: readMultiplier, Enforced: options.Enforced}, options.Rules)
+			At: call.At, CacheTTL: ttl, WriteMultiplier: writeMultiplier, ReadMultiplier: readMultiplier, Enforced: options.Enforced}, options.Rules)
 	}
-	afterUsage := counterfactualFor(call.Usage, plan, state.FloorTokens, automaticCache)
+	afterUsage := counterfactualFor(call.Usage, plan, state.FloorTokens, automaticCache, premiumRebuild)
 	after, afterPriced := options.Prices.Price(model, afterUsage)
 	if !priced || !afterPriced {
 		session.UnpricedCalls++
@@ -482,7 +494,7 @@ func (s *scenario) visit(file transcript.File, call transcript.Call) {
 		rule.Firings++
 		session.Condensations++
 		report.Summary.Condensations++
-		without := counterfactualFor(call.Usage, withoutPlan(plan, name), state.FloorTokens, automaticCache)
+		without := counterfactualFor(call.Usage, withoutPlan(plan, name), state.FloorTokens, automaticCache, premiumRebuild)
 		if withoutCost, ok := options.Prices.Price(model, without); ok && priced && afterPriced {
 			value := withoutCost.Total() - after.Total()
 			rule.AvoidedCost += value
@@ -504,17 +516,25 @@ func (s *scenario) visit(file transcript.File, call transcript.Call) {
 	}
 }
 
-// Automatic caches bill uncached tokens at input rates, including rebuilds.
-func counterfactualFor(base pricing.Usage, plan rules.Plan, floor int64, automatic bool) pricing.Usage {
+// Automatic-cache input is eligible for trimming. Newly invalidated cached
+// tokens are writes only when the model has an explicit write premium.
+func counterfactualFor(base pricing.Usage, plan rules.Plan, floor int64, automatic, premiumRebuild bool) pricing.Usage {
 	if !automatic {
 		return counterfactual(base, plan, floor)
 	}
+	input := base.Input
 	base.Cache5m += base.Input
 	base.Input = 0
 	out := counterfactual(base, plan, floor)
-	out.Input = out.Cache5m + out.Cache1h
-	out.Cache5m = 0
-	out.Cache1h = 0
+	if premiumRebuild {
+		ordinary := min(out.Cache5m, input)
+		out.Input = ordinary
+		out.Cache5m -= ordinary
+	} else {
+		out.Input = out.Cache5m + out.Cache1h
+		out.Cache5m = 0
+		out.Cache1h = 0
+	}
 	return out
 }
 

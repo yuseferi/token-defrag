@@ -19,8 +19,8 @@ func TestRolloutUsageAndPrivacy(t *testing.T) {
 {"type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"private prompt"}]}}
 {"type":"event_msg","payload":{"type":"token_count","info":null}}
 {"type":"response_item","payload":{"type":"message","role":"assistant","content":[{"type":"output_text","text":"private output"}]}}
-{"type":"event_msg","payload":{"type":"token_count","info":{"last_token_usage":{"input_tokens":100,"cached_input_tokens":75,"output_tokens":20},"total_token_usage":{"input_tokens":100,"cached_input_tokens":75,"output_tokens":20}}}}
-{"type":"event_msg","payload":{"type":"token_count","info":{"last_token_usage":{"input_tokens":100,"cached_input_tokens":75,"output_tokens":20},"total_token_usage":{"input_tokens":100,"cached_input_tokens":75,"output_tokens":20}}}}
+{"type":"event_msg","payload":{"type":"token_count","info":{"last_token_usage":{"input_tokens":100,"cached_input_tokens":75,"cache_write_input_tokens":10,"output_tokens":20},"total_token_usage":{"input_tokens":100,"cached_input_tokens":75,"cache_write_input_tokens":10,"output_tokens":20}}}}
+{"type":"event_msg","payload":{"type":"token_count","info":{"last_token_usage":{"input_tokens":100,"cached_input_tokens":75,"cache_write_input_tokens":10,"output_tokens":20},"total_token_usage":{"input_tokens":100,"cached_input_tokens":75,"cache_write_input_tokens":10,"output_tokens":20}}}}
 {"type":"response_item","payload":{"type":"message","role":"assistant","content":[{"type":"output_text","text":"missing"}]}}
 `
 	if err := os.WriteFile(filepath.Join(dir, "rollout-1.jsonl"), []byte(data), 0600); err != nil {
@@ -35,7 +35,7 @@ func TestRolloutUsageAndPrivacy(t *testing.T) {
 		t.Fatalf("calls %d missing %d err %v", len(calls), missing, err)
 	}
 	u := calls[0].Usage
-	if u.Input != 25 || u.CacheRead != 75 || u.Output != 20 {
+	if u.Input != 15 || u.CacheRead != 75 || u.Cache5m != 10 || u.Output != 20 {
 		t.Fatalf("usage %+v", u)
 	}
 	again, m2, err := Read(files[0])

@@ -94,3 +94,69 @@ func TestWriteSplits(t *testing.T) {
 		t.Fatal("default is 5m")
 	}
 }
+
+func TestOpenAIPrices(t *testing.T) {
+	table, err := LoadFile("../../prices.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Standard short and long context rates: input, output, read, 30m, 12h.
+	rows := []struct {
+		name        string
+		short, long [5]float64
+	}{
+		{"gpt-6.2-astra", [5]float64{8, 40, .4, 10, 20}, [5]float64{16, 60, .8, 20, 40}},
+		{"gpt-6.2-sol", [5]float64{2, 10, .1, 2.5, 5}, [5]float64{4, 15, .2, 5, 10}},
+		{"gpt-6-astra", [5]float64{10, 50, 1, 12.5, 25}, [5]float64{20, 75, 2, 25, 50}},
+		{"gpt-6.1-sol", [5]float64{2, 10, .1, 2.5, 5}, [5]float64{4, 15, .2, 5, 10}},
+		{"gpt-6.1-terra", [5]float64{1, 5, .05, 1.25, 2.5}, [5]float64{2, 7.5, .1, 2.5, 5}},
+		{"gpt-6-luna", [5]float64{.1, .5, .01, .125, .25}, [5]float64{.2, .75, .02, .25, .5}},
+		{"gpt-6-sol", [5]float64{2, 10, .2, 2.5, 5}, [5]float64{4, 15, .4, 5, 10}},
+		{"gpt-5.6-terra", [5]float64{2, 12, .2, 2.5, 5}, [5]float64{4, 18, .4, 5, 10}},
+		{"gpt-5.6-luna", [5]float64{.2, 1.2, .02, .25, .5}, [5]float64{.4, 1.8, .04, .5, 1}},
+		{"gpt-5.5", [5]float64{5, 30, .5, 5, 5}, [5]float64{10, 45, 1, 10, 10}},
+		{"gpt-5.4", [5]float64{2.5, 15, .25, 2.5, 2.5}, [5]float64{5, 22.5, .5, 5, 5}},
+		{"gpt-5.4-mini", [5]float64{.75, 4.5, .075, .75, .75}, [5]float64{}},
+		{"gpt-5.4-nano", [5]float64{.2, 1.25, .02, .2, .2}, [5]float64{}},
+		{"gpt-5.3-codex", [5]float64{1.75, 14, .175, 1.75, 1.75}, [5]float64{}},
+		{"gpt-5.2-codex", [5]float64{1.75, 14, .175, 1.75, 1.75}, [5]float64{}},
+		{"gpt-5.1-codex", [5]float64{1.25, 10, .125, 1.25, 1.25}, [5]float64{}},
+		{"gpt-5.1-codex-max", [5]float64{1.25, 10, .125, 1.25, 1.25}, [5]float64{}},
+		{"gpt-5.1-codex-mini", [5]float64{.25, 2, .025, .25, .25}, [5]float64{}},
+		{"gpt-5.2", [5]float64{1.75, 14, .175, 1.75, 1.75}, [5]float64{}},
+		{"gpt-5.1", [5]float64{1.25, 10, .125, 1.25, 1.25}, [5]float64{}},
+		{"gpt-5", [5]float64{1.25, 10, .125, 1.25, 1.25}, [5]float64{}},
+	}
+	for _, row := range rows {
+		t.Run(row.name, func(t *testing.T) {
+			for _, input := range []int64{271997, 271998} {
+				u := Usage{Input: input, Output: 1, CacheRead: 1, Cache5m: 1, Cache1h: 1}
+				got, ok := table.Price("codex/"+row.name, u)
+				if !ok {
+					t.Fatal("unpriced")
+				}
+				want := row.short
+				if input == 271998 && row.long != [5]float64{} {
+					want = row.long
+				}
+				values := [5]float64{got.Input * 1e6 / float64(input), got.Output * 1e6, got.CacheRead * 1e6, got.Cache5m * 1e6, got.Cache1h * 1e6}
+				for i := range values {
+					if math.Abs(values[i]-want[i]) > 1e-9 {
+						t.Fatalf("input %d rates %v want %v", input, values, want)
+					}
+				}
+			}
+		})
+	}
+	for input, want := range map[string]string{"codex/gpt-5-1-codex-high": "codex/gpt-5.1-codex", "codex/gpt-5-1-codex-max-xhigh": "codex/gpt-5.1-codex-max", "codex/gpt-5-4": "codex/gpt-5.4", "codex/gpt-5.2-codex": "codex/gpt-5.2-codex"} {
+		_, id, ok := table.Lookup(input)
+		if !ok || id != want {
+			t.Errorf("%s => %s, %v", input, id, ok)
+		}
+	}
+	for _, id := range []string{"codex/gpt-5.6-sol", "codex/gpt-5-1-codex-unknown-high", "codex/gpt-6.3-sol", "codex/gpt-5.4-mini-mystery"} {
+		if _, _, ok := table.Lookup(id); ok {
+			t.Errorf("%s must be unpriced", id)
+		}
+	}
+}

@@ -25,10 +25,12 @@ func (u Usage) PromptTokens() int64 { return u.Input + u.Cache5m + u.Cache1h + u
 
 // LongContext optionally replaces all rates when a prompt passes a threshold.
 type LongContext struct {
-	Over      int64   `yaml:"over" json:"over"`
-	Input     float64 `yaml:"input" json:"input"`
-	Output    float64 `yaml:"output" json:"output"`
-	CacheRead float64 `yaml:"cache_read" json:"cache_read"`
+	Over               int64    `yaml:"over" json:"over"`
+	Input              float64  `yaml:"input" json:"input"`
+	Output             float64  `yaml:"output" json:"output"`
+	CacheRead          float64  `yaml:"cache_read" json:"cache_read"`
+	CacheWrite         *float64 `yaml:"cache_write,omitempty" json:"cache_write,omitempty"`
+	CacheWriteExtended *float64 `yaml:"cache_write_extended,omitempty" json:"cache_write_extended,omitempty"`
 }
 
 // Model contains prices in USD per million tokens.
@@ -39,7 +41,8 @@ type Model struct {
 	LongContext *LongContext `yaml:"long_context" json:"long_context,omitempty"`
 	// CacheWrite, when set, is the absolute cache-write price for both cache
 	// lifetimes and replaces the provider's multipliers.
-	CacheWrite *float64 `yaml:"cache_write,omitempty" json:"cache_write,omitempty"`
+	CacheWrite         *float64 `yaml:"cache_write,omitempty" json:"cache_write,omitempty"`
+	CacheWriteExtended *float64 `yaml:"cache_write_extended,omitempty" json:"cache_write_extended,omitempty"`
 }
 
 // WriteMultipliers returns this model's cache-write cost relative to input.
@@ -48,7 +51,11 @@ func (t *Table) WriteMultipliers(model Model) (fiveMinute, oneHour float64) {
 		if model.Input <= 0 {
 			return 1, 1
 		}
-		return *model.CacheWrite / model.Input, *model.CacheWrite / model.Input
+		oneHour := *model.CacheWrite
+		if model.CacheWriteExtended != nil {
+			oneHour = *model.CacheWriteExtended
+		}
+		return *model.CacheWrite / model.Input, oneHour / model.Input
 	}
 	return t.CacheWrite.FiveMinute, t.CacheWrite.OneHour
 }
@@ -175,6 +182,26 @@ func normalize(model string) string {
 // Unknown model IDs are unpriced rather than silently assigned another model's price.
 func (t *Table) Lookup(model string) (Model, string, bool) {
 	name := normalize(model)
+	// Only normalize Codex-scoped OpenAI IDs, and require an exact priced
+	// target after removing a recognized reasoning-effort suffix.
+	if strings.HasPrefix(name, "codex/gpt-") {
+		candidate := name
+		for _, effort := range []string{"-minimal", "-low", "-medium", "-high", "-xhigh"} {
+			if strings.HasSuffix(candidate, effort) {
+				candidate = strings.TrimSuffix(candidate, effort)
+				break
+			}
+		}
+		parts := strings.Split(candidate, "-")
+		if len(parts) >= 3 && len(parts[1]) == 1 && parts[1][0] >= '0' && parts[1][0] <= '9' && len(parts[2]) == 1 && parts[2][0] >= '0' && parts[2][0] <= '9' {
+			parts[1] += "." + parts[2]
+			parts = append(parts[:2], parts[3:]...)
+			candidate = strings.Join(parts, "-")
+		}
+		if price, ok := t.Models[candidate]; ok {
+			return price, candidate, true
+		}
+	}
 	for _, id := range t.ids {
 		if name != id && !strings.HasPrefix(name, id+"-") && !strings.HasPrefix(name, id+"@") {
 			continue
@@ -212,14 +239,29 @@ func (t *Table) Price(model string, usage Usage) (Costs, bool) {
 		return Costs{}, false
 	}
 	input, output, cacheRead := price.Input, price.Output, price.CacheRead
+	write, writeExtended := price.CacheWrite, price.CacheWriteExtended
 	if price.LongContext != nil && usage.PromptTokens() > price.LongContext.Over {
 		input = price.LongContext.Input
 		output = price.LongContext.Output
 		cacheRead = price.LongContext.CacheRead
+		write, writeExtended = price.LongContext.CacheWrite, price.LongContext.CacheWriteExtended
+		// Older entries without tier-specific write prices retain their original
+		// multipliers, including the no-premium automatic-cache case.
+		if write == nil && price.CacheWrite != nil {
+			w := input * (*price.CacheWrite / price.Input)
+			write = &w
+		}
+		if writeExtended == nil && price.CacheWriteExtended != nil {
+			w := input * (*price.CacheWriteExtended / price.Input)
+			writeExtended = &w
+		}
 	}
 	write5m, write1h := input*t.CacheWrite.FiveMinute, input*t.CacheWrite.OneHour
-	if price.CacheWrite != nil {
-		write5m, write1h = *price.CacheWrite, *price.CacheWrite
+	if write != nil {
+		write5m, write1h = *write, *write
+		if writeExtended != nil {
+			write1h = *writeExtended
+		}
 	}
 	return Costs{
 		Input:     input * float64(usage.Input) / 1e6,
