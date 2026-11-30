@@ -15,15 +15,15 @@ and agent behaviour held unchanged; they are not measured bills.
 
 | Workload | What it simulates | Sessions | API calls | Cost before | Cost after | Saving |
 |---|---|---:|---:|---:|---:|---:|
-| `quick-fix` | Short bug fix: a few reads, one edit, one test run | 8 | 75 | $1.37 | $1.35 | **1.0%** |
+| `quick-fix` | Short bug fix: a few reads, one edit, one test run | 8 | 75 | $1.37 | $1.35 | **0.9%** |
 | `feature` | Feature work: read, edit, re-read, test, repeat | 4 | 322 | $13.64 | $13.27 | **2.7%** |
-| `debugging` | Debugging with long, noisy build and test logs | 3 | 248 | $14.47 | $9.96 | **31.2%** |
-| `api-research` | MCP and API tools returning pretty-printed JSON | 3 | 220 | $19.76 | $7.45 | **62.3%** |
-| `marathon` | All-day refactor that grows far past 200k tokens | 2 | 527 | $69.33 | $33.87 | **51.2%** |
-| **All** | | 20 | 1,392 | $118.57 | $65.90 | **44.4%** |
+| `debugging` | Debugging with long, noisy build and test logs | 3 | 248 | $14.47 | $10.68 | **26.2%** |
+| `api-research` | MCP and API tools returning pretty-printed JSON | 3 | 220 | $19.76 | $7.46 | **62.3%** |
+| `marathon` | All-day refactor that grows far past 200k tokens | 2 | 527 | $69.33 | $35.00 | **49.5%** |
+| **All** | | 20 | 1,392 | $118.57 | $67.77 | **42.8%** |
 
 The saving column is the conservative scenario (accounts that enforce the thinking-prefix check).
-With history edits allowed, the whole corpus saves 44.6%.
+With history edits allowed, the whole corpus saves 43.0%.
 
 Short sessions are left almost untouched by design: nothing is condensed until it pays for
 its own cache rebuild. The saving grows with session length and with noisy tool output.
@@ -32,9 +32,9 @@ its own cache rebuild. The saving grows with session length and with noisy tool 
 
 | Rule | `quick-fix` | `feature` | `debugging` | `api-research` | `marathon` | All |
 |---|---:|---:|---:|---:|---:|---:|
-| Old-turn summary | $0.00 | $0.00 | $0.00 | $0.00 | $31.12 | $31.12 |
-| Large-output trim | $0.01 | $0.37 | $0.40 | $11.54 | $2.15 | $14.47 |
-| Terminal noise | $0.00 | $0.00 | $4.11 | $0.00 | $2.20 | $6.31 |
+| Old-turn summary | $0.00 | $0.00 | $0.00 | $0.00 | $30.37 | $30.37 |
+| Large-output trim | $0.01 | $0.37 | $1.29 | $11.53 | $2.62 | $15.83 |
+| Terminal noise | $0.00 | $0.00 | $2.49 | $0.00 | $1.33 | $3.83 |
 | JSON minify | $0.00 | $0.00 | $0.00 | $0.77 | $0.00 | $0.77 |
 | Stale reads | $0.00 | $0.00 | $0.00 | $0.00 | $0.00 | $0.00 |
 | Repeated searches | $0.00 | $0.00 | $0.00 | $0.00 | $0.00 | $0.00 |

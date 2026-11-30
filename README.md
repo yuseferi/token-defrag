@@ -6,7 +6,7 @@
 TokenDefrag shortens noisy tool output, keeps diagnostics, and can summarize older turns in Claude Code.
 
 **Up to 26% estimated saving on long sessions** · **28.4% fewer prompt tokens** in a hosted OpenCode test ·
-**44.4%** on the synthetic benchmark. [Results by source](#results)
+**42.8%** on the synthetic benchmark. [Results by source](#results)
 
 [![CI](https://github.com/yuseferi/token-defrag/actions/workflows/ci.yml/badge.svg)](https://github.com/yuseferi/token-defrag/actions/workflows/ci.yml)
 [![Release](https://img.shields.io/github/v/release/yuseferi/token-defrag?color=69e5bd)](https://github.com/yuseferi/token-defrag/releases)
@@ -112,8 +112,8 @@ A hosted Claude Code long-session pair has not yet sent a condensed request, so 
 
 ### Synthetic benchmark and mock eval: controlled, reproducible
 
-On the [offline synthetic benchmark](docs/benchmarks.md), the estimate is **44.4% lower API-equivalent
-cost** overall, from 1.0% on quick fixes to 62.3% on API-heavy workloads. In the Claude Code
+On the [offline synthetic benchmark](docs/benchmarks.md), the estimate is **42.8% lower API-equivalent
+cost** overall, from 0.9% on quick fixes to 62.3% on API-heavy workloads. In the Claude Code
 [paired mock eval](docs/eval.md#offline-results), live mode rewrote 120 requests and sent
 **37.3% fewer prompt tokens** with every task still passing. These use generated workloads that are
 rich in long sessions and noisy output, plus simulated prices. They check the mechanism and compare
@@ -147,12 +147,12 @@ the same numbers with `task bench`.
 
 | Workload | What it simulates | Saving |
 |---|---|---:|
-| `quick-fix` | A few reads, one edit, one test run | 1.0% |
+| `quick-fix` | A few reads, one edit, one test run | 0.9% |
 | `feature` | Read, edit, re-read, test, repeat | 2.7% |
-| `debugging` | Long, noisy build and test logs | 31.2% |
+| `debugging` | Long, noisy build and test logs | 26.2% |
 | `api-research` | MCP and API tools returning pretty-printed JSON | 62.3% |
-| `marathon` | An all-day refactor far past 200k tokens | 51.2% |
-| **All** | | **44.4%** |
+| `marathon` | An all-day refactor far past 200k tokens | 49.5% |
+| **All** | | **42.8%** |
 
 The synthetic corpus is deliberately rich in long sessions and noisy output, so it likely saves
 more than a typical month of real work; it exists to catch regressions and compare designs. Your own history is the test
