@@ -8,6 +8,8 @@ for Claude Code and OpenCode.**
 TokenDefrag aims to reduce the repeated context cost of long coding-agent
 sessions while preserving task quality and the prompt cache. The targets are
 **Claude Code** and **OpenCode**.
+Offline estimates also read Codex CLI and Pi sessions; live adapters remain
+limited to Claude Code and OpenCode.
 
 - `estimate` answers, offline: what would the rules have saved on the sessions
   already recorded?

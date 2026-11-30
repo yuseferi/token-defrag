@@ -137,7 +137,7 @@ func TextWith(w io.Writer, value estimate.Report, options Options) error {
 		for _, price := range value.InferredPrices {
 			calls += price.Calls
 		}
-		line("%d models priced from OpenCode's own recorded costs (%s calls); --verbose lists them.", len(value.InferredPrices), count(calls))
+		line("%d models priced from agents' recorded costs (%s calls); --verbose lists them.", len(value.InferredPrices), count(calls))
 	}
 	if s.UnpricedCalls > 0 {
 		line("%s calls use a model with no pinned price; they are excluded from dollar totals, not treated as free.", count(s.UnpricedCalls))
@@ -220,6 +220,10 @@ func agentLabel(name string) string {
 		return "Claude Code"
 	case "opencode":
 		return "OpenCode"
+	case "codex":
+		return "Codex CLI"
+	case "pi":
+		return "Pi"
 	}
 	return name
 }

@@ -14,8 +14,10 @@ import (
 	"strings"
 	"time"
 
+	"github.com/yuseferi/token-defrag/internal/codex"
 	"github.com/yuseferi/token-defrag/internal/estimate"
 	"github.com/yuseferi/token-defrag/internal/opencode"
+	"github.com/yuseferi/token-defrag/internal/pi"
 	"github.com/yuseferi/token-defrag/internal/pricing"
 	"github.com/yuseferi/token-defrag/internal/report"
 	"github.com/yuseferi/token-defrag/internal/rules"
@@ -65,15 +67,17 @@ Usage:
   tdf is the short alias for tokendefrag.
 
 Estimate flags:
-  --agent NAME       claude, opencode, or all (default all that exist)
+  --agent NAME       claude, opencode, codex, pi, or all (default all that exist)
   --root PATH        Claude Code transcript file or root (default ~/.claude/projects)
   --opencode-db PATH OpenCode database (default ~/.local/share/opencode/opencode.db)
+  --codex-home PATH  Codex state directory (default $CODEX_HOME or ~/.codex)
+  --pi-dir PATH      Pi agent directory (default ~/.pi/agent)
   --since DATE       YYYY-MM-DD, 7d, 30d, or 24h (default 30d)
   --project TEXT     Filter by project directory substring (never printed)
   --threshold N      Context trigger in tokens (default 200000)
   --provider NAME    anthropic (the only Phase 0 provider)
   --prices PATH      Use a local price table (default embedded prices.yaml)
-  --no-infer-prices  Do not price unknown OpenCode models from their recorded costs
+  --no-infer-prices  Do not price unknown models from recorded costs
   --top N            Largest sessions to list (default 8, 0 hides them)
   --verbose          Add safety counters, cache-rebuild detail, and assumptions
   --json             Machine-readable full report
@@ -199,8 +203,10 @@ func runEstimate(args []string, stdout, stderr io.Writer) error {
 		defaultRoot = filepath.Join(configDir, "projects")
 	}
 	root := flags.String("root", defaultRoot, "local transcript root")
-	agent := flags.String("agent", "all", "claude, opencode, or all")
+	agent := flags.String("agent", "all", "claude, opencode, codex, pi, or all")
 	openCodeDB := flags.String("opencode-db", opencode.DefaultDB(), "OpenCode database")
+	codexHome := flags.String("codex-home", codex.DefaultHome(), "Codex state directory")
+	piDir := flags.String("pi-dir", pi.DefaultDir(), "Pi agent directory")
 	noInfer := flags.Bool("no-infer-prices", false, "leave models outside the price table unpriced")
 	sinceText := flags.String("since", "30d", "date or duration")
 	project := flags.String("project", "", "project filter")
@@ -220,11 +226,15 @@ func runEstimate(args []string, stdout, stderr io.Writer) error {
 	set := map[string]bool{}
 	flags.Visit(func(f *flag.Flag) { set[f.Name] = true })
 	if !set["agent"] {
-		switch {
-		case set["root"] && !set["opencode-db"]:
-			*agent = "claude"
-		case set["opencode-db"] && !set["root"]:
-			*agent = "opencode"
+		count := 0
+		for _, v := range []struct{ flag, agent string }{{"root", "claude"}, {"opencode-db", "opencode"}, {"codex-home", "codex"}, {"pi-dir", "pi"}} {
+			if set[v.flag] {
+				count++
+				*agent = v.agent
+			}
+		}
+		if count != 1 {
+			*agent = "all"
 		}
 	}
 	var since *time.Time
@@ -241,7 +251,7 @@ func runEstimate(args []string, stdout, stderr io.Writer) error {
 	}
 	config := rules.DefaultConfig()
 	config.ThresholdTokens = *threshold
-	value, err := estimate.Run(estimate.Options{Agent: *agent, OpenCodeDB: *openCodeDB, NoInferPrices: *noInfer, Root: *root, Since: since, SinceLabel: *sinceText,
+	value, err := estimate.Run(estimate.Options{Agent: *agent, OpenCodeDB: *openCodeDB, CodexHome: *codexHome, PiDir: *piDir, NoInferPrices: *noInfer, Root: *root, Since: since, SinceLabel: *sinceText,
 		Project: *project, Provider: *provider, Prices: table, Rules: config})
 	if err != nil {
 		return err
@@ -292,6 +302,8 @@ func runDoctor(args []string, stdout io.Writer) error {
 		defaultRoot = filepath.Join(configDir, "projects")
 	}
 	root := flags.String("root", defaultRoot, "transcript root")
+	codexHome := flags.String("codex-home", codex.DefaultHome(), "Codex state directory")
+	piDir := flags.String("pi-dir", pi.DefaultDir(), "Pi agent directory")
 	if err := flags.Parse(args); err != nil {
 		return err
 	}
@@ -327,6 +339,16 @@ func runDoctor(args []string, stdout io.Writer) error {
 		fmt.Fprintln(stdout, "OpenCode database: not found")
 	} else {
 		fmt.Fprintf(stdout, "OpenCode database: readable (%d sessions)\n", len(sessions))
+	}
+	if sessions, err := codex.Discover(*codexHome, nil, ""); err != nil {
+		fmt.Fprintln(stdout, "Codex sessions: not found")
+	} else {
+		fmt.Fprintf(stdout, "Codex sessions: readable (%d sessions)\n", len(sessions))
+	}
+	if sessions, err := pi.Discover(*piDir, nil, ""); err != nil {
+		fmt.Fprintln(stdout, "Pi sessions: not found")
+	} else {
+		fmt.Fprintf(stdout, "Pi sessions: readable (%d sessions)\n", len(sessions))
 	}
 	if table, err := loadPrices(""); err == nil {
 		fmt.Fprintf(stdout, "Pinned price table: embedded, %d models, dated %s\n", len(table.Models), table.AsOf)

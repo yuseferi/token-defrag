@@ -19,6 +19,13 @@ type InferredRate struct {
 	Residual float64
 }
 
+// RateSample is a recorded, provider-attributed call used for rate inference.
+type RateSample struct {
+	Provider, Model string
+	Usage           pricing.Usage
+	Cost            float64
+}
+
 // minInferenceCalls is the fewest calls with a recorded cost needed to infer
 // a model's prices.
 const minInferenceCalls = 20
@@ -53,11 +60,7 @@ func InferRates(path string, since *time.Time) ([]InferredRate, error) {
 		return nil, err
 	}
 	defer rows.Close()
-	type sample struct {
-		x [4]float64
-		y float64
-	}
-	samples := map[[2]string][]sample{}
+	var records []RateSample
 	for rows.Next() {
 		var provider, model *string
 		var cost, input, output, read, write *float64
@@ -67,11 +70,25 @@ func InferRates(path string, since *time.Time) ([]InferredRate, error) {
 		if provider == nil || model == nil || cost == nil || input == nil || output == nil || read == nil || write == nil {
 			continue
 		}
-		key := [2]string{*provider, *model}
-		samples[key] = append(samples[key], sample{x: [4]float64{*input / 1e6, *output / 1e6, *read / 1e6, *write / 1e6}, y: *cost})
+		records = append(records, RateSample{Provider: *provider, Model: *model, Cost: *cost, Usage: pricing.Usage{Input: int64(*input), Output: int64(*output), CacheRead: int64(*read), Cache5m: int64(*write)}})
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err
+	}
+	return FitRates(records), nil
+}
+
+// FitRates fits the same conservative model to samples from any agent.
+func FitRates(records []RateSample) []InferredRate {
+	type sample struct {
+		x [4]float64
+		y float64
+	}
+	samples := map[[2]string][]sample{}
+	for _, rec := range records {
+		u := rec.Usage
+		key := [2]string{rec.Provider, rec.Model}
+		samples[key] = append(samples[key], sample{x: [4]float64{float64(u.Input) / 1e6, float64(u.Output) / 1e6, float64(u.CacheRead) / 1e6, float64(u.Cache5m+u.Cache1h) / 1e6}, y: rec.Cost})
 	}
 	var out []InferredRate
 	for key, items := range samples {
@@ -173,7 +190,7 @@ func InferRates(path string, since *time.Time) ([]InferredRate, error) {
 		}
 		return out[i].Model < out[j].Model
 	})
-	return out, nil
+	return out
 }
 
 func round(value float64) float64 { return math.Round(value*1e6) / 1e6 }
