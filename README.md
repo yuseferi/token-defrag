@@ -10,7 +10,6 @@ OpenCode test · **42.8%** on the synthetic benchmark. [Results by source](#resu
 
 [![CI](https://github.com/yuseferi/token-defrag/actions/workflows/ci.yml/badge.svg)](https://github.com/yuseferi/token-defrag/actions/workflows/ci.yml)
 [![Release](https://img.shields.io/github/v/release/yuseferi/token-defrag?color=69e5bd)](https://github.com/yuseferi/token-defrag/releases)
-[![Go version](https://img.shields.io/github/go-mod/go-version/yuseferi/token-defrag)](go.mod)
 [![License: MIT](https://img.shields.io/badge/license-MIT-69e5bd)](LICENSE)
 [![Claude Code live mode](https://img.shields.io/badge/Claude_Code-live_mode-6bb5ff)](#save-tokens-in-claude-code)
 
@@ -191,7 +190,7 @@ replays it byte for byte, so the cache is rebuilt once and then stays warm on a 
 
 ![Rewrite once, replay forever: naive compression misses the cache every call; frozen rewrites hit it](docs/assets/concept-frozen.png)
 
-One Go engine holds the rules, the frozen rewrites, and the cache accounting. Each agent gets a
+One engine holds the rules, the frozen rewrites, and the cache accounting. Each agent gets a
 thin adapter:
 
 ![One engine, two ways in: a loopback proxy for Claude Code, a plugin for OpenCode, a numbers-only ledger](docs/assets/architecture.png)
