@@ -44,11 +44,13 @@ type Call struct {
 	Messages []Message
 	Root     string
 	ParentID string
-	// Provider is the serving provider when the agent records it (OpenCode).
+	// Provider is the serving provider or price namespace recorded by the reader.
 	Provider string
 	// RecordedCost is the agent's own cost for this call, when it records one.
 	RecordedCost    float64
 	HasRecordedCost bool
+	// Auxiliary usage is billed but not a conversational request eligible for rewrites.
+	Auxiliary bool
 }
 
 // File describes one JSONL transcript without exposing its project path.
@@ -56,7 +58,7 @@ type File struct {
 	Path    string
 	ID      string
 	Project string
-	// Agent names the harness that wrote the file: "claude" or "opencode".
+	// Agent names the harness that wrote the file.
 	Agent string
 }
 

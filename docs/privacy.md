@@ -18,7 +18,13 @@ client.
   queried. The same database holds `credential`, `account`, and other tables;
   TokenDefrag never reads them. Session update time selects sessions for
   `--since`.
-- **Inferred prices:** for OpenCode models the pinned table does not price,
+- **Codex CLI:** rollout JSONL under `$CODEX_HOME/sessions` (default
+  `~/.codex/sessions`, or `--codex-home`), read-only. `history.jsonl`,
+  credentials and configuration are not read.
+- **Pi:** session JSONL under `~/.pi/agent/sessions` (or `--pi-dir`),
+  read-only. The header's working directory is used only for filtering and
+  pseudonymization. Both agents select files by modification time.
+- **Inferred prices:** for OpenCode and Pi models the pinned table does not price,
   TokenDefrag reads only the token counts and recorded cost of each call to fit
   per-token prices. `--no-infer-prices` turns this off.
 

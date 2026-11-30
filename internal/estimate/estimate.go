@@ -11,7 +11,9 @@ import (
 	"sync"
 	"time"
 
+	"github.com/yuseferi/token-defrag/internal/codex"
 	"github.com/yuseferi/token-defrag/internal/opencode"
+	"github.com/yuseferi/token-defrag/internal/pi"
 	"github.com/yuseferi/token-defrag/internal/pricing"
 	"github.com/yuseferi/token-defrag/internal/rules"
 	"github.com/yuseferi/token-defrag/internal/transcript"
@@ -19,10 +21,12 @@ import (
 
 // Options selects local inputs and simulation thresholds.
 type Options struct {
-	// Agent selects transcripts: "claude" (the default), "opencode", or
-	// "all", which skips agents whose history is absent.
+	// Agent selects transcripts: "claude" (the default), "opencode", "codex",
+	// "pi", or "all", which skips agents whose history is absent.
 	Agent        string
 	OpenCodeDB   string
+	CodexHome    string
+	PiDir        string
 	Root         string
 	Since        *time.Time
 	SinceLabel   string
@@ -30,7 +34,7 @@ type Options struct {
 	Provider     string
 	Enforced     bool
 	ScenarioOnly bool
-	// NoInferPrices disables pricing unknown OpenCode models from its
+	// NoInferPrices disables pricing unknown OpenCode and Pi models from their
 	// recorded per-call costs.
 	NoInferPrices bool
 	Prices        *pricing.Table
@@ -101,6 +105,7 @@ type Summary struct {
 	HistoryRewriteCalls     int            `json:"history_rewrite_calls"`
 	UnpricedCalls           int            `json:"unpriced_calls"`
 	Skipped                 map[string]int `json:"skipped"`
+	TokenUsage              *pricing.Usage `json:"token_usage,omitempty"`
 }
 
 // Report is the stable JSON schema emitted by tokendefrag estimate --json.
@@ -172,9 +177,22 @@ func Run(options Options) (Report, error) {
 	}
 	// Transcripts are parsed once; every scenario keeps independent frozen
 	// state and only reads the shared call, so scenarios run concurrently.
+	missingUsage := 0
 	read := func(file transcript.File) ([]transcript.Call, error) {
 		if file.Agent == opencode.Agent {
 			return opencode.Read(file)
+		}
+		if file.Agent == codex.Agent || file.Agent == pi.Agent {
+			var calls []transcript.Call
+			var missing int
+			var err error
+			if file.Agent == codex.Agent {
+				calls, missing, err = codex.Read(file)
+			} else {
+				calls, missing, err = pi.Read(file)
+			}
+			missingUsage += missing
+			return calls, err
 		}
 		return transcript.Read(file)
 	}
@@ -193,6 +211,9 @@ func Run(options Options) (Report, error) {
 	})
 	if err != nil {
 		return Report{}, fmt.Errorf("cannot estimate transcripts")
+	}
+	if missingUsage > 0 {
+		problems["missing_usage"] += missingUsage
 	}
 	reports := make([]Report, len(scenarios))
 	for i, s := range scenarios {
@@ -223,19 +244,30 @@ func inferPrices(options Options, files []transcript.File) []InferredPrice {
 		return nil
 	}
 	hasOpenCode := false
+	var samples []opencode.RateSample
 	for _, file := range files {
 		hasOpenCode = hasOpenCode || file.Agent == opencode.Agent
+		if file.Agent == pi.Agent {
+			calls, _, err := pi.Read(file)
+			if err == nil {
+				for _, c := range calls {
+					if c.HasRecordedCost && !c.Auxiliary {
+						samples = append(samples, opencode.RateSample{Provider: c.Provider, Model: c.Model, Usage: c.Usage, Cost: c.RecordedCost})
+					}
+				}
+			}
+		}
 	}
-	if !hasOpenCode {
-		return nil
-	}
-	path := options.OpenCodeDB
-	if path == "" {
-		path = opencode.DefaultDB()
-	}
-	rates, err := opencode.InferRates(path, options.Since)
-	if err != nil {
-		return nil
+	rates := opencode.FitRates(samples)
+	if hasOpenCode {
+		path := options.OpenCodeDB
+		if path == "" {
+			path = opencode.DefaultDB()
+		}
+		more, err := opencode.InferRates(path, options.Since)
+		if err == nil {
+			rates = append(rates, more...)
+		}
 	}
 	var out []InferredPrice
 	for _, rate := range rates {
@@ -258,8 +290,8 @@ func discover(options Options) ([]transcript.File, error) {
 	if agent == "" {
 		agent = transcript.AgentClaude
 	}
-	if agent != "all" && agent != transcript.AgentClaude && agent != opencode.Agent {
-		return nil, fmt.Errorf("--agent must be claude, opencode, or all")
+	if agent != "all" && agent != transcript.AgentClaude && agent != opencode.Agent && agent != codex.Agent && agent != pi.Agent {
+		return nil, fmt.Errorf("--agent must be claude, opencode, codex, pi, or all")
 	}
 	var files []transcript.File
 	found := false
@@ -283,8 +315,32 @@ func discover(options Options) ([]transcript.File, error) {
 			return nil, fmt.Errorf("cannot read the OpenCode database (use --opencode-db)")
 		}
 	}
+	if agent == "all" || agent == codex.Agent {
+		path := options.CodexHome
+		if path == "" {
+			path = codex.DefaultHome()
+		}
+		sessions, err := codex.Discover(path, options.Since, options.Project)
+		if err == nil {
+			files, found = append(files, sessions...), true
+		} else if agent != "all" {
+			return nil, fmt.Errorf("cannot discover Codex sessions (use --codex-home)")
+		}
+	}
+	if agent == "all" || agent == pi.Agent {
+		path := options.PiDir
+		if path == "" {
+			path = pi.DefaultDir()
+		}
+		sessions, err := pi.Discover(path, options.Since, options.Project)
+		if err == nil {
+			files, found = append(files, sessions...), true
+		} else if agent != "all" {
+			return nil, fmt.Errorf("cannot discover Pi sessions (use --pi-dir)")
+		}
+	}
 	if !found {
-		return nil, fmt.Errorf("no Claude Code transcripts or OpenCode database found (use --root or --opencode-db)")
+		return nil, fmt.Errorf("no agent histories found")
 	}
 	return files, nil
 }
@@ -325,6 +381,9 @@ func (s *scenario) visit(file transcript.File, call transcript.Call) {
 	// --since selects sessions by transcript modification time. Keep every
 	// call in a selected session to preserve its history.
 	stateKey := file.ID + ":" + pseudonym(call.Messages[0].Role+canonicalCallPrefix(call.Messages[0]))
+	if file.Agent == codex.Agent || file.Agent == pi.Agent {
+		stateKey = file.Agent + ":" + file.ID
+	}
 	state := s.states[stateKey]
 	if state == nil {
 		state = &rules.Session{FloorTokens: call.Usage.PromptTokens()}
@@ -338,6 +397,7 @@ func (s *scenario) visit(file transcript.File, call transcript.Call) {
 	}
 	model := priceKey(options.Prices, call)
 	before, priced := options.Prices.Price(model, call.Usage)
+	automaticCache := file.Agent == codex.Agent || (file.Agent == pi.Agent && call.Provider == "openai" && call.Usage.Cache5m+call.Usage.Cache1h == 0)
 	readMultiplier, writeMultiplier := 0.1, 1.25
 	if price, _, found := options.Prices.Lookup(model); found && price.Input > 0 {
 		readMultiplier = price.CacheRead / price.Input
@@ -348,9 +408,15 @@ func (s *scenario) visit(file transcript.File, call transcript.Call) {
 			writeMultiplier = fiveMinute
 		}
 	}
-	plan := rules.ApplyRequest(state, rules.Request{Messages: call.Messages, ContextTokens: state.PreviousPrompt,
-		At: call.At, CacheTTL: cacheTTL(call.Usage), WriteMultiplier: writeMultiplier, ReadMultiplier: readMultiplier, Enforced: options.Enforced}, options.Rules)
-	afterUsage := counterfactual(call.Usage, plan, state.FloorTokens)
+	if automaticCache {
+		writeMultiplier = 1
+	}
+	plan := rules.Plan{}
+	if !call.Auxiliary {
+		plan = rules.ApplyRequest(state, rules.Request{Messages: call.Messages, ContextTokens: state.PreviousPrompt,
+			At: call.At, CacheTTL: cacheTTL(call.Usage), WriteMultiplier: writeMultiplier, ReadMultiplier: readMultiplier, Enforced: options.Enforced}, options.Rules)
+	}
+	afterUsage := counterfactualFor(call.Usage, plan, state.FloorTokens, automaticCache)
 	after, afterPriced := options.Prices.Price(model, afterUsage)
 	if !priced || !afterPriced {
 		session.UnpricedCalls++
@@ -362,10 +428,23 @@ func (s *scenario) visit(file transcript.File, call transcript.Call) {
 		s.recorded[file.Agent] += call.RecordedCost
 		s.recordedPriced[file.Agent] += before.Total()
 	}
-	state.PreviousPrompt = afterUsage.PromptTokens()
-	state.LastRequest = call.At
+	if !call.Auxiliary {
+		state.PreviousPrompt = afterUsage.PromptTokens()
+		state.LastRequest = call.At
+	}
 	session.Calls++
 	report.Summary.Calls++
+	if file.Agent == codex.Agent || file.Agent == pi.Agent {
+		if report.Summary.TokenUsage == nil {
+			report.Summary.TokenUsage = &pricing.Usage{}
+		}
+		u := report.Summary.TokenUsage
+		u.Input += call.Usage.Input
+		u.Output += call.Usage.Output
+		u.CacheRead += call.Usage.CacheRead
+		u.Cache5m += call.Usage.Cache5m
+		u.Cache1h += call.Usage.Cache1h
+	}
 	session.Before.Add(before)
 	session.After.Add(after)
 	report.Summary.Before.Add(before)
@@ -403,7 +482,7 @@ func (s *scenario) visit(file transcript.File, call transcript.Call) {
 		rule.Firings++
 		session.Condensations++
 		report.Summary.Condensations++
-		without := counterfactual(call.Usage, withoutPlan(plan, name), state.FloorTokens)
+		without := counterfactualFor(call.Usage, withoutPlan(plan, name), state.FloorTokens, automaticCache)
 		if withoutCost, ok := options.Prices.Price(model, without); ok && priced && afterPriced {
 			value := withoutCost.Total() - after.Total()
 			rule.AvoidedCost += value
@@ -423,6 +502,20 @@ func (s *scenario) visit(file transcript.File, call transcript.Call) {
 	for note, count := range plan.Skipped {
 		report.Summary.Skipped[note] += count
 	}
+}
+
+// Automatic caches bill uncached tokens at input rates, including rebuilds.
+func counterfactualFor(base pricing.Usage, plan rules.Plan, floor int64, automatic bool) pricing.Usage {
+	if !automatic {
+		return counterfactual(base, plan, floor)
+	}
+	base.Cache5m += base.Input
+	base.Input = 0
+	out := counterfactual(base, plan, floor)
+	out.Input = out.Cache5m + out.Cache1h
+	out.Cache5m = 0
+	out.Cache1h = 0
+	return out
 }
 
 func (s *scenario) finish(problems map[string]int) Report {

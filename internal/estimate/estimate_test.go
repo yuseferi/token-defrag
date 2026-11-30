@@ -40,6 +40,18 @@ func TestCounterfactualGoldenReplay(t *testing.T) {
 	}
 }
 
+func TestAutomaticCacheRebuildAndFreshTrim(t *testing.T) {
+	base := pricing.Usage{Input: 1000, CacheRead: 100000, Output: 100}
+	got := counterfactualFor(base, rules.Plan{HistoryEdit: true, SavedTokens: 20000}, 10000, true)
+	if got.Input != 72000 || got.CacheRead != 9000 || got.Cache5m != 0 || got.Output != 100 {
+		t.Fatalf("rebuild: %+v", got)
+	}
+	got = counterfactualFor(base, rules.Plan{FreshSaved: 400}, 10000, true)
+	if got.Input != 600 || got.CacheRead != 100000 {
+		t.Fatalf("fresh: %+v", got)
+	}
+}
+
 func TestRuleIsolationDoesNotReusePruneFlag(t *testing.T) {
 	base := pricing.Usage{Input: 100, Cache5m: 1000, CacheRead: 200000}
 	plan := rules.Plan{NewPrune: true, SavedTokens: 50000, Changes: []rules.Change{{Rule: rules.OldTurns, Tokens: 50000, Created: true}}}

@@ -10,6 +10,9 @@ from Conventional Commit messages; each release's notes are on the
 
 ### Added
 
+- Estimate local Codex CLI and Pi sessions read-only, with automatic-cache
+  accounting and Pi recorded-cost price inference.
+
 - Experimental OpenCode V2 live mode: shorten fresh plain-text tool results,
   retain local recovery copies when trimming, and replay frozen edits.
 

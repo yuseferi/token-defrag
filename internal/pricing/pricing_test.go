@@ -6,6 +6,16 @@ import (
 	"testing"
 )
 
+func TestUnknownSuffixIsNotPriced(t *testing.T) {
+	table := loadTestTable(t)
+	if _, _, ok := table.Lookup("claude-test-surprise"); ok {
+		t.Fatal("unknown variant was priced")
+	}
+	if _, _, ok := table.Lookup("claude-test-20261126"); !ok {
+		t.Fatal("dated snapshot not priced")
+	}
+}
+
 const testTable = `version: 1
 provider: anthropic
 as_of: "2026-11-26"

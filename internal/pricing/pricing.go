@@ -180,11 +180,29 @@ func (t *Table) Lookup(model string) (Model, string, bool) {
 			continue
 		}
 		suffix := strings.TrimLeft(strings.TrimPrefix(name, id), "-@")
-		if suffix == "" || suffix == "latest" || suffix == "preview" || len(suffix) == 8 || len(suffix) == 10 {
+		if suffix == "" || suffix == "latest" || suffix == "preview" || dateSuffix(suffix) {
 			return t.Models[id], id, true
 		}
 	}
 	return Model{}, "", false
+}
+
+func dateSuffix(s string) bool {
+	if len(s) == 10 {
+		if s[4] != '-' || s[7] != '-' {
+			return false
+		}
+		s = s[:4] + s[5:7] + s[8:]
+	}
+	if len(s) != 8 {
+		return false
+	}
+	for _, r := range s {
+		if r < '0' || r > '9' {
+			return false
+		}
+	}
+	return true
 }
 
 // Price prices one usage record. The bool is false when the model is unpriced.

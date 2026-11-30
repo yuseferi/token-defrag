@@ -1,6 +1,6 @@
 # How `estimate` works
 
-`tokendefrag estimate` is a counterfactual model over recorded Claude Code
+`tokendefrag estimate` is a counterfactual model over recorded agent
 transcripts. It does not ask a model to repeat the work and it cannot establish
 that task quality is unchanged. It provides a conservative cost hypothesis for a
 later shadow run and paired eval.
@@ -40,9 +40,36 @@ Reasoning tokens are billed as output. OpenCode records no cache-write lifetime,
 so writes are priced as five-minute writes. Tool names follow OpenCode's own
 (`read`, `grep`, `glob`, `bash`, `edit`, with `filePath` or `path` inputs).
 
+### Codex CLI
+
+The reader scans `sessions/YYYY/MM/DD/rollout-*.jsonl` under `$CODEX_HOME`
+(default `~/.codex`), including subagent rollouts. It reconstructs message and
+tool items and uses `turn_context` for the model. `event_msg/token_count`
+contains cumulative totals and the latest usage; repeated cumulative snapshots
+are ignored. OpenAI input includes cached input, so cached tokens are subtracted
+from input and billed separately. Output includes reasoning. Usage is absent in
+some versions or modes; missing or invalid usage is skipped and counted. The
+rollout may omit wire context and compaction information. `history.jsonl` is not
+used. Provider-specific or subscription pricing may differ from list prices.
+Verified OpenAI standard list prices are scoped to Codex; other agents retain
+their existing pinned or provider-inferred prices. Unlisted models stay unpriced.
+
+### Pi
+
+Pi session JSONL lives under `~/.pi/agent/sessions/--<escaped-cwd>--/`.
+For v2/v3 trees the last persisted entry identifies the active branch; older
+v1 entries are treated as linear. The reader reconstructs each assistant's
+preceding branch, applies compaction summaries and retained ranges, and handles
+context edits. Assistant usage records input, output, cache read and cache write
+separately. Usage entries and recorded summary usage are included as auxiliary
+calls, not optimized. Model attribution for auxiliary summaries uses the latest
+known model and may be approximate. Abandoned branches are excluded. Some
+extension message types and nested tool usage are not reconstructed. These
+estimates are not a billing ledger.
+
 ### Prices inferred from recorded costs
 
-Many OpenCode models (GLM, Kimi, GPT, DeepSeek, through Bedrock, gateways, or
+Many OpenCode and Pi models (through Bedrock, gateways, or
 directly) are not in the pinned Anthropic table. For each such model with at
 least 20 calls, TokenDefrag fits
 
@@ -50,7 +77,7 @@ least 20 calls, TokenDefrag fits
 cost = input*I + output*O + cache_read*R + cache_write*W
 ```
 
-by least squares over the calls OpenCode recorded, and accepts the fit only
+by least squares over the assistant calls the agent recorded, and accepts the fit only
 when every rate is non-negative and the root-mean-square error is within 2% of
 the mean call cost. Tiered or changing prices fail that test and stay unpriced.
 A model that never wrote to the cache gets `W = I`: providers with automatic
@@ -69,7 +96,9 @@ before = (I*i + O*o + R*r + I*W5*w5 + I*W1*w1) / 1,000,000
 ```
 
 The table supplies explicit cache-read prices, including models with nonstandard
-cache multipliers. Cache write multipliers are global for the provider. Haiku
+cache multipliers. Cache write multipliers are global unless a model specifies an
+absolute write price. Automatic OpenAI-style cache rebuilds are ordinary input
+(multiplier 1), not premium cache writes. Haiku
 5.5's documented over-100k-prompt tier replaces the relevant input/output/read
 rates for that call.
 
