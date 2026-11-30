@@ -7,9 +7,9 @@
       "sessions": 8,
       "calls": 75,
       "before_usd": 1.3666364999999998,
-      "after_usd": 1.3534584999999997,
-      "savings_percent": 0.9642651868291339,
-      "permissive_savings_percent": 0.9642651868291339,
+      "after_usd": 1.3537048999999997,
+      "savings_percent": 0.9462355205645507,
+      "permissive_savings_percent": 0.9462355205645507,
       "rules": {
         "json_minify": {
           "firings": 0,
@@ -19,9 +19,9 @@
         },
         "large_output_trim": {
           "firings": 1,
-          "avoided_cost_usd": 0.011979999999999998,
-          "net_savings_usd": 0.013177999999999997,
-          "approx_tokens_removed": 14975
+          "avoided_cost_usd": 0.011755999999999997,
+          "net_savings_usd": 0.012931599999999993,
+          "approx_tokens_removed": 14695
         },
         "noise_strip": {
           "firings": 0,
@@ -55,9 +55,9 @@
       "sessions": 4,
       "calls": 322,
       "before_usd": 13.6411504,
-      "after_usd": 13.267049399999996,
-      "savings_percent": 2.742444654814486,
-      "permissive_savings_percent": 2.742444654814486,
+      "after_usd": 13.272921999999998,
+      "savings_percent": 2.699394033512035,
+      "permissive_savings_percent": 2.699394033512035,
       "rules": {
         "json_minify": {
           "firings": 0,
@@ -67,9 +67,9 @@
         },
         "large_output_trim": {
           "firings": 8,
-          "avoided_cost_usd": 0.16710440000000001,
-          "net_savings_usd": 0.3741010000000004,
-          "approx_tokens_removed": 1073618
+          "avoided_cost_usd": 0.16447940000000003,
+          "net_savings_usd": 0.3682283999999998,
+          "approx_tokens_removed": 1056813
         },
         "noise_strip": {
           "firings": 0,
@@ -103,9 +103,9 @@
       "sessions": 3,
       "calls": 248,
       "before_usd": 14.466268399999997,
-      "after_usd": 9.9582214,
-      "savings_percent": 31.162473108821892,
-      "permissive_savings_percent": 31.162473108821892,
+      "after_usd": 10.682892800000001,
+      "savings_percent": 26.15308589186688,
+      "permissive_savings_percent": 26.15308589186688,
       "rules": {
         "json_minify": {
           "firings": 0,
@@ -114,16 +114,16 @@
           "approx_tokens_removed": 0
         },
         "large_output_trim": {
-          "firings": 8,
-          "avoided_cost_usd": 0.194745,
-          "net_savings_usd": 0.39863282962179175,
-          "approx_tokens_removed": 967767
+          "firings": 44,
+          "avoided_cost_usd": 0.7177115999999999,
+          "net_savings_usd": 1.289819178519078,
+          "approx_tokens_removed": 3292305
         },
         "noise_strip": {
           "firings": 55,
-          "avoided_cost_usd": 2.4474700000000014,
-          "net_savings_usd": 4.109414170378225,
-          "approx_tokens_removed": 10827383
+          "avoided_cost_usd": 1.4957484000000003,
+          "net_savings_usd": 2.4935564214809145,
+          "approx_tokens_removed": 6628833
         },
         "old_turn_summary": {
           "firings": 0,
@@ -151,21 +151,21 @@
       "sessions": 3,
       "calls": 220,
       "before_usd": 19.76226919999999,
-      "after_usd": 7.4545558000000005,
-      "savings_percent": 62.27884700609177,
-      "permissive_savings_percent": 62.27884700609177,
+      "after_usd": 7.459738599999998,
+      "savings_percent": 62.25262127286475,
+      "permissive_savings_percent": 62.25262127286475,
       "rules": {
         "json_minify": {
           "firings": 35,
-          "avoided_cost_usd": 0.4328583999999999,
-          "net_savings_usd": 0.7718382713220995,
+          "avoided_cost_usd": 0.43285840000000003,
+          "net_savings_usd": 0.7718382831809276,
           "approx_tokens_removed": 1862381
         },
         "large_output_trim": {
           "firings": 71,
-          "avoided_cost_usd": 7.804055599999999,
-          "net_savings_usd": 11.53587512867781,
-          "approx_tokens_removed": 28380597
+          "avoided_cost_usd": 7.8005358000000005,
+          "net_savings_usd": 11.530692316819147,
+          "approx_tokens_removed": 28368021
         },
         "noise_strip": {
           "firings": 0,
@@ -199,9 +199,9 @@
       "sessions": 2,
       "calls": 527,
       "before_usd": 69.33386379999999,
-      "after_usd": 33.86616000000002,
-      "savings_percent": 51.154950634670925,
-      "permissive_savings_percent": 51.39078488800443,
+      "after_usd": 35.00444200000001,
+      "savings_percent": 49.51321031094763,
+      "permissive_savings_percent": 49.74904456428114,
       "rules": {
         "json_minify": {
           "firings": 0,
@@ -210,22 +210,22 @@
           "approx_tokens_removed": 0
         },
         "large_output_trim": {
-          "firings": 70,
-          "avoided_cost_usd": 1.2513675999999998,
-          "net_savings_usd": 2.1454429562196218,
-          "approx_tokens_removed": 7660493
+          "firings": 91,
+          "avoided_cost_usd": 1.6006955999999999,
+          "net_savings_usd": 2.6246271308396545,
+          "approx_tokens_removed": 9349465
         },
         "noise_strip": {
           "firings": 30,
-          "avoided_cost_usd": 1.2075796,
-          "net_savings_usd": 2.1977806421349655,
-          "approx_tokens_removed": 7429343
+          "avoided_cost_usd": 0.7378726,
+          "net_savings_usd": 1.3338683257119832,
+          "approx_tokens_removed": 4541543
         },
         "old_turn_summary": {
           "firings": 6,
-          "avoided_cost_usd": 6.4007776,
-          "net_savings_usd": 31.124480201645316,
-          "approx_tokens_removed": 105317770
+          "avoided_cost_usd": 1.7702978000000003,
+          "net_savings_usd": 30.370926343448332,
+          "approx_tokens_removed": 105088941
         },
         "repeated_searches": {
           "firings": 0,
@@ -248,33 +248,33 @@
     "sessions": 20,
     "calls": 1392,
     "before_usd": 118.57018830000004,
-    "after_usd": 65.89944509999995,
-    "savings_percent": 44.421573377901154,
-    "permissive_savings_percent": 44.5594773505138,
+    "after_usd": 67.77370029999996,
+    "savings_percent": 42.84085968681899,
+    "permissive_savings_percent": 42.978763659431635,
     "rules": {
       "json_minify": {
         "firings": 35,
-        "avoided_cost_usd": 0.4328583999999999,
-        "net_savings_usd": 0.7718382713220995,
+        "avoided_cost_usd": 0.43285840000000003,
+        "net_savings_usd": 0.7718382831809276,
         "approx_tokens_removed": 1862381
       },
       "large_output_trim": {
-        "firings": 158,
-        "avoided_cost_usd": 9.429252599999998,
-        "net_savings_usd": 14.467229914519136,
-        "approx_tokens_removed": 38097450
+        "firings": 215,
+        "avoided_cost_usd": 10.2951784,
+        "net_savings_usd": 15.82629862617838,
+        "approx_tokens_removed": 42081299
       },
       "noise_strip": {
         "firings": 85,
-        "avoided_cost_usd": 3.6550496000000012,
-        "net_savings_usd": 6.30719481251328,
-        "approx_tokens_removed": 18256726
+        "avoided_cost_usd": 2.233621,
+        "net_savings_usd": 3.8274247471929335,
+        "approx_tokens_removed": 11170376
       },
       "old_turn_summary": {
         "firings": 6,
-        "avoided_cost_usd": 6.4007776,
-        "net_savings_usd": 31.124480201645316,
-        "approx_tokens_removed": 105317770
+        "avoided_cost_usd": 1.7702978000000003,
+        "net_savings_usd": 30.370926343448332,
+        "approx_tokens_removed": 105088941
       },
       "repeated_searches": {
         "firings": 0,
@@ -294,10 +294,10 @@
     "files": 20,
     "megabytes": 18.174118,
     "calls": 1392,
-    "median_ms": 695.385,
-    "calls_per_second": 2001.7677248389068,
-    "allocated_mb_per_run": 680.338992,
-    "cli_seconds": 1.044021458,
+    "median_ms": 1027.413,
+    "calls_per_second": 1354.8583639777491,
+    "allocated_mb_per_run": 756.385384,
+    "cli_seconds": 1.579882917,
     "go_version": "go1.27.4",
     "platform": "darwin/arm64"
   }
