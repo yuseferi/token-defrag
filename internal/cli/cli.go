@@ -53,6 +53,7 @@ No model calls, no telemetry, nothing leaves this machine.
 Usage:
   tokendefrag estimate [flags]          offline estimate from past sessions
   tokendefrag claude [--live|--shadow] [claude args...]   run Claude Code through the local proxy
+  tokendefrag pi [--live|--shadow] [--] [pi args...]      run Pi with the bundled extension (Pi 1.7.0 hook required)
   tokendefrag opencode install          install or update the OpenCode V2 plugin
   tokendefrag opencode uninstall        remove it
   tokendefrag stats [--since 7d] [--json]
@@ -115,6 +116,8 @@ func Main(args []string, stdout, stderr io.Writer) int {
 		return 0
 	case "claude":
 		return runClaude(args[1:], stderr)
+	case "pi":
+		return runPi(args[1:], stderr)
 	case "stats":
 		if err := runStats(args[1:], stdout, stderr); err != nil {
 			fmt.Fprintln(stderr, "tokendefrag:", err)

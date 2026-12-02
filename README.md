@@ -53,6 +53,22 @@ Use `tokendefrag live on` to enable rewriting for future `tokendefrag claude` la
 `tokendefrag live off` restores the shadow default; `tokendefrag off` also bypasses live mode
 in running sessions. Claude Code running through Bedrock or Vertex bypasses the proxy.
 
+### Try shadow or live mode in Pi
+
+Use Pi 1.7.0 and a TokenDefrag build that includes the experimental Pi launcher:
+
+```sh
+tokendefrag pi --shadow
+tokendefrag pi --live
+tokendefrag stats --since 1d
+```
+
+Shadow leaves requests unchanged and reports local estimates. Live is opt-in
+and currently only rewrites supported plain-text tool results with Pi's
+Anthropic provider. It can store original tool output locally for recovery.
+Launch plain `pi` to opt out. See the [Pi extension guide](plugins/pi/README.md)
+for version requirements and what the estimates cover.
+
 ### Reduce token cost in OpenCode
 
 Install or update the OpenCode V2 plugin to shorten large text results before the model reads them,
@@ -276,7 +292,7 @@ provider-reported usage for each run. The full method is in
 | Shows where your spend went | Yes | No | Yes |
 | Models cache-aware savings | Yes | No | No |
 | Measures live without changing requests | Yes, shadow mode | No | No |
-| Rewrites live requests to reduce tokens | Opt-in in both clients | Shrinks shell output before it reaches the agent | No |
+| Rewrites live requests to reduce tokens | Opt-in; support varies by harness | Shrinks shell output before it reaches the agent | No |
 | Reproducible, free benchmark | Synthetic corpus and mock eval | No | n/a |
 
 ## Private by design
@@ -303,6 +319,7 @@ or `task build` from the checkout.
 |---|---|
 | `tokendefrag estimate` | Replay past sessions offline and estimate the saving |
 | `tokendefrag claude [--live\|--shadow] [args...]` | Run Claude Code through the local proxy (shadow unless live is on); the exit code passes through |
+| `tokendefrag pi [--live\|--shadow] [args...]` | Run Pi with the bundled extension for this session; defaults to shadow |
 | `tokendefrag live on \| off` | Enable rewriting for Claude Code and the OpenCode plugin, or return to shadow |
 | `tokendefrag opencode install \| uninstall` | Add, update, or remove the OpenCode V2 plugin |
 | `tokendefrag stats [--since 7d] [--json]` | Shadow estimates and live rewrite counts, usage-based costs, and estimated savings |
@@ -369,7 +386,7 @@ OpenCode.
 
 ```sh
 task check        # vet, gofmt, race-enabled tests, build
-task test-plugin  # OpenCode plugin tests (needs bun)
+task test-plugin  # OpenCode and Pi extension tests (needs bun)
 task bench        # regenerate docs/benchmarks.md
 ```
 
