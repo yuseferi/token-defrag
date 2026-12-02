@@ -24,10 +24,11 @@ tasks:
       - go test -race ./...
 
   test-plugin:
-    desc: Run the OpenCode plugin tests (needs bun and a built binary)
+    desc: Run the OpenCode and Pi extension tests (needs bun and a built binary)
     cmds:
       - task: build
       - TOKENDEFRAG_BIN={{.ROOT_DIR}}/bin/{{.BINARY}} bun test plugins/opencode
+      - TOKENDEFRAG_BIN={{.ROOT_DIR}}/bin/{{.BINARY}} bun test plugins/pi
 
   lint:
     desc: go vet and gofmt

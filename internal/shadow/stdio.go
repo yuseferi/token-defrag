@@ -139,6 +139,8 @@ func (e *Engine) serveRequest(request stdioRequest, encoder *json.Encoder) *Pend
 		}
 		pending.Abandon()
 		pending.Complete(nil, time.Now())
+	case "pi_context", "pi_live_context":
+		return e.servePiRequest(request, encoder)
 	default:
 		_ = encoder.Encode(stdioResponse{ID: request.ID, Error: "unknown_op"})
 	}

@@ -67,6 +67,16 @@ plain-text tool results and failed shell logs. Shortened originals and frozen
 replacements are stored locally as described below.
 `tokendefrag opencode uninstall` removes the file.
 
+## Pi extension
+
+Pi runs the extension only when you opt in with `tokendefrag pi` or load it
+manually with `pi -e`. It passes supported
+conversation text and tool results to the local engine before provider
+serialization. Shadow mode leaves the context unchanged and records approximate
+metrics, not provider usage. Explicit Pi live mode can keep replaced tool text
+and rewrite state locally for recovery and replay. The extension does not
+modify Pi's transcript or make network calls. See the [Pi extension guide](../plugins/pi/README.md).
+
 ## What TokenDefrag writes
 
 Everything lives under `~/.tokendefrag` (or `$TOKENDEFRAG_HOME`), created with
@@ -81,7 +91,7 @@ owner-only permissions:
 
 Shadow mode changes nothing, so it writes neither directory. Live mode
 (`tokendefrag live on`) writes both, owner-only, and deletes files not touched
-for 30 days when the Claude Code proxy or OpenCode plugin engine starts. `tokendefrag purge --yes`
+for 30 days when the Claude Code proxy or a plugin engine starts. `tokendefrag purge --yes`
 removes them at once.
 
 `tokendefrag purge --yes` deletes `~/.tokendefrag`. It never removes an agent

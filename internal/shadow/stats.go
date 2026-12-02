@@ -151,6 +151,24 @@ func WriteText(w io.Writer, stats Stats) error {
 	for _, name := range names {
 		a := stats.Agents[name]
 		p("")
+		if name == "pi" {
+			p("Pi · %d sessions · %d context observations", a.Sessions, a.Requests)
+			row := func(name, value string) { p("  %-48s %14s", name, value) }
+			if a.LiveRequests > 0 {
+				p("  Live: %d context observations returned edits before provider serialization", a.LiveRequests)
+				row("Approximate tokens removed by returned edits", fmt.Sprint(a.LiveTokensSaved))
+			}
+			if a.Requests > a.LiveRequests {
+				p("  Other observations include shadow plans and live attempts with no edits.")
+			}
+			row("Approximate tokens removed or removable", fmt.Sprint(a.TokensSaved))
+			row("Planning time p50 / p95", fmt.Sprintf("%.1f / %.1f ms", a.PlanP50MS, a.PlanP95MS))
+			if a.Errors > 0 {
+				row("Planning errors (context unchanged)", fmt.Sprint(a.Errors))
+			}
+			p("  Context observations and token savings are estimates, not confirmed dispatches or provider usage.")
+			continue
+		}
 		p("%s · %d sessions · %d requests", label(name), a.Sessions, a.Requests)
 		row := func(name, value string) { p("  %-48s %14s", name, value) }
 		if a.LiveRequests > 0 {
@@ -191,7 +209,7 @@ func WriteText(w io.Writer, stats Stats) error {
 		}
 	}
 	p("")
-	p("Shadow figures are what TokenDefrag would have done; live figures are measured, with the baseline estimated.")
+	p("Shadow figures are estimates; live costs, when available, use provider usage with an estimated baseline.")
 	_, err := io.WriteString(w, b.String())
 	return err
 }
@@ -209,6 +227,8 @@ func label(agent string) string {
 		return "Claude Code"
 	case "opencode":
 		return "OpenCode"
+	case "pi":
+		return "Pi"
 	}
 	return agent
 }
