@@ -184,9 +184,9 @@ func WriteText(w io.Writer, stats Stats) error {
 				row("Estimated without TokenDefrag (modelled)", money(a.LiveBaselineUSD))
 				row("Estimated saving", fmt.Sprintf("%s  %5.1f%%", money(a.LiveBaselineUSD-a.LiveBilledUSD), a.LiveSavingsPct))
 			}
-			if a.Rejected > 0 {
-				row("Rejected rewrites (original sent instead)", fmt.Sprint(a.Rejected))
-			}
+		}
+		if a.Rejected > 0 {
+			row("Rejected rewrites (original sent instead)", fmt.Sprint(a.Rejected))
 		}
 		if a.Priced > 0 {
 			p("  Shadow: %d requests measured, sent unchanged", a.Priced)

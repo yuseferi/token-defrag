@@ -7,6 +7,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"math"
 	"os"
 	"path/filepath"
 	"runtime/debug"
@@ -281,18 +282,30 @@ func parseSince(value string, now time.Time) (time.Time, error) {
 	if date, err := time.Parse("2006-01-02", value); err == nil {
 		return date, nil
 	}
+	invalid := func() (time.Time, error) {
+		return time.Time{}, fmt.Errorf("--since must be YYYY-MM-DD, Nd, or Nh")
+	}
+	if value == "" {
+		return invalid()
+	}
 	unit := value[len(value)-1]
 	number, err := strconv.Atoi(value[:len(value)-1])
 	if err != nil || number < 0 {
-		return time.Time{}, fmt.Errorf("--since must be YYYY-MM-DD, Nd, or Nh")
+		return invalid()
 	}
 	switch unit {
 	case 'd':
+		if int64(number) > math.MaxInt64/int64(24*time.Hour) {
+			return invalid()
+		}
 		return now.AddDate(0, 0, -number), nil
 	case 'h':
+		if int64(number) > math.MaxInt64/int64(time.Hour) {
+			return invalid()
+		}
 		return now.Add(-time.Duration(number) * time.Hour), nil
 	default:
-		return time.Time{}, fmt.Errorf("--since must be YYYY-MM-DD, Nd, or Nh")
+		return invalid()
 	}
 }
 
