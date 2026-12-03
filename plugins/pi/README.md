@@ -22,6 +22,9 @@ Shadow sends no edits and stores numeric estimates and pseudonyms only in the
 local TokenDefrag stats ledger under Pi. The estimates cover recognized
 conversation text and fresh/replayed tool-result rules; system prompt, tool
 declarations, image bytes, signatures and provider serialization are excluded.
+Pi's compaction and branch summaries, visible bash executions and custom
+messages are projected as user messages as Pi sends them; those original
+messages are never rewritten. Bash executions excluded from context are skipped.
 Unknown, mixed, or failed tool results and mid-conversation system patches
 skip the whole context. These are not full-request token counts or billed
 usage. Pi does not provide a reliable attempt ID connecting context hooks to

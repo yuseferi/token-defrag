@@ -152,12 +152,13 @@ func Read(file transcript.File) ([]transcript.Call, int, error) {
 			model = e.Message.Model
 			provider = e.Message.Provider
 		}
-		aux := e.Type == "usage" || ((e.Type == "compaction" || e.Type == "branch_summary") && e.Usage != nil)
+		toolUsage := e.Type == "message" && e.Message.Role == "toolResult" && e.Message.Usage != nil
+		aux := toolUsage || e.Type == "usage" || ((e.Type == "compaction" || e.Type == "branch_summary") && e.Usage != nil)
 		if !aux && (e.Type != "message" || e.Message.Role != "assistant") {
 			continue
 		}
 		u := e.Message.Usage
-		if aux {
+		if aux && !toolUsage {
 			u = e.Usage
 			if e.Model != "" {
 				model = e.Model

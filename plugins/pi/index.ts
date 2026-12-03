@@ -26,6 +26,35 @@ function editable(m: Obj): boolean {
     Object.keys(part).every((key) => key === "type" || key === "text")
 }
 
+// Mirror Pi coding-agent's convertToLlm (core/messages.ts) for its extra roles.
+// These are projections for measurement, never replacements for Pi's messages.
+function project(m: Obj): Obj | undefined {
+  if (m.role === "compactionSummary" || m.role === "branchSummary") {
+    if (typeof m.summary !== "string") return
+    const text = m.role === "compactionSummary"
+      ? `The conversation history before this point was compacted into the following summary:\n\n<summary>\n${m.summary}\n</summary>`
+      : `The following is a summary of a branch that this conversation came back from:\n\n<summary>\n${m.summary}</summary>`
+    return { role: "user", content: text }
+  }
+  if (m.role === "custom") return { role: "user", content: m.content }
+  if (m.role === "bashExecution") {
+    if (typeof m.command !== "string" || typeof m.output !== "string" ||
+        typeof m.cancelled !== "boolean" || typeof m.truncated !== "boolean" ||
+        (m.exitCode != null && typeof m.exitCode !== "number") ||
+        (m.fullOutputPath !== undefined && typeof m.fullOutputPath !== "string") ||
+        (m.fullOutputError !== undefined && typeof m.fullOutputError !== "string")) return
+    let text = `Ran \`${m.command}\`\n` + (m.output ? `\`\`\`\n${m.output}\n\`\`\`` : "(no output)")
+    if (m.cancelled) text += "\n\n(command cancelled)"
+    else if (m.exitCode != null && m.exitCode !== 0) text += `\n\nCommand exited with code ${m.exitCode}`
+    if (m.truncated) {
+      const note = m.fullOutputPath ? `Output truncated. Full output: ${m.fullOutputPath}`
+        : m.fullOutputError ? `Output truncated. Could not save the full output: ${m.fullOutputError}` : "Output truncated"
+      text += `\n\n[${note}]`
+    }
+    return { role: "user", content: text }
+  }
+}
+
 // Only the fields needed by the rules are sent to the local engine. In
 // particular, image data, signatures, provider metadata and tool details stay
 // in Pi. Unsupported tool results or unknown shapes skip the whole context.
@@ -34,11 +63,20 @@ export function payload(messages: unknown[]): Obj[] | undefined {
   const calls = new Set<string>(), results = new Set<string>()
   for (const [index, raw] of messages.entries()) {
     if (!object(raw)) return
-    const m = raw
+    let m = raw
     // The leading system prompt and tool declarations are neither measured
     // nor copied. Mid-conversation system patches have provider-dependent
     // placement: skip rather than accidentally normalize across them.
     if (m.role === "system") { if (index === 0) continue; return }
+    if (m.role === "bashExecution") {
+      if (m.excludeFromContext !== undefined && typeof m.excludeFromContext !== "boolean") return
+      if (m.excludeFromContext) continue
+    }
+    if (["compactionSummary", "branchSummary", "custom", "bashExecution"].includes(m.role)) {
+      const projected = project(m)
+      if (!projected) return
+      m = projected
+    }
     if (m.role === "toolResult") {
       if (typeof m.toolCallId !== "string" || !m.toolCallId || typeof m.toolName !== "string") return
       if (results.has(m.toolCallId)) return

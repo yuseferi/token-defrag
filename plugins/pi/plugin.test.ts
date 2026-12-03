@@ -16,6 +16,11 @@ const fixture = () => [
     content: [{ type: "text", text: "toy-sentinel output\n".repeat(3000) + "ERROR: diagnostic\n" }],
     timestamp: 3, details: { important: "retained" } },
 ]
+const compactedFixture = () => {
+  const messages: any[] = fixture()
+  messages.splice(1, 0, { role: "compactionSummary", summary: "earlier conversation", tokensBefore: 1000, timestamp: 1 })
+  return messages
+}
 const ctx = { model: { api: "anthropic-messages", provider: "anthropic", id: "claude-test" }, sessionManager: { getSessionId: () => "session" } }
 function setup(home: string, live = false) {
   process.env.TOKENDEFRAG_HOME = home
@@ -62,6 +67,61 @@ test("explicit live edits only plain tool output and replay is stable", async ()
   const replay = await handlers.context_with_system({ messages }, ctx)
   expect(replay.messages[3].content[0].text).toBe(first.messages[3].content[0].text)
   await handlers.session_shutdown({}, ctx)
+})
+
+test("compacted context is measured in shadow without changing messages", async () => {
+  const home = mkdtempSync(join(tmpdir(), "pi-compact-shadow-")), handlers = setup(home)
+  const messages = compactedFixture(), before = JSON.stringify(messages)
+  try {
+    expect(await handlers.context_with_system({ messages }, ctx)).toBeUndefined()
+    expect(JSON.stringify(messages)).toBe(before)
+    const record = JSON.parse((await ledger(home)).trim())
+    expect(record.agent).toBe("pi")
+    expect(record.approx_tokens_saved).toBeGreaterThan(0)
+    expect(JSON.stringify(record)).not.toContain("earlier conversation")
+  } finally { await handlers.session_shutdown({}, ctx) }
+})
+
+test("compacted context in live mode rewrites only the original tool result", async () => {
+  const home = mkdtempSync(join(tmpdir(), "pi-compact-live-")), handlers = setup(home, true)
+  const messages = compactedFixture(), before = JSON.stringify(messages)
+  try {
+    const result = await handlers.context_with_system({ messages }, ctx)
+    expect(result.messages[4].content[0].text.length).toBeLessThan(messages[4].content[0].text.length)
+    expect(result.messages[4].content[0].text).toContain("ERROR: diagnostic")
+    expect(result.messages[1]).toBe(messages[1])
+    expect(result.messages.slice(0, 4)).toEqual(messages.slice(0, 4))
+    expect(JSON.stringify(messages)).toBe(before)
+  } finally { await handlers.session_shutdown({}, ctx) }
+})
+
+test("Pi model-visible extra roles match convertToLlm and never become edit targets", () => {
+  const messages: any[] = [
+    { role: "compactionSummary", summary: "compact", tokensBefore: 12 },
+    { role: "branchSummary", summary: "branch", fromId: "old" },
+    { role: "custom", content: [{ type: "text", text: "extension" }, { type: "image", data: "private" }], display: false },
+    { role: "bashExecution", command: "echo hi", output: "hi", exitCode: 3, cancelled: false, truncated: true, fullOutputPath: "/output" },
+    { role: "bashExecution", command: "skip", output: "secret", cancelled: false, truncated: false, excludeFromContext: true },
+    { role: "bashExecution", command: "cancel", output: "", exitCode: 2, cancelled: true, truncated: true, fullOutputError: "no space" },
+    { role: "bashExecution", command: "empty", output: "", cancelled: false, truncated: true },
+    ...fixture().slice(2),
+  ]
+  const before = JSON.stringify(messages), projected = payload(messages)!
+  expect(projected.slice(0, 6)).toEqual([
+    { role: "user", content: [{ type: "text", text: "The conversation history before this point was compacted into the following summary:\n\n<summary>\ncompact\n</summary>" }] },
+    { role: "user", content: [{ type: "text", text: "The following is a summary of a branch that this conversation came back from:\n\n<summary>\nbranch</summary>" }] },
+    { role: "user", content: [{ type: "text", text: "extension" }, { type: "media" }] },
+    { role: "user", content: [{ type: "text", text: "Ran `echo hi`\n```\nhi\n```\n\nCommand exited with code 3\n\n[Output truncated. Full output: /output]" }] },
+    { role: "user", content: [{ type: "text", text: "Ran `cancel`\n(no output)\n\n(command cancelled)\n\n[Output truncated. Could not save the full output: no space]" }] },
+    { role: "user", content: [{ type: "text", text: "Ran `empty`\n(no output)\n\n[Output truncated]" }] },
+  ])
+  const rewritten = applyEdits(messages, [{ tool_id: "tool-1", text: "condensed" }])!
+  expect(rewritten.slice(0, 7)).toEqual(messages.slice(0, 7))
+  expect(JSON.stringify(messages)).toBe(before)
+  expect(payload([{ role: "mystery", content: "x" }])).toBeUndefined()
+  expect(payload([{ role: "branchSummary", summary: 42 }])).toBeUndefined()
+  expect(payload([{ role: "custom", content: [{ type: "unknown" }] }])).toBeUndefined()
+  expect(payload([{ role: "bashExecution", command: "x", output: 42, cancelled: false, truncated: false }])).toBeUndefined()
 })
 
 test("unsupported provider, invalid pair, errors, media and off fail open", async () => {
