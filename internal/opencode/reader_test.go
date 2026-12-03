@@ -168,6 +168,29 @@ func TestInferRatesRecoversLinearPrices(t *testing.T) {
 	}
 }
 
+func TestInferRatesSkipsMalformedJSON(t *testing.T) {
+	path := fixtureDB(t, func(add func(string, string, any)) {
+		for i := int64(1); i <= 25; i++ {
+			add("ses_synthetic", "assistant", assistant("synthetic", float64(i)*3/1e6, i, 0, 0, 0))
+		}
+	})
+	db, err := sql.Open("sqlite", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(`INSERT INTO session_message VALUES ('bad', 'ses_synthetic', 'assistant', 100, 1790000001000, 0, '{')`); err != nil {
+		db.Close()
+		t.Fatal(err)
+	}
+	if err := db.Close(); err != nil {
+		t.Fatal(err)
+	}
+	rates, err := InferRates(path, nil)
+	if err != nil || len(rates) != 1 || rates[0].Model != "synthetic" || rates[0].Calls != 25 || math.Abs(rates[0].Price.Input-3) > 1e-6 {
+		t.Fatalf("valid rows must still infer prices: rates=%+v err=%v", rates, err)
+	}
+}
+
 func TestDiscoverHonoursSince(t *testing.T) {
 	path := fixtureDB(t, func(func(string, string, any)) {})
 	later := time.UnixMilli(1790000000001)

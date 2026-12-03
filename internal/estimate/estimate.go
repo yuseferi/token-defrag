@@ -165,7 +165,7 @@ func Run(options Options) (Report, error) {
 		return Report{}, err
 	}
 	options.Prices = options.Prices.Clone()
-	inferred := inferPrices(options, files)
+	inferred, inferenceFailed := inferPrices(options, files)
 	var scenarios []*scenario
 	if !options.Enforced && !options.ScenarioOnly {
 		enforced := options
@@ -215,6 +215,9 @@ func Run(options Options) (Report, error) {
 	if missingUsage > 0 {
 		problems["missing_usage"] += missingUsage
 	}
+	if inferenceFailed {
+		problems["opencode_price_inference_failed"]++
+	}
 	reports := make([]Report, len(scenarios))
 	for i, s := range scenarios {
 		reports[i] = s.finish(problems)
@@ -239,9 +242,9 @@ type InferredPrice struct {
 
 // inferPrices adds OpenCode models the pinned table does not know, using the
 // per-call costs OpenCode recorded. The pinned table always wins.
-func inferPrices(options Options, files []transcript.File) []InferredPrice {
+func inferPrices(options Options, files []transcript.File) ([]InferredPrice, bool) {
 	if options.NoInferPrices {
-		return nil
+		return nil, false
 	}
 	hasOpenCode := false
 	var samples []opencode.RateSample
@@ -259,13 +262,16 @@ func inferPrices(options Options, files []transcript.File) []InferredPrice {
 		}
 	}
 	rates := opencode.FitRates(samples)
+	inferenceFailed := false
 	if hasOpenCode {
 		path := options.OpenCodeDB
 		if path == "" {
 			path = opencode.DefaultDB()
 		}
 		more, err := opencode.InferRates(path, options.Since)
-		if err == nil {
+		if err != nil {
+			inferenceFailed = true
+		} else {
 			rates = append(rates, more...)
 		}
 	}
@@ -280,7 +286,7 @@ func inferPrices(options Options, files []transcript.File) []InferredPrice {
 			out = append(out, InferredPrice{Provider: rate.Provider, Model: rate.Model, Calls: rate.Calls, Price: rate.Price, FitError: rate.Residual})
 		}
 	}
-	return out
+	return out, inferenceFailed
 }
 
 // discover lists the selected agents' sessions. With "all", an agent whose

@@ -4,6 +4,7 @@ package pricing
 import (
 	"fmt"
 	"io"
+	"math"
 	"os"
 	"sort"
 	"strings"
@@ -140,12 +141,42 @@ func Load(r io.Reader) (*Table, error) {
 	if table.Version != 1 || table.Provider != "anthropic" || table.Currency != "USD" || table.AsOf == "" {
 		return nil, fmt.Errorf("price table must be version 1 for anthropic in USD with an as_of date")
 	}
-	if table.CacheWrite.FiveMinute <= 0 || table.CacheWrite.OneHour <= 0 {
-		return nil, fmt.Errorf("cache-write multipliers must be positive")
+	for _, rate := range []struct {
+		field string
+		value float64
+	}{
+		{"cache_write.five_minute_multiplier", table.CacheWrite.FiveMinute},
+		{"cache_write.one_hour_multiplier", table.CacheWrite.OneHour},
+	} {
+		if !validRate(rate.value) {
+			return nil, fmt.Errorf("price table field %s must be finite and non-negative", rate.field)
+		}
 	}
 	for id, model := range table.Models {
-		if id == "" || model.Input < 0 || model.Output < 0 || model.CacheRead < 0 {
-			return nil, fmt.Errorf("invalid price for model %q", id)
+		if id == "" {
+			return nil, fmt.Errorf("invalid empty model ID")
+		}
+		type namedRate struct {
+			field string
+			value *float64
+		}
+		rates := []namedRate{
+			{"input", &model.Input}, {"output", &model.Output}, {"cache_read", &model.CacheRead},
+			{"cache_write", model.CacheWrite}, {"cache_write_extended", model.CacheWriteExtended},
+		}
+		if tier := model.LongContext; tier != nil {
+			rates = append(rates,
+				namedRate{"long_context.input", &tier.Input},
+				namedRate{"long_context.output", &tier.Output},
+				namedRate{"long_context.cache_read", &tier.CacheRead},
+				namedRate{"long_context.cache_write", tier.CacheWrite},
+				namedRate{"long_context.cache_write_extended", tier.CacheWriteExtended},
+			)
+		}
+		for _, rate := range rates {
+			if rate.value != nil && !validRate(*rate.value) {
+				return nil, fmt.Errorf("price for model %q field %s must be finite and non-negative", id, rate.field)
+			}
 		}
 		table.ids = append(table.ids, id)
 	}
@@ -155,6 +186,10 @@ func Load(r io.Reader) (*Table, error) {
 	sort.Slice(table.ids, func(i, j int) bool { return len(table.ids[i]) > len(table.ids[j]) })
 	return &table, nil
 }
+
+func finite(value float64) bool { return !math.IsNaN(value) && !math.IsInf(value, 0) }
+
+func validRate(value float64) bool { return finite(value) && value >= 0 }
 
 // LoadFile reads a local YAML price table.
 func LoadFile(path string) (*Table, error) {
@@ -232,7 +267,8 @@ func dateSuffix(s string) bool {
 	return true
 }
 
-// Price prices one usage record. The bool is false when the model is unpriced.
+// Price prices one usage record. The bool is false when the model is unpriced
+// or a calculated rate or cost cannot be represented as a finite number.
 func (t *Table) Price(model string, usage Usage) (Costs, bool) {
 	price, _, ok := t.Lookup(model)
 	if !ok {
@@ -246,30 +282,48 @@ func (t *Table) Price(model string, usage Usage) (Costs, bool) {
 		cacheRead = price.LongContext.CacheRead
 		write, writeExtended = price.LongContext.CacheWrite, price.LongContext.CacheWriteExtended
 		// Older entries without tier-specific write prices retain their original
-		// multipliers, including the no-premium automatic-cache case.
+		// multipliers, including the no-premium automatic-cache case. A zero
+		// base input has no defined ratio, so retain the absolute write rate.
 		if write == nil && price.CacheWrite != nil {
-			w := input * (*price.CacheWrite / price.Input)
+			w := *price.CacheWrite
+			if price.Input > 0 {
+				w = input * (w / price.Input)
+			}
 			write = &w
 		}
 		if writeExtended == nil && price.CacheWriteExtended != nil {
-			w := input * (*price.CacheWriteExtended / price.Input)
+			w := *price.CacheWriteExtended
+			if price.Input > 0 {
+				w = input * (w / price.Input)
+			}
 			writeExtended = &w
 		}
 	}
-	write5m, write1h := input*t.CacheWrite.FiveMinute, input*t.CacheWrite.OneHour
+	var write5m, write1h float64
 	if write != nil {
 		write5m, write1h = *write, *write
 		if writeExtended != nil {
 			write1h = *writeExtended
 		}
+	} else {
+		write5m, write1h = input*t.CacheWrite.FiveMinute, input*t.CacheWrite.OneHour
 	}
-	return Costs{
-		Input:     input * float64(usage.Input) / 1e6,
-		Output:    output * float64(usage.Output) / 1e6,
-		Cache5m:   write5m * float64(usage.Cache5m) / 1e6,
-		Cache1h:   write1h * float64(usage.Cache1h) / 1e6,
-		CacheRead: cacheRead * float64(usage.CacheRead) / 1e6,
-	}, true
+	for _, rate := range []float64{input, output, cacheRead, write5m, write1h} {
+		if !validRate(rate) {
+			return Costs{}, false
+		}
+	}
+	costs := Costs{
+		Input:     input * (float64(usage.Input) / 1e6),
+		Output:    output * (float64(usage.Output) / 1e6),
+		Cache5m:   write5m * (float64(usage.Cache5m) / 1e6),
+		Cache1h:   write1h * (float64(usage.Cache1h) / 1e6),
+		CacheRead: cacheRead * (float64(usage.CacheRead) / 1e6),
+	}
+	if !finite(costs.Input) || !finite(costs.Output) || !finite(costs.Cache5m) || !finite(costs.Cache1h) || !finite(costs.CacheRead) || !finite(costs.Total()) {
+		return Costs{}, false
+	}
+	return costs, true
 }
 
 // WriteSplits replaces cache-write tokens while preserving the original 5m/1h share.
