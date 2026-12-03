@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"math"
+	"os"
 	"path/filepath"
 	"testing"
 	"time"
@@ -41,6 +42,29 @@ func fixtureDB(t *testing.T, build func(add func(session, kind string, data any)
 		}
 	})
 	return path
+}
+
+func TestReadDatabasePathContainingHash(t *testing.T) {
+	path := fixtureDB(t, func(add func(string, string, any)) {
+		add("ses_synthetic", "user", map[string]any{"text": "request"})
+		add("ses_synthetic", "assistant", assistant("m", 0, 1, 1, 0, 0))
+	})
+	dir := filepath.Join(t.TempDir(), "project#one")
+	if err := os.Mkdir(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	dest := filepath.Join(dir, "opencode.db")
+	if err := os.Rename(path, dest); err != nil {
+		t.Fatal(err)
+	}
+	files, err := Discover(dest, nil, "")
+	if err != nil || len(files) != 1 {
+		t.Fatalf("discover files %#v err %v", files, err)
+	}
+	calls, err := Read(files[0])
+	if err != nil || len(calls) != 1 || calls[0].Root != "ses_synthetic" {
+		t.Fatalf("calls %#v err %v", calls, err)
+	}
 }
 
 func assistant(model string, cost float64, input, output, read, write int64, content ...any) map[string]any {
