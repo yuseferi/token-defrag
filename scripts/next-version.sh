@@ -21,6 +21,7 @@ rank() { case "$1" in major) echo 3 ;; minor) echo 2 ;; patch) echo 1 ;; *) echo
 raise() { [ "$(rank "$1")" -gt "$(rank "$bump")" ] && bump=$1 || true; }
 
 while IFS= read -r -d $'\x1e' commit; do
+  commit=${commit#$'\n'}
   subject=${commit%%$'\n'*}
   if printf '%s' "$commit" | grep -qE '^BREAKING[ -]CHANGE:' || printf '%s' "$subject" | grep -qE '^[a-z]+(\([^)]*\))?!:'; then
     raise major
