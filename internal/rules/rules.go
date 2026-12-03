@@ -7,15 +7,20 @@ package rules
 import (
 	"bytes"
 	"crypto/sha256"
+	"encoding/binary"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"hash"
 	"hash/maphash"
+	"math"
 	"regexp"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 	"unicode/utf8"
+	"unsafe"
 
 	"github.com/yuseferi/token-defrag/internal/transcript"
 )
@@ -120,6 +125,7 @@ type prune struct {
 	Boundary, KeptMessages          int
 	CarriedSystems                  int    `json:",omitempty"`
 	CarriedHash                     string `json:",omitempty"`
+	ResumedMessages                 int    `json:",omitempty"`
 	DroppedTokens                   int64
 }
 
@@ -233,15 +239,18 @@ func ApplyRequest(session *Session, request Request, cfg Config) Plan {
 	if len(session.Prunes) > 0 {
 		stored := session.Prunes[len(session.Prunes)-1]
 		summaryIndex := 1 + stored.CarriedSystems
-		if stored.Boundary < len(request.Messages) && fingerprintMessages(request.Messages[:stored.Boundary]) == stored.PrefixHash {
+		if stored.Boundary > 0 && stored.Boundary < len(request.Messages) && stored.PrefixHash != "" && fingerprintMessages(request.Messages[:stored.Boundary]) == stored.PrefixHash {
 			storedPruneMatches = true
 		} else if stored.Boundary > 1 && len(request.Messages) > summaryIndex && len(request.Messages[summaryIndex].Content) > 0 && stringField(request.Messages[summaryIndex].Content[0], "text") == stored.Summary {
 			// The client already contains the frozen summary. Its retained prefix
 			// must match, but ordinary new turns may extend the suffix.
 			alreadyPruned = true
-			keptEnd := stored.KeptMessages + stored.CarriedSystems
+			keptEnd := stored.ResumedMessages
+			if keptEnd == 0 {
+				keptEnd = stored.KeptMessages + stored.CarriedSystems
+			}
 			storedPruneMatches = keptEnd > summaryIndex && len(request.Messages) >= keptEnd &&
-				fingerprintMessages(request.Messages[summaryIndex+1:keptEnd]) == stored.SuffixHash &&
+				stored.SuffixHash != "" && fingerprintMessages(request.Messages[summaryIndex+1:keptEnd]) == stored.SuffixHash &&
 				(stored.CarriedHash == "" || fingerprintMessages(request.Messages[1:summaryIndex]) == stored.CarriedHash)
 			if !storedPruneMatches {
 				plan.Skipped["pruned_resume_suffix_mismatch"]++
@@ -293,6 +302,11 @@ func ApplyRequest(session *Session, request Request, cfg Config) Plan {
 				plan.Changes = append(plan.Changes, originalPlan.Changes...)
 				plan.Recovery = append(plan.Recovery, originalPlan.Recovery...)
 				plan.Messages = appendPrune(replayMessages, latest.Boundary, latest.Summary, request.StripThinking, len(request.Messages))
+				// Plugins may resume with rewritten content; fingerprint the sent suffix
+				// (including any stripped thinking) rather than the original suffix.
+				summaryIndex := 1 + latest.CarriedSystems
+				session.Prunes[len(session.Prunes)-1].SuffixHash = fingerprintMessages(plan.Messages[summaryIndex+1:])
+				session.Prunes[len(session.Prunes)-1].ResumedMessages = len(plan.Messages)
 				plan.Prune = &PruneInfo{Boundary: latest.Boundary, Summary: latest.Summary, StripEnd: len(request.Messages)}
 				plan.NewPrune = true
 				plan.HistoryEdit = true
@@ -337,6 +351,8 @@ func ApplyRequest(session *Session, request Request, cfg Config) Plan {
 }
 
 func (p *Plan) applyStoredRewrites(session *Session) {
+	var calls map[string]transcript.Block
+	var reads map[string][]readCall
 	for mi := range p.Messages {
 		for bi := range p.Messages[mi].Content {
 			block := p.Messages[mi].Content[bi]
@@ -349,9 +365,18 @@ func (p *Plan) applyStoredRewrites(session *Session) {
 				continue
 			}
 			text, ok := resultText(block)
-			if !ok || (quickHash(text) != stored.quick && hashText(text) != stored.Hash) {
+			if !ok || !textOnlyResult(block) || (quickHash(text) != stored.quick && hashText(text) != stored.Hash) {
 				p.Skipped["rewrite_fingerprint_mismatch"]++
 				continue
+			}
+			if stored.Rule == StaleReads {
+				if calls == nil {
+					calls, reads = toolCalls(p.Messages), readCalls(p.Messages)
+				}
+				if coveringRead(reads, calls[id], mi) < 0 {
+					p.Skipped["rewrite_fingerprint_mismatch"]++
+					continue
+				}
 			}
 			setContent(&p.Messages[mi].Content[bi], replacementContent(block, stored.Text))
 			p.Messages[mi].Edited = true
@@ -432,6 +457,9 @@ func (p *Plan) newPrune(session *Session, request Request, cfg Config, cold bool
 		return false
 	}
 	digest := fingerprintMessages(p.Messages[:boundary])
+	if digest == "" {
+		return false
+	}
 	summary := buildSummary(p.Messages, boundary, cfg.MaxSummaryTokens, digest[:16], cfg.recoveryDir())
 	candidate := appendPrune(p.Messages, boundary, summary, false, 0)
 	carried := len(candidate) - (len(p.Messages) - boundary + 2)
@@ -467,7 +495,7 @@ func (p *Plan) newPrune(session *Session, request Request, cfg Config, cold bool
 		p.Recovery = append(p.Recovery, RecoveryFile{Path: historyPath(digest), Data: history.Bytes()})
 	}
 	session.startRecall(p.Messages, boundary, summary)
-	stored := prune{PrefixHash: digest, SuffixHash: fingerprintMessages(p.Messages[boundary:]), Summary: summary,
+	stored := prune{PrefixHash: digest, Summary: summary,
 		Boundary: boundary, KeptMessages: len(p.Messages) - boundary + 2, DroppedTokens: dropped, CarriedSystems: carried}
 	if carried > 0 {
 		stored.CarriedHash = fingerprintMessages(carriedMessages)
@@ -504,7 +532,7 @@ func lastConversationTurn(messages []transcript.Message) int {
 func (p *Plan) addHistoryBatch(session *Session, cfg Config, request Request) {
 	enforced := request.Enforced
 	calls := toolCalls(p.Messages)
-	latestRead := make(map[string]int)
+	reads := readCalls(p.Messages)
 	latestSearch := make(map[string]int)
 	for mi, message := range p.Messages {
 		for _, block := range message.Content {
@@ -512,10 +540,6 @@ func (p *Plan) addHistoryBatch(session *Session, cfg Config, request Request) {
 				continue
 			}
 			name := stringField(block, "name")
-			path := toolPath(name, block)
-			if isRead(name) && path != "" {
-				latestRead[path] = mi
-			}
 			if isSearch(name) {
 				latestSearch[name+canonical(block["input"])] = mi
 			}
@@ -538,15 +562,16 @@ func (p *Plan) addHistoryBatch(session *Session, cfg Config, request Request) {
 				continue
 			}
 			original, ok := resultText(block)
-			if !ok || (enforced && hasThinking(p.Messages[mi+1:])) {
+			if !ok || !textOnlyResult(block) || (enforced && hasThinking(p.Messages[mi+1:])) {
 				continue
 			}
 			call := calls[id]
 			name := stringField(call, "name")
 			path := toolPath(name, call)
 			var replacement, rule string
-			if isRead(name) && path != "" && latestRead[path] > mi && tokens(original) >= 200 {
-				replacement = fmt.Sprintf("[TokenDefrag: superseded read of %s. A newer read of the same file is retained at message %d.]", path, latestRead[path]+1)
+			laterRead := coveringRead(reads, call, mi)
+			if isRead(name) && path != "" && laterRead >= 0 && tokens(original) >= 200 {
+				replacement = fmt.Sprintf("[TokenDefrag: superseded read of %s. A newer read of the same file is retained at message %d.]", path, laterRead+1)
 				rule = StaleReads
 			} else if isSearch(name) && latestSearch[name+canonical(call["input"])] > mi && tokens(original) >= 50 {
 				replacement = fmt.Sprintf("[TokenDefrag: repeated %s with identical arguments. The newest result is retained at message %d.]", name, latestSearch[name+canonical(call["input"])]+1)
@@ -714,10 +739,6 @@ func (p *Plan) validatePairing() {
 			}
 		}
 	}
-}
-
-func chooseBoundary(messages []transcript.Message, cfg Config) int {
-	return chooseBoundaryAfter(messages, cfg, 1, messageTokens(messages[1:]))
 }
 
 func chooseBoundaryAfter(messages []transcript.Message, cfg Config, after int, unpruned int64) int {
@@ -1041,10 +1062,6 @@ func isEdit(name string) bool {
 func isSearch(name string) bool {
 	return strings.EqualFold(name, "grep") || strings.EqualFold(name, "glob") || strings.Contains(strings.ToLower(name), "search")
 }
-func isShell(name string) bool {
-	return strings.EqualFold(name, "bash") || strings.EqualFold(name, "shell")
-}
-
 func toolPath(name string, block transcript.Block) string {
 	input, _ := block["input"].(map[string]any)
 	for _, key := range []string{"file_path", "filePath", "path", "notebook_path"} {
@@ -1053,6 +1070,97 @@ func toolPath(name string, block transcript.Block) string {
 		}
 	}
 	return ""
+}
+
+type readRange struct {
+	start, end int64 // half-open, if not whole
+	whole      bool
+}
+
+type readCall struct {
+	mi     int
+	name   string
+	bounds readRange
+}
+
+// readBounds only accepts complete, unambiguous ranges. An omitted offset
+// or limit on its own is deliberately not guessed to mean a particular end.
+func readBounds(block transcript.Block) (readRange, bool) {
+	input, ok := block["input"].(map[string]any)
+	if !ok {
+		return readRange{}, false
+	}
+	offset, hasOffset := input["offset"]
+	limit, hasLimit := input["limit"]
+	if !hasOffset && !hasLimit {
+		return readRange{whole: true}, true
+	}
+	if !hasOffset || !hasLimit {
+		return readRange{}, false
+	}
+	start, ok := rangeInteger(offset)
+	if !ok || start < 0 {
+		return readRange{}, false
+	}
+	length, ok := rangeInteger(limit)
+	if !ok || length <= 0 || start > math.MaxInt64-length {
+		return readRange{}, false
+	}
+	return readRange{start: start, end: start + length}, true
+}
+
+func rangeInteger(value any) (int64, bool) {
+	switch n := value.(type) {
+	case int:
+		return int64(n), true
+	case int64:
+		return n, true
+	case json.Number:
+		v, err := strconv.ParseInt(string(n), 10, 64)
+		return v, err == nil
+	case float64:
+		// JSON decoded to float64 loses integer precision above 2^53.
+		if n >= 0 && n <= 1<<53 && math.Trunc(n) == n {
+			return int64(n), true
+		}
+	}
+	return 0, false
+}
+
+func readCalls(messages []transcript.Message) map[string][]readCall {
+	reads := make(map[string][]readCall)
+	for mi, message := range messages {
+		for _, block := range message.Content {
+			name := stringField(block, "name")
+			if kind(block) != "tool_use" || !isRead(name) {
+				continue
+			}
+			path := toolPath(name, block)
+			if bounds, ok := readBounds(block); path != "" && ok {
+				reads[path] = append(reads[path], readCall{mi, name, bounds})
+			}
+		}
+	}
+	return reads
+}
+
+func coveringRead(reads map[string][]readCall, call transcript.Block, after int) int {
+	name := stringField(call, "name")
+	if !isRead(name) {
+		return -1
+	}
+	earlier, ok := readBounds(call)
+	if !ok {
+		return -1
+	}
+	list := reads[toolPath(name, call)]
+	for i := len(list) - 1; i >= 0; i-- {
+		later := list[i]
+		if later.mi > after && strings.EqualFold(later.name, name) && (later.bounds.whole || (!earlier.whole && later.bounds.start <= earlier.start && later.bounds.end >= earlier.end)) {
+			return later.mi
+		}
+	}
+	return -1
 }
 
 func replacementContent(block transcript.Block, text string) any {
@@ -1187,85 +1295,190 @@ func hashText(text string) string {
 	digest := sha256.Sum256([]byte(text))
 	return hex.EncodeToString(digest[:])
 }
-func hashMessages(messages []transcript.Message) string {
-	digest := sha256.Sum256([]byte(canonical(messages)))
-	return hex.EncodeToString(digest[:])
-}
 
-// fingerprintMessages identifies the original prefix of a prune. Rewritten
-// tool text must not change the identity of the original history being replayed.
+// fingerprintMessages hashes semantic content, ignoring moving cache markers.
+// Length framing prevents ambiguity and the version tag invalidates old hashes.
 func fingerprintMessages(messages []transcript.Message) string {
-	hash := sha256.New()
+	f := messageFingerprinter{hash: sha256.New()}
+	f.text("TokenDefrag semantic fingerprint v2")
 	for _, message := range messages {
-		hash.Write([]byte(message.Role))
-		if message.Role == "system" {
-			hash.Write([]byte(canonical(message)))
-			hash.Write([]byte{0})
-			continue
+		f.text("message")
+		f.text(message.Role)
+		f.text(message.ClearAt)
+		if len(message.OutputConfig) > 0 {
+			var config any
+			if json.Unmarshal(message.OutputConfig, &config) != nil || !f.canonical(config) {
+				return ""
+			}
+		} else {
+			f.text("")
 		}
 		for _, block := range message.Content {
-			kind := kind(block)
-			hash.Write([]byte(kind))
-			switch kind {
-			case "text":
-				text := stringField(block, "text")
-				hash.Write([]byte(fmt.Sprintf("%d|%s|%s", len(text), prefixRunes(text, 96), suffixRunes(text, 96))))
-			case "tool_use":
-				hash.Write([]byte(stringField(block, "id")))
-			case "tool_result":
-				hash.Write([]byte(fmt.Sprintf("%s|%t", stringField(block, "tool_use_id"), boolField(block, "is_error"))))
-			case "thinking", "redacted_thinking":
-				identity := stringField(block, "signature")
-				if identity == "" {
-					identity = stringField(block, "data")
-				}
-				hash.Write([]byte(prefixRunes(identity, 64)))
+			if !f.block(block) {
+				return ""
 			}
 		}
-		hash.Write([]byte{0})
+		f.text("end message")
 	}
-	return hex.EncodeToString(hash.Sum(nil))
+	f.flush()
+	return hex.EncodeToString(f.hash.Sum(nil))
 }
 
-func prefixRunes(text string, count int) string {
-	runes := []rune(text)
-	if len(runes) <= count {
-		return text
-	}
-	return string(runes[:count])
+type messageFingerprinter struct {
+	hash hash.Hash
+	buf  [8192]byte
+	used int
 }
-func suffixRunes(text string, count int) string {
-	runes := []rune(text)
-	if len(runes) <= count {
-		return text
+
+func (f *messageFingerprinter) text(text string) {
+	if len(f.buf)-f.used < binary.MaxVarintLen64 {
+		f.flush()
 	}
-	return string(runes[len(runes)-count:])
+	f.used += binary.PutUvarint(f.buf[f.used:], uint64(len(text)))
+	if len(text) <= len(f.buf)-f.used {
+		f.used += copy(f.buf[f.used:], text)
+		return
+	}
+	f.flush()
+	// sha256.Write only reads the slice and never retains it; avoid copying large
+	// tool outputs just to feed the hash.
+	f.hash.Write(readOnlyBytes(text))
 }
-func clip(text string, limit int) string {
-	runes := []rune(strings.TrimSpace(text))
-	if len(runes) <= limit {
-		return string(runes)
-	}
-	return string(runes[:limit]) + " …"
+
+func (f *messageFingerprinter) flush() {
+	f.hash.Write(f.buf[:f.used])
+	f.used = 0
 }
-func clipLines(text string, limit int) string {
-	lines := strings.Split(text, "\n")
-	if len(text) <= limit {
-		return text
-	}
-	return clip(strings.Join(lines[:min(len(lines), 30)], "\n"), limit)
+
+func readOnlyBytes(text string) []byte {
+	return unsafe.Slice(unsafe.StringData(text), len(text))
 }
-func appendUnique(items []string, value string, limit int) []string {
-	if value == "" {
-		return items
-	}
-	for _, existing := range items {
-		if existing == value {
-			return items
+
+func (f *messageFingerprinter) block(block map[string]any) bool {
+	kind := kind(block)
+	f.text(kind)
+	switch kind {
+	case "text":
+		f.text(stringField(block, "text"))
+	case "thinking", "redacted_thinking":
+		identity := stringField(block, "signature")
+		if identity == "" {
+			identity = stringField(block, "data")
 		}
+		f.text(identity)
+	case "tool_use":
+		f.text(stringField(block, "id"))
+		f.text(stringField(block, "name"))
+		return f.canonical(block["input"])
+	case "tool_result":
+		f.text(stringField(block, "tool_use_id"))
+		if boolField(block, "is_error") {
+			f.text("true")
+		} else {
+			f.text("false")
+		}
+		switch content := block["content"].(type) {
+		case string:
+			f.text("string")
+			f.text(content)
+		case []any:
+			f.text("blocks")
+			for _, item := range content {
+				f.text("block item")
+				switch inner := item.(type) {
+				case map[string]any:
+					if !f.block(inner) {
+						return false
+					}
+				case transcript.Block:
+					if !f.block(inner) {
+						return false
+					}
+				default:
+					if !f.canonical(item) {
+						return false
+					}
+				}
+			}
+			f.text("end blocks")
+		default:
+			return f.canonical(content)
+		}
+	default:
+		return f.canonical(block)
 	}
-	if len(items) >= limit {
-		items = items[1:]
+	return true
+}
+
+// canonical streams sorted object keys and JSON scalar encodings directly to
+// the hash, without copying large image sources or structured tool inputs.
+func (f *messageFingerprinter) canonical(value any) bool {
+	switch v := value.(type) {
+	case nil:
+		f.text("null")
+	case string:
+		f.text("string")
+		f.text(v)
+	case bool:
+		f.text("bool")
+		if v {
+			f.text("true")
+		} else {
+			f.text("false")
+		}
+	case float64, json.Number, int, int64:
+		encoded, err := json.Marshal(v)
+		if err != nil {
+			return false
+		}
+		f.text("number")
+		f.text(string(encoded))
+	case json.RawMessage:
+		var decoded any
+		if json.Unmarshal(v, &decoded) != nil {
+			return false
+		}
+		return f.canonical(decoded)
+	case transcript.Block:
+		return f.canonical(map[string]any(v))
+	case map[string]any:
+		f.text("object")
+		var keysBuf [16]string
+		keys := keysBuf[:0]
+		for key := range v {
+			if key != "cache_control" {
+				keys = append(keys, key)
+			}
+		}
+		sort.Strings(keys)
+		for _, key := range keys {
+			f.text("key")
+			f.text(key)
+			if !f.canonical(v[key]) {
+				return false
+			}
+		}
+		f.text("end object")
+	case []any:
+		f.text("array")
+		for _, item := range v {
+			if !f.canonical(item) {
+				return false
+			}
+		}
+		f.text("end array")
+	default:
+		encoded, err := json.Marshal(value)
+		if err != nil {
+			return false
+		}
+		decoder := json.NewDecoder(bytes.NewReader(encoded))
+		decoder.UseNumber()
+		var decoded any
+		if decoder.Decode(&decoded) != nil {
+			return false
+		}
+		return f.canonical(decoded)
 	}
-	return append(items, value)
+	return true
 }

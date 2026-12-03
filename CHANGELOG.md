@@ -106,6 +106,8 @@ from Conventional Commit messages; each release's notes are on the
 
 ### Fixed
 
+- Live mode preserves images and documents in stale results, no longer stubs a
+  different part of a file, and does not reuse a summary after history changes.
 - `stats --since` rejects empty or overflowing durations instead of crashing or
   using a wrapped duration.
 - `stats` shows rejected rewrites even when no live rewrite succeeded.

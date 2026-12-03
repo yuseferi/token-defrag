@@ -29,8 +29,14 @@ func TestFingerprintUsesReferenceThinkingIdentity(t *testing.T) {
 		t.Fatal("fallback data changed a signed thinking fingerprint")
 	}
 	message.Content[0]["signature"] = strings.Repeat("s", 64) + "different"
-	if got := fingerprintMessages([]transcript.Message{message}); got != first {
-		t.Fatal("thinking fingerprint uses more than the reference's 64-character signature prefix")
+	if got := fingerprintMessages([]transcript.Message{message}); got == first {
+		t.Fatal("changed full signature must change the fingerprint")
+	}
+	delete(message.Content[0], "signature")
+	first = fingerprintMessages([]transcript.Message{message})
+	message.Content[0]["data"] = "different fallback"
+	if got := fingerprintMessages([]transcript.Message{message}); got == first {
+		t.Fatal("changed fallback data must change an unsigned thinking fingerprint")
 	}
 }
 
