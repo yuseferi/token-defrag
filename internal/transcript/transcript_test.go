@@ -80,6 +80,27 @@ func TestDiscoverSubagentProject(t *testing.T) {
 	if err != nil || len(files) != 1 || files[0].Project != pseudonym("my-project") {
 		t.Fatalf("single file discovery %#v err %v", files, err)
 	}
+	for _, tc := range []struct {
+		root  string
+		count int
+	}{
+		{filepath.Join(root, "my-project"), 2},
+		{filepath.Join(root, "my-project", "session", "subagents", "agent-one.jsonl"), 1},
+	} {
+		files, err := Discover(tc.root, nil, "MY-PROJECT")
+		if err != nil || len(files) != tc.count {
+			t.Fatalf("root %q: files %#v err %v", tc.root, files, err)
+		}
+		for _, file := range files {
+			if file.Project != pseudonym("my-project") {
+				t.Fatalf("root %q: wrong project %#v", tc.root, file)
+			}
+		}
+		files, err = Discover(tc.root, nil, "subagents")
+		if err != nil || len(files) != 0 {
+			t.Fatalf("root %q: subagents incorrectly matched: %#v, %v", tc.root, files, err)
+		}
+	}
 }
 
 func TestDiscoverDoesNotLeakProjectNames(t *testing.T) {

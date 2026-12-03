@@ -242,7 +242,7 @@ func runEstimate(args []string, stdout, stderr io.Writer) error {
 		}
 	}
 	var since *time.Time
-	if *sinceText != "" && *sinceText != "0d" {
+	if *sinceText != "0d" {
 		parsed, err := parseSince(*sinceText, time.Now())
 		if err != nil {
 			return err

@@ -37,7 +37,10 @@ func (r *Reader) Scan() bool {
 			part = part[:len(part)-1]
 		}
 		if !r.tooLong {
-			if len(part) > r.limit-len(r.line) {
+			// Retain at most one extra byte until the line ends: it may be
+			// the CR in a CRLF terminator, even across buffer boundaries.
+			remaining := r.limit - len(r.line)
+			if len(part) > remaining && len(part)-remaining > 1 {
 				r.tooLong = true
 				r.line = r.line[:0]
 			} else {
@@ -54,10 +57,15 @@ func (r *Reader) Scan() bool {
 		if errors.Is(err, io.EOF) && len(part) == 0 && !r.tooLong && len(r.line) == 0 {
 			return false
 		}
+		if !r.tooLong && len(r.line) > 0 && r.line[len(r.line)-1] == '\r' {
+			r.line = r.line[:len(r.line)-1]
+		}
+		if !r.tooLong && len(r.line) > r.limit {
+			r.tooLong = true
+			r.line = r.line[:0]
+		}
 		if r.tooLong {
 			r.skipped++
-		} else if len(r.line) > 0 && r.line[len(r.line)-1] == '\r' {
-			r.line = r.line[:len(r.line)-1]
 		}
 		return true
 	}

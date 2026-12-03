@@ -148,8 +148,8 @@ func Load(r io.Reader) (*Table, error) {
 		{"cache_write.five_minute_multiplier", table.CacheWrite.FiveMinute},
 		{"cache_write.one_hour_multiplier", table.CacheWrite.OneHour},
 	} {
-		if !validRate(rate.value) {
-			return nil, fmt.Errorf("price table field %s must be finite and non-negative", rate.field)
+		if !finite(rate.value) || rate.value <= 0 {
+			return nil, fmt.Errorf("price table field %s must be finite and positive", rate.field)
 		}
 	}
 	for id, model := range table.Models {

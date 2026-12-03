@@ -4,13 +4,123 @@ import (
 	"database/sql"
 	"encoding/json"
 	"math"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 
+	"github.com/yuseferi/token-defrag/internal/jsonl"
 	"github.com/yuseferi/token-defrag/internal/pricing"
 	"github.com/yuseferi/token-defrag/internal/rules"
+	"github.com/yuseferi/token-defrag/internal/transcript"
 )
+
+func TestAuxiliaryUsageCountsCostButNotCalls(t *testing.T) {
+	for _, agent := range []string{"claude", "codex", "opencode", "pi"} {
+		t.Run(agent, func(t *testing.T) {
+			s := newScenario(Options{Prices: testPrices(t), Rules: rules.DefaultConfig()}, 1)
+			file := transcript.File{ID: "session", Agent: agent}
+			call := transcript.Call{ID: "request", Root: "session", Model: "claude-test", Usage: pricing.Usage{Input: 100, Output: 10}, Messages: []transcript.Message{{Role: "user"}}}
+			s.visit(file, call)
+			call.ID, call.Auxiliary, call.Usage = "aux", true, pricing.Usage{Input: 50, Output: 5}
+			s.visit(file, call)
+			report := s.finish(nil)
+			want, _ := testPrices(t).Price("claude-test", pricing.Usage{Input: 150, Output: 15})
+			if report.Summary.Calls != 1 || len(report.Sessions) != 1 || report.Sessions[0].Calls != 1 || report.Agents[agent].Calls != 1 || report.SessionLength[0].Calls != 1 || math.Abs(report.Summary.Before.Total()-want.Total()) > 1e-12 || math.Abs(report.Summary.After.Total()-want.Total()) > 1e-12 {
+				t.Fatalf("auxiliary usage not accounted correctly: %+v", report)
+			}
+		})
+	}
+}
+
+func TestPiAuxiliaryRecordsInEstimate(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "sessions", "project", "session.jsonl")
+	if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
+		t.Fatal(err)
+	}
+	data := `{"type":"session","version":3,"cwd":"/project"}
+{"type":"message","id":"u","message":{"role":"user","content":"hello"}}
+{"type":"message","id":"a","parentId":"u","message":{"role":"assistant","provider":"anthropic","model":"claude-test","usage":{"input":100,"output":10}}}
+{"type":"message","id":"t","parentId":"a","message":{"role":"toolResult","usage":{"input":20,"output":2}}}
+{"type":"compaction","id":"c","parentId":"t","usage":{"input":30,"output":3}}
+{"type":"usage","id":"v","parentId":"c","usage":{"input":40,"output":4}}
+{"type":"message","id":"z","parentId":"v","message":{"role":"assistant","provider":"anthropic","model":"claude-test","usage":{"input":50,"output":5}}}
+`
+	if err := os.WriteFile(path, []byte(data), 0600); err != nil {
+		t.Fatal(err)
+	}
+	report, err := Run(Options{Agent: "pi", PiDir: dir, Provider: "anthropic", Prices: testPrices(t), Rules: rules.DefaultConfig()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want, _ := testPrices(t).Price("claude-test", pricing.Usage{Input: 240, Output: 24})
+	for _, got := range []*Report{&report, report.AllowsEdits} {
+		if got == nil || got.Summary.Calls != 2 || len(got.Sessions) != 1 || got.Sessions[0].Calls != 2 || got.Agents["pi"].Calls != 2 || got.Summary.TokenUsage == nil || got.Summary.TokenUsage.Input != 240 || got.Summary.TokenUsage.Output != 24 || math.Abs(got.Summary.Before.Total()-want.Total()) > 1e-12 || math.Abs(got.Summary.After.Total()-want.Total()) > 1e-12 {
+			t.Fatalf("unexpected Pi auxiliary accounting: %+v", got)
+		}
+	}
+}
+
+func TestOversizedRecordsReportedForEachReader(t *testing.T) {
+	for _, agent := range []string{"claude", "codex", "pi"} {
+		t.Run(agent, func(t *testing.T) {
+			dir := t.TempDir()
+			path := filepath.Join(dir, "project", "session.jsonl")
+			opts := Options{Agent: agent, Root: dir, CodexHome: dir, PiDir: dir, Provider: "anthropic", Prices: testPrices(t), Rules: rules.DefaultConfig(), NoInferPrices: true}
+			header := ""
+			valid := `{"uuid":"u","type":"user","message":{"role":"user","content":"hello"}}
+{"uuid":"a","parentUuid":"u","type":"assistant","message":{"id":"m","model":"claude-test","usage":{"input_tokens":1}}}
+`
+			if agent == "codex" {
+				path = filepath.Join(dir, "sessions", "rollout-test.jsonl")
+				header = "{\"type\":\"session_meta\",\"payload\":{\"cwd\":\"/project\"}}\n"
+				valid = `{"type":"turn_context","payload":{"model":"claude-test"}}
+{"type":"response_item","payload":{"type":"message","role":"user","content":"hello"}}
+{"type":"response_item","payload":{"type":"message","role":"assistant","content":"answer"}}
+{"type":"event_msg","payload":{"type":"token_count","info":{"last_token_usage":{"input_tokens":1,"output_tokens":1}}}}
+`
+			} else if agent == "pi" {
+				path = filepath.Join(dir, "sessions", "project", "session.jsonl")
+				header = "{\"type\":\"session\",\"version\":3,\"cwd\":\"/project\"}\n"
+				valid = `{"type":"message","id":"u","message":{"role":"user","content":"hello"}}
+{"type":"message","id":"a","parentId":"u","message":{"role":"assistant","model":"claude-test","usage":{"input":1}}}
+`
+			}
+			if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
+				t.Fatal(err)
+			}
+			f, err := os.Create(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := f.WriteString(header); err != nil {
+				t.Fatal(err)
+			}
+			chunk := strings.Repeat("x", 64*1024)
+			for written := 0; written < jsonl.MaxLine; written += len(chunk) {
+				if _, err := f.WriteString(chunk); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if _, err := f.WriteString("x\n" + valid); err != nil {
+				t.Fatal(err)
+			}
+			if err := f.Close(); err != nil {
+				t.Fatal(err)
+			}
+			report, err := Run(opts)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, got := range []*Report{&report, report.AllowsEdits} {
+				if got == nil || got.Summary.Skipped["oversized_record"] != 1 || got.Summary.Calls != 1 {
+					t.Fatalf("oversized record not reported or later call lost: %+v", got)
+				}
+			}
+		})
+	}
+}
 
 func TestInferenceFailureReportedInBothScenarios(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "opencode.db")

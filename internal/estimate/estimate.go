@@ -177,24 +177,27 @@ func Run(options Options) (Report, error) {
 	}
 	// Transcripts are parsed once; every scenario keeps independent frozen
 	// state and only reads the shared call, so scenarios run concurrently.
-	missingUsage := 0
+	missingUsage, oversized := 0, 0
 	read := func(file transcript.File) ([]transcript.Call, error) {
 		if file.Agent == opencode.Agent {
 			return opencode.Read(file)
 		}
 		if file.Agent == codex.Agent || file.Agent == pi.Agent {
 			var calls []transcript.Call
-			var missing int
+			var missing, skipped int
 			var err error
 			if file.Agent == codex.Agent {
-				calls, missing, err = codex.Read(file)
+				calls, missing, skipped, err = codex.ReadWithStats(file)
 			} else {
-				calls, missing, err = pi.Read(file)
+				calls, missing, skipped, err = pi.ReadWithStats(file)
 			}
 			missingUsage += missing
+			oversized += skipped
 			return calls, err
 		}
-		return transcript.Read(file)
+		calls, skipped, err := transcript.ReadWithStats(file)
+		oversized += skipped
+		return calls, err
 	}
 	_, problems, err := transcript.ReadAllWith(files, read, func(file transcript.File, call transcript.Call) error {
 		var wg sync.WaitGroup
@@ -214,6 +217,9 @@ func Run(options Options) (Report, error) {
 	}
 	if missingUsage > 0 {
 		problems["missing_usage"] += missingUsage
+	}
+	if oversized > 0 {
+		problems["oversized_record"] += oversized
 	}
 	if inferenceFailed {
 		problems["opencode_price_inference_failed"]++
@@ -449,9 +455,9 @@ func (s *scenario) visit(file transcript.File, call transcript.Call) {
 	if !call.Auxiliary {
 		state.PreviousPrompt = afterUsage.PromptTokens()
 		state.LastRequest = call.At
+		session.Calls++
+		report.Summary.Calls++
 	}
-	session.Calls++
-	report.Summary.Calls++
 	if file.Agent == codex.Agent || file.Agent == pi.Agent {
 		if report.Summary.TokenUsage == nil {
 			report.Summary.TokenUsage = &pricing.Usage{}

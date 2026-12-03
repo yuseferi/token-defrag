@@ -39,10 +39,18 @@ models:
 			})
 		}
 	}
-	zeroMultipliers := strings.Replace(testTable, "five_minute_multiplier: 1.25", "five_minute_multiplier: 0", 1)
-	zeroMultipliers = strings.Replace(zeroMultipliers, "one_hour_multiplier: 2.0", "one_hour_multiplier: 0", 1)
-	if _, err := Load(strings.NewReader(zeroMultipliers)); err != nil {
-		t.Fatalf("zero multipliers should be valid: %v", err)
+	for _, field := range []string{"five_minute_multiplier: 1.25", "one_hour_multiplier: 2.0"} {
+		name := strings.Split(field, ":")[0]
+		for _, replacement := range []string{name + ": 0", ""} {
+			yaml := strings.Replace(testTable, field, replacement, 1)
+			if _, err := Load(strings.NewReader(yaml)); err == nil || !strings.Contains(err.Error(), name) {
+				t.Fatalf("missing or zero %s should be rejected: %v", name, err)
+			}
+		}
+	}
+	zeroModelWrites := strings.Replace(testTable, "input: 3", "input: 3\n    cache_write: 0\n    cache_write_extended: 0", 1)
+	if _, err := Load(strings.NewReader(zeroModelWrites)); err != nil {
+		t.Fatalf("zero absolute model write rates should be valid: %v", err)
 	}
 }
 

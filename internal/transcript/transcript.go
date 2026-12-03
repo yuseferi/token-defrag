@@ -127,16 +127,11 @@ func Discover(root string, since *time.Time, project string) ([]File, error) {
 		if since != nil && stat.ModTime().Before(*since) {
 			continue
 		}
-		projectDir := filepath.Base(filepath.Dir(path))
-		if info.IsDir() {
-			rel, relErr := filepath.Rel(root, path)
-			if relErr != nil {
-				return nil, relErr
-			}
-			if i := strings.IndexRune(rel, filepath.Separator); i >= 0 {
-				projectDir = rel[:i]
-			}
+		dir := filepath.Dir(path)
+		if filepath.Base(dir) == "subagents" {
+			dir = filepath.Dir(filepath.Dir(dir))
 		}
+		projectDir := filepath.Base(dir)
 		if project != "" && !strings.Contains(strings.ToLower(projectDir), strings.ToLower(project)) {
 			continue
 		}
