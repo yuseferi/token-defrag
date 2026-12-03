@@ -23,11 +23,11 @@ raise() { [ "$(rank "$1")" -gt "$(rank "$bump")" ] && bump=$1 || true; }
 while IFS= read -r -d $'\x1e' commit; do
   commit=${commit#$'\n'}
   subject=${commit%%$'\n'*}
-  if printf '%s' "$commit" | grep -qE '^BREAKING[ -]CHANGE:' || printf '%s' "$subject" | grep -qE '^[a-z]+(\([^)]*\))?!:'; then
+  if grep -qE '^BREAKING[ -]CHANGE:' <<<"$commit" || grep -qE '^[a-z]+(\([^)]*\))?!:' <<<"$subject"; then
     raise major
-  elif printf '%s' "$subject" | grep -qE '^feat(\([^)]*\))?:'; then
+  elif grep -qE '^feat(\([^)]*\))?:' <<<"$subject"; then
     raise minor
-  elif printf '%s' "$subject" | grep -qE '^(fix|perf)(\([^)]*\))?:'; then
+  elif grep -qE '^(fix|perf)(\([^)]*\))?:' <<<"$subject"; then
     raise patch
   fi
 done < <(git log --format='%B%x1e' "$range")

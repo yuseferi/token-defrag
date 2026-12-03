@@ -42,10 +42,12 @@ func TestParseSinceRejectsEmptyAndOverflow(t *testing.T) {
 	}
 }
 
-func TestStatsRejectsEmptySince(t *testing.T) {
-	var stdout, stderr bytes.Buffer
-	if code := Main([]string{"stats", "--since", ""}, &stdout, &stderr); code == 0 || !strings.Contains(stderr.String(), "--since must be YYYY-MM-DD, Nd, or Nh") {
-		t.Fatalf("stats exit = %d, stderr = %q", code, stderr.String())
+func TestCommandsRejectEmptySince(t *testing.T) {
+	for _, command := range []string{"stats", "estimate"} {
+		var stdout, stderr bytes.Buffer
+		if code := Main([]string{command, "--since", ""}, &stdout, &stderr); code == 0 || !strings.Contains(stderr.String(), "--since must be YYYY-MM-DD, Nd, or Nh") {
+			t.Fatalf("%s exit = %d, stderr = %q", command, code, stderr.String())
+		}
 	}
 }
 
