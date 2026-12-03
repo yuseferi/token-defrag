@@ -301,6 +301,15 @@ func (p *Pending) Rejected() {
 	p.record.Fallback = true
 }
 
+// Failed notes an upstream failure, such as a stream that broke midway, in the
+// ledger record.
+func (p *Pending) Failed(reason string) {
+	if p == nil {
+		return
+	}
+	p.record.Error = reason
+}
+
 // Abandon forgets what a plan created when its rewrite was not sent, so the
 // conversation's frozen state only ever holds what the model has seen.
 func (p *Pending) Abandon() {

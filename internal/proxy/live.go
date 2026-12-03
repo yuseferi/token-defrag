@@ -27,11 +27,55 @@ var liveClient = &http.Client{
 	CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 }
 
-// rejectedStatuses are the answers that mean the provider could not accept
-// the rewritten request, so the original is worth sending instead. Other
-// failures (authentication, rate limits, outages) would fail the original the
-// same way and pass through unchanged.
-var rejectedStatuses = map[int]bool{http.StatusBadRequest: true, http.StatusRequestEntityTooLarge: true, http.StatusUnprocessableEntity: true}
+const maxRejectionBody = 64 << 10
+
+type failedReader struct{ err error }
+
+func (r failedReader) Read([]byte) (int, error) { return 0, r.err }
+
+// invalidRequest buffers a bounded error response so it can be inspected and,
+// when not retried, forwarded without losing bytes or read errors. Malformed
+// responses retain the historical fallback behavior.
+func invalidRequest(response *http.Response) bool {
+	if response.StatusCode != http.StatusBadRequest && response.StatusCode != http.StatusUnprocessableEntity {
+		return false
+	}
+	body, err := io.ReadAll(io.LimitReader(response.Body, maxRejectionBody+1))
+	readers := []io.Reader{bytes.NewReader(body)}
+	if err != nil {
+		readers = append(readers, failedReader{err})
+	}
+	readers = append(readers, response.Body)
+	response.Body = struct {
+		io.Reader
+		io.Closer
+	}{io.MultiReader(readers...), response.Body}
+	if len(body) > maxRejectionBody || err != nil {
+		return false
+	}
+	var envelope struct {
+		Type  string `json:"type"`
+		Error struct {
+			Type string `json:"type"`
+		} `json:"error"`
+	}
+	if json.Unmarshal(body, &envelope) != nil {
+		return true
+	}
+	return envelope.Type == "error" && envelope.Error.Type == "invalid_request_error"
+}
+
+// removeHopHeaders also removes every header nominated by Connection.
+func removeHopHeaders(header http.Header) {
+	for _, value := range header.Values("Connection") {
+		for _, key := range strings.Split(value, ",") {
+			header.Del(strings.TrimSpace(key))
+		}
+	}
+	for _, key := range hopHeaders {
+		header.Del(key)
+	}
+}
 
 // serveLive plans the request, sends the condensed version when the plan is
 // valid, and resends the original if the provider rejects it. Everything
@@ -64,7 +108,7 @@ func serveLive(w http.ResponseWriter, r *http.Request, upstream *url.URL, body [
 		plan.Abandon()
 	}
 	response, err := forward(r, upstream, send)
-	if err == nil && rewritten && rejectedStatuses[response.StatusCode] {
+	if err == nil && rewritten && invalidRequest(response) {
 		_, _ = io.Copy(io.Discard, io.LimitReader(response.Body, 1<<20))
 		_ = response.Body.Close()
 		// A rejected request bills no tokens, but it is still an upstream
@@ -84,45 +128,52 @@ func serveLive(w http.ResponseWriter, r *http.Request, upstream *url.URL, body [
 	for key, values := range response.Header {
 		header[key] = append([]string(nil), values...)
 	}
-	for _, key := range hopHeaders {
-		header.Del(key)
-	}
+	removeHopHeaders(header)
 	capture.WriteHeader(response.StatusCode)
+	// The provider may have processed the request even if its stream fails.
+	accepted = response.StatusCode >= 200 && response.StatusCode < 300
 	buffer := make([]byte, 32*1024)
 	for {
 		n, readErr := response.Body.Read(buffer)
 		if n > 0 {
 			if _, writeErr := capture.Write(buffer[:n]); writeErr != nil {
+				// The client went away; there is nobody left to tell.
 				break
 			}
 			capture.Flush()
 		}
 		if readErr != nil {
+			if !errors.Is(readErr, io.EOF) {
+				// Abort so the client sees a failed stream, not a clean end.
+				// Partial usage is not reported as if the request completed.
+				meter(send, nil)
+				plan.Failed("upstream_stream")
+				panic(http.ErrAbortHandler)
+			}
 			break
 		}
 	}
 	usage = capture.usage()
 	meter(send, usage)
-	accepted = response.StatusCode >= 200 && response.StatusCode < 300
 }
 
 func forward(r *http.Request, upstream *url.URL, body []byte) (*http.Response, error) {
-	target := *upstream
-	target.Path = strings.TrimRight(upstream.Path, "/") + r.URL.Path
-	target.RawQuery = r.URL.RawQuery
-	request, err := http.NewRequestWithContext(r.Context(), r.Method, target.String(), bytes.NewReader(body))
+	request, err := http.NewRequestWithContext(r.Context(), r.Method, r.URL.String(), bytes.NewReader(body))
 	if err != nil {
 		return nil, err
 	}
+	// Like ReverseProxy, drop unparsable query parameters rather than
+	// forwarding them, so both modes send the same URL.
+	if query, err := url.ParseQuery(request.URL.RawQuery); err != nil {
+		request.URL.RawQuery = query.Encode()
+	}
+	setUpstreamURL(request, upstream)
 	for key, values := range r.Header {
 		request.Header[key] = append([]string(nil), values...)
 	}
-	for _, key := range hopHeaders {
-		request.Header.Del(key)
-	}
+	removeHopHeaders(request.Header)
 	request.Header.Set("Content-Length", strconv.Itoa(len(body)))
 	request.ContentLength = int64(len(body))
-	request.Host = upstream.Host
 	return liveClient.Do(request)
 }
 

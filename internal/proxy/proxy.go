@@ -126,8 +126,7 @@ func newHandler(upstream *url.URL, options Options, address string, pending *tra
 	reverse := &httputil.ReverseProxy{
 		Transport: transport,
 		Rewrite: func(r *httputil.ProxyRequest) {
-			r.SetURL(upstream)
-			r.Out.Host = upstream.Host
+			setUpstreamURL(r.Out, upstream)
 			// The agent's own headers, credentials included, pass unchanged.
 		},
 		FlushInterval: -1,
@@ -187,6 +186,12 @@ func newHandler(upstream *url.URL, options Options, address string, pending *tra
 			}
 		}()
 	})
+}
+
+// setUpstreamURL uses the same path and query joining as ReverseProxy.SetURL.
+func setUpstreamURL(request *http.Request, upstream *url.URL) {
+	(&httputil.ProxyRequest{Out: request}).SetURL(upstream)
+	request.Host = upstream.Host
 }
 
 // boundedBuffer keeps the first limit bytes written and notes any overflow.
