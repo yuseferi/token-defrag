@@ -6,6 +6,8 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+
+	"github.com/yuseferi/token-defrag/internal/transcript"
 )
 
 func TestRolloutUsageAndPrivacy(t *testing.T) {
@@ -44,5 +46,52 @@ func TestRolloutUsageAndPrivacy(t *testing.T) {
 	}
 	if strings.Contains(files[0].Project, "example") {
 		t.Fatal("project leaked")
+	}
+}
+
+func TestOversizedRecordPreservesCalls(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "rollout.jsonl")
+	data := `{"type":"response_item","payload":{"type":"message","role":"user","content":"first"}}
+{"type":"response_item","payload":{"type":"message","role":"assistant","content":"answer"}}
+{"type":"event_msg","payload":{"type":"token_count","info":{"last_token_usage":{"input_tokens":1,"output_tokens":1}}}}
+` + strings.Repeat("x", 10000) + `
+{"type":"response_item","payload":{"type":"message","role":"user","content":"second"}}
+{"type":"response_item","payload":{"type":"message","role":"assistant","content":"answer"}}
+{"type":"event_msg","payload":{"type":"token_count","info":{"last_token_usage":{"input_tokens":2,"output_tokens":1}}}}
+`
+	if err := os.WriteFile(path, []byte(data), 0600); err != nil {
+		t.Fatal(err)
+	}
+	calls, missing, skipped, err := readWithLimit(transcript.File{Path: path, ID: "s"}, 256)
+	if err != nil || len(calls) != 2 || missing != 0 || skipped != 1 || calls[1].Usage.Input != 2 {
+		t.Fatalf("calls %v missing %d skipped %d err %v", calls, missing, skipped, err)
+	}
+}
+
+func TestCustomToolInputAndCompactedToolHistory(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "rollout.jsonl")
+	data := `{"type":"response_item","payload":{"type":"message","role":"user","content":"start"}}
+{"type":"response_item","payload":{"type":"custom_tool_call","call_id":"live","name":"shell","input":"echo live"}}
+{"type":"event_msg","payload":{"type":"token_count","info":{"last_token_usage":{"input_tokens":1,"output_tokens":1}}}}
+{"type":"response_item","payload":{"type":"custom_tool_call_output","call_id":"live","output":"live result"}}
+{"type":"response_item","payload":{"type":"message","role":"assistant","content":"ok"}}
+{"type":"event_msg","payload":{"type":"token_count","info":{"last_token_usage":{"input_tokens":2,"output_tokens":1}}}}
+{"type":"compacted","payload":{"replacement_history":[{"type":"message","role":"user","content":"summary"},{"type":"function_call","call_id":"f","name":"read","arguments":"{\"file\":\"a\"}"},{"type":"function_call_output","call_id":"f","output":"contents"},{"type":"custom_tool_call","call_id":"c","name":"shell","input":"echo kept"},{"type":"custom_tool_call_output","call_id":"c","output":"kept result"}]}}
+{"type":"response_item","payload":{"type":"message","role":"assistant","content":"done"}}
+{"type":"event_msg","payload":{"type":"token_count","info":{"last_token_usage":{"input_tokens":3,"output_tokens":1}}}}
+`
+	if err := os.WriteFile(path, []byte(data), 0600); err != nil {
+		t.Fatal(err)
+	}
+	calls, missing, err := Read(transcript.File{Path: path, ID: "s"})
+	if err != nil || missing != 0 || len(calls) != 3 {
+		t.Fatalf("calls %v missing %d err %v", calls, missing, err)
+	}
+	if b := calls[1].Messages[1].Content[0]; b["input"] != "echo live" || b["id"] != "live" {
+		t.Fatalf("live custom tool: %v", b)
+	}
+	m := calls[2].Messages
+	if len(m) != 5 || !reflect.DeepEqual(m[1].Content[0]["input"], map[string]any{"file": "a"}) || m[2].Content[0]["content"] != "contents" || m[3].Content[0]["input"] != "echo kept" || m[4].Content[0]["content"] != "kept result" {
+		t.Fatalf("replacement history: %#v", m)
 	}
 }

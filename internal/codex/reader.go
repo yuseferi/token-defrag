@@ -2,7 +2,6 @@
 package codex
 
 import (
-	"bufio"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -10,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/yuseferi/token-defrag/internal/jsonl"
 	"github.com/yuseferi/token-defrag/internal/pricing"
 	"github.com/yuseferi/token-defrag/internal/transcript"
 )
@@ -35,8 +35,7 @@ func Discover(home string, since *time.Time, project string) ([]transcript.File,
 		if err != nil {
 			continue
 		}
-		scanner := bufio.NewScanner(h)
-		scanner.Buffer(make([]byte, 65536), 64*1024*1024)
+		scanner := jsonl.NewReader(h, jsonl.MaxLine)
 		var cwd string
 		for scanner.Scan() {
 			var e struct {
@@ -66,35 +65,46 @@ type usage struct {
 	Write  int64 `json:"cache_write_input_tokens"`
 	Output int64 `json:"output_tokens"`
 }
+type payload struct {
+	Type        string            `json:"type"`
+	Model       string            `json:"model"`
+	Role        string            `json:"role"`
+	Name        string            `json:"name"`
+	CallID      string            `json:"call_id"`
+	Arguments   json.RawMessage   `json:"arguments"`
+	Input       json.RawMessage   `json:"input"`
+	Output      json.RawMessage   `json:"output"`
+	Content     json.RawMessage   `json:"content"`
+	Replacement []json.RawMessage `json:"replacement_history"`
+	Info        *struct {
+		Last  *usage `json:"last_token_usage"`
+		Total *usage `json:"total_token_usage"`
+	} `json:"info"`
+}
 type item struct {
-	Type      string `json:"type"`
-	Timestamp string `json:"timestamp"`
-	Payload   struct {
-		Type        string            `json:"type"`
-		Model       string            `json:"model"`
-		Role        string            `json:"role"`
-		Name        string            `json:"name"`
-		CallID      string            `json:"call_id"`
-		Arguments   json.RawMessage   `json:"arguments"`
-		Output      json.RawMessage   `json:"output"`
-		Content     json.RawMessage   `json:"content"`
-		Replacement []json.RawMessage `json:"replacement_history"`
-		Info        *struct {
-			Last  *usage `json:"last_token_usage"`
-			Total *usage `json:"total_token_usage"`
-		} `json:"info"`
-	} `json:"payload"`
+	Type      string  `json:"type"`
+	Timestamp string  `json:"timestamp"`
+	Payload   payload `json:"payload"`
 }
 
 // Read returns calls and the count of responses for which usable usage is absent.
 func Read(file transcript.File) ([]transcript.Call, int, error) {
+	calls, missing, _, err := ReadWithStats(file)
+	return calls, missing, err
+}
+
+// ReadWithStats also returns the number of oversized records skipped.
+func ReadWithStats(file transcript.File) ([]transcript.Call, int, int, error) {
+	return readWithLimit(file, jsonl.MaxLine)
+}
+
+func readWithLimit(file transcript.File, limit int) ([]transcript.Call, int, int, error) {
 	h, err := os.Open(file.Path)
 	if err != nil {
-		return nil, 0, fmt.Errorf("cannot read rollout")
+		return nil, 0, 0, fmt.Errorf("cannot read rollout")
 	}
 	defer h.Close()
-	s := bufio.NewScanner(h)
-	s.Buffer(make([]byte, 65536), 64*1024*1024)
+	s := jsonl.NewReader(h, limit)
 	var messages, request []transcript.Message
 	var calls []transcript.Call
 	var model string
@@ -150,12 +160,13 @@ func Read(file transcript.File) ([]transcript.Call, int, error) {
 			messages = nil
 			responsePending = false
 			for _, raw := range p.Replacement {
-				var v struct {
-					Role    string          `json:"role"`
-					Content json.RawMessage `json:"content"`
-				}
-				if json.Unmarshal(raw, &v) == nil && (v.Role == "user" || v.Role == "assistant") {
-					messages = transcript.AddMessage(messages, v.Role, transcript.TextBlocks(v.Content))
+				var v payload
+				if json.Unmarshal(raw, &v) == nil {
+					// Some older replacement histories omit the message type.
+					if v.Type == "" && (v.Role == "user" || v.Role == "assistant") {
+						v.Type = "message"
+					}
+					messages = addPayload(messages, v)
 				}
 			}
 			continue
@@ -177,34 +188,43 @@ func Read(file transcript.File) ([]transcript.Call, int, error) {
 			request = append([]transcript.Message(nil), messages...)
 			responsePending = true
 		}
-		switch p.Type {
-		case "message":
-			if p.Role == "user" || p.Role == "assistant" {
-				messages = transcript.AddMessage(messages, p.Role, transcript.TextBlocks(p.Content))
-			}
-		case "function_call", "custom_tool_call":
-			var input any
-			if json.Unmarshal(p.Arguments, &input) != nil {
-				input = string(p.Arguments)
-			}
-			if v, ok := input.(string); ok {
-				var parsed any
-				if json.Unmarshal([]byte(v), &parsed) == nil {
-					input = parsed
-				}
-			}
-			messages = transcript.AddMessage(messages, "assistant", []transcript.Block{{"type": "tool_use", "id": p.CallID, "name": p.Name, "input": input}})
-		case "function_call_output", "custom_tool_call_output":
-			var output any
-			_ = json.Unmarshal(p.Output, &output)
-			messages = transcript.AddMessage(messages, "user", []transcript.Block{{"type": "tool_result", "tool_use_id": p.CallID, "content": output}})
-		}
+		messages = addPayload(messages, p)
 	}
 	if responsePending {
 		missing++
 	}
 	if s.Err() != nil {
-		return nil, missing, fmt.Errorf("cannot read rollout")
+		return nil, missing, s.Skipped(), fmt.Errorf("cannot read rollout")
 	}
-	return calls, missing, nil
+	return calls, missing, s.Skipped(), nil
+}
+
+func addPayload(messages []transcript.Message, p payload) []transcript.Message {
+	switch p.Type {
+	case "message":
+		if p.Role == "user" || p.Role == "assistant" {
+			messages = transcript.AddMessage(messages, p.Role, transcript.TextBlocks(p.Content))
+		}
+	case "function_call", "custom_tool_call":
+		var input any
+		raw := p.Arguments
+		if p.Type == "custom_tool_call" && len(p.Input) != 0 {
+			raw = p.Input
+		}
+		if json.Unmarshal(raw, &input) != nil {
+			input = string(raw)
+		}
+		if v, ok := input.(string); ok {
+			var parsed any
+			if json.Unmarshal([]byte(v), &parsed) == nil {
+				input = parsed
+			}
+		}
+		messages = transcript.AddMessage(messages, "assistant", []transcript.Block{{"type": "tool_use", "id": p.CallID, "name": p.Name, "input": input}})
+	case "function_call_output", "custom_tool_call_output":
+		var output any
+		_ = json.Unmarshal(p.Output, &output)
+		messages = transcript.AddMessage(messages, "user", []transcript.Block{{"type": "tool_result", "tool_use_id": p.CallID, "content": output}})
+	}
+	return messages
 }

@@ -2,7 +2,6 @@
 package pi
 
 import (
-	"bufio"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -10,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/yuseferi/token-defrag/internal/jsonl"
 	"github.com/yuseferi/token-defrag/internal/pricing"
 	"github.com/yuseferi/token-defrag/internal/transcript"
 )
@@ -34,8 +34,7 @@ func Discover(dir string, since *time.Time, project string) ([]transcript.File, 
 		if err != nil {
 			continue
 		}
-		s := bufio.NewScanner(h)
-		s.Buffer(make([]byte, 65536), 64*1024*1024)
+		s := jsonl.NewReader(h, jsonl.MaxLine)
 		var cwd string
 		for s.Scan() {
 			var x struct {
@@ -86,13 +85,22 @@ type entry struct {
 }
 
 func Read(file transcript.File) ([]transcript.Call, int, error) {
+	calls, missing, _, err := ReadWithStats(file)
+	return calls, missing, err
+}
+
+// ReadWithStats also returns the number of oversized records skipped.
+func ReadWithStats(file transcript.File) ([]transcript.Call, int, int, error) {
+	return readWithLimit(file, jsonl.MaxLine)
+}
+
+func readWithLimit(file transcript.File, limit int) ([]transcript.Call, int, int, error) {
 	h, err := os.Open(file.Path)
 	if err != nil {
-		return nil, 0, fmt.Errorf("cannot read session")
+		return nil, 0, 0, fmt.Errorf("cannot read session")
 	}
 	defer h.Close()
-	s := bufio.NewScanner(h)
-	s.Buffer(make([]byte, 65536), 64*1024*1024)
+	s := jsonl.NewReader(h, limit)
 	version := 1
 	last := ""
 	index := map[string]entry{}
@@ -124,7 +132,7 @@ func Read(file transcript.File) ([]transcript.Call, int, error) {
 		last = e.ID
 	}
 	if s.Err() != nil {
-		return nil, 0, fmt.Errorf("cannot read session")
+		return nil, 0, s.Skipped(), fmt.Errorf("cannot read session")
 	}
 	var path []entry
 	seen := map[string]bool{}
@@ -181,7 +189,7 @@ func Read(file transcript.File) ([]transcript.Call, int, error) {
 		}
 		calls = append(calls, c)
 	}
-	return calls, missing, nil
+	return calls, missing, s.Skipped(), nil
 }
 
 func context(path []entry) []transcript.Message {

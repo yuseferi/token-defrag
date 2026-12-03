@@ -2,7 +2,6 @@
 package transcript
 
 import (
-	"bufio"
 	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
@@ -15,6 +14,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/yuseferi/token-defrag/internal/jsonl"
 	"github.com/yuseferi/token-defrag/internal/pricing"
 )
 
@@ -128,6 +128,15 @@ func Discover(root string, since *time.Time, project string) ([]File, error) {
 			continue
 		}
 		projectDir := filepath.Base(filepath.Dir(path))
+		if info.IsDir() {
+			rel, relErr := filepath.Rel(root, path)
+			if relErr != nil {
+				return nil, relErr
+			}
+			if i := strings.IndexRune(rel, filepath.Separator); i >= 0 {
+				projectDir = rel[:i]
+			}
+		}
 		if project != "" && !strings.Contains(strings.ToLower(projectDir), strings.ToLower(project)) {
 			continue
 		}
@@ -144,15 +153,24 @@ func pseudonym(value string) string {
 // Read reconstructs each assistant call's actual parent chain, then normalizes
 // streaming fragments. Repeated message IDs are deduplicated by the caller.
 func Read(file File) ([]Call, error) {
+	calls, _, err := ReadWithStats(file)
+	return calls, err
+}
+
+// ReadWithStats also returns the number of oversized records skipped.
+func ReadWithStats(file File) ([]Call, int, error) {
+	return readWithLimit(file, jsonl.MaxLine)
+}
+
+func readWithLimit(file File, limit int) ([]Call, int, error) {
 	handle, err := os.Open(file.Path)
 	if err != nil {
-		return nil, err
+		return nil, 0, err
 	}
 	defer handle.Close()
 	entries := make(map[string]entry)
 	var order []entry
-	scanner := bufio.NewScanner(handle)
-	scanner.Buffer(make([]byte, 64*1024), 64*1024*1024)
+	scanner := jsonl.NewReader(handle, limit)
 	for scanner.Scan() {
 		line := bytes.TrimSpace(scanner.Bytes())
 		if len(line) == 0 {
@@ -166,7 +184,7 @@ func Read(file File) ([]Call, error) {
 		order = append(order, item)
 	}
 	if err := scanner.Err(); err != nil {
-		return nil, fmt.Errorf("read transcript: %w", err)
+		return nil, scanner.Skipped(), fmt.Errorf("read transcript: %w", err)
 	}
 	// Each journal entry is decoded once and shared by every call whose parent
 	// chain contains it. Rules clone blocks before rewriting them.
@@ -197,7 +215,7 @@ func Read(file File) ([]Call, error) {
 			node, exists = entries[node.ParentUUID]
 		}
 		if exists {
-			return nil, fmt.Errorf("parent chain exceeds safety limit")
+			return nil, scanner.Skipped(), fmt.Errorf("parent chain exceeds safety limit")
 		}
 		for left, right := 0, len(chain)-1; left < right; left, right = left+1, right-1 {
 			chain[left], chain[right] = chain[right], chain[left]
@@ -249,7 +267,7 @@ func Read(file File) ([]Call, error) {
 			Usage:    pricing.Usage{Input: usage.InputTokens, Output: usage.OutputTokens, Cache5m: cache5m, Cache1h: cache1h, CacheRead: usage.CacheRead},
 		})
 	}
-	return calls, nil
+	return calls, scanner.Skipped(), nil
 }
 
 func decodeBlocks(raw json.RawMessage) []Block {

@@ -81,3 +81,21 @@ func TestToolResultUsageIsAuxiliary(t *testing.T) {
 		t.Fatalf("unexpected calls: %+v", calls)
 	}
 }
+
+func TestOversizedRecordPreservesCalls(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "session.jsonl")
+	data := `{"type":"session","version":3}
+{"type":"message","id":"a","message":{"role":"user","content":"first"}}
+{"type":"message","id":"b","parentId":"a","message":{"role":"assistant","content":"answer","usage":{"input":1,"output":1}}}
+` + strings.Repeat("x", 10000) + `
+{"type":"message","id":"c","parentId":"b","message":{"role":"user","content":"second"}}
+{"type":"message","id":"d","parentId":"c","message":{"role":"assistant","content":"answer","usage":{"input":2,"output":1}}}
+`
+	if err := os.WriteFile(path, []byte(data), 0600); err != nil {
+		t.Fatal(err)
+	}
+	calls, missing, skipped, err := readWithLimit(transcript.File{Path: path, ID: "s"}, 256)
+	if err != nil || len(calls) != 2 || missing != 0 || skipped != 1 || calls[1].Usage.Input != 2 {
+		t.Fatalf("calls %v missing %d skipped %d err %v", calls, missing, skipped, err)
+	}
+}

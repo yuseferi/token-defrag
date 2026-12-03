@@ -41,6 +41,47 @@ func TestReadBranchesAndStreamingFragments(t *testing.T) {
 	}
 }
 
+func TestOversizedRecordPreservesCalls(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "session.jsonl")
+	data := `{"uuid":"u1","type":"user","message":{"role":"user","content":"first"}}
+{"uuid":"a1","parentUuid":"u1","type":"assistant","message":{"id":"m1","model":"m","content":"answer","usage":{"input_tokens":1,"output_tokens":1}}}
+` + strings.Repeat("x", 10000) + `
+{"uuid":"u2","parentUuid":"a1","type":"user","message":{"role":"user","content":"second"}}
+{"uuid":"a2","parentUuid":"u2","type":"assistant","message":{"id":"m2","model":"m","content":"answer","usage":{"input_tokens":2,"output_tokens":1}}}
+`
+	if err := os.WriteFile(path, []byte(data), 0600); err != nil {
+		t.Fatal(err)
+	}
+	calls, skipped, err := readWithLimit(File{Path: path}, 256)
+	if err != nil || len(calls) != 2 || skipped != 1 || calls[1].Usage.Input != 2 {
+		t.Fatalf("calls %v skipped %d err %v", calls, skipped, err)
+	}
+}
+
+func TestDiscoverSubagentProject(t *testing.T) {
+	root := t.TempDir()
+	for _, name := range []string{"my-project/session.jsonl", "my-project/session/subagents/agent-one.jsonl", "other/session/subagents/agent-two.jsonl"} {
+		path := filepath.Join(root, filepath.FromSlash(name))
+		if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte("{}\n"), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	files, err := Discover(root, nil, "MY-PROJECT")
+	if err != nil || len(files) != 2 || files[0].Project != files[1].Project || files[0].Project != pseudonym("my-project") {
+		t.Fatalf("filtered files %#v err %v", files, err)
+	}
+	if files, err := Discover(root, nil, "subagents"); err != nil || len(files) != 0 {
+		t.Fatalf("incorrect subagents project: %#v err %v", files, err)
+	}
+	files, err = Discover(filepath.Join(root, "my-project", "session.jsonl"), nil, "my-project")
+	if err != nil || len(files) != 1 || files[0].Project != pseudonym("my-project") {
+		t.Fatalf("single file discovery %#v err %v", files, err)
+	}
+}
+
 func TestDiscoverDoesNotLeakProjectNames(t *testing.T) {
 	root := t.TempDir()
 	path := filepath.Join(root, "secret-project", "private-session.jsonl")

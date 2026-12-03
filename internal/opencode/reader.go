@@ -114,10 +114,11 @@ type contentPart struct {
 // Read rebuilds the request history before every assistant message of one
 // session. A compaction resets the history to its summary, as OpenCode does.
 func Read(file transcript.File) ([]transcript.Call, error) {
-	path, sessionID, ok := strings.Cut(file.Path, "#")
-	if !ok {
+	i := strings.LastIndex(file.Path, "#")
+	if i < 0 {
 		return nil, fmt.Errorf("not an opencode session reference")
 	}
+	path, sessionID := file.Path[:i], file.Path[i+1:]
 	db, err := open(path)
 	if err != nil {
 		return nil, err
