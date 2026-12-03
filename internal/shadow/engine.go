@@ -146,6 +146,9 @@ type conversation struct {
 	// lastOriginal is the prompt size the previous request would have had
 	// without any rewriting, for the estimated baseline.
 	lastOriginal int64
+	// lastModel is the previous request's model. Prompt caches are per model,
+	// so a switch starts the original request's cache cold as well.
+	lastModel string
 	// savedSeq and savedAt track what has been written to disk.
 	savedSeq uint64
 	savedAt  time.Time
@@ -533,7 +536,7 @@ func (p *Pending) Complete(usage *pricing.Usage, at time.Time) {
 		// The usage already belongs to the condensed request; the baseline is
 		// an estimate of the original one.
 		after = *usage
-		estimated := estimateBaseline(*usage, original, p.conv.lastOriginal, at.Sub(state.LastRequest) > time.Hour || state.LastRequest.IsZero())
+		estimated := estimateBaseline(*usage, original, p.conv.lastOriginal, coldCache(*usage, state.LastRequest, at, p.conv.lastModel, p.model))
 		baseline = &estimated
 	} else {
 		after = estimate.Counterfactual(*usage, p.plan, state.FloorTokens)
@@ -543,6 +546,7 @@ func (p *Pending) Complete(usage *pricing.Usage, at time.Time) {
 		state.LastRequest = at
 		p.conv.applied = p.seq
 		p.conv.lastOriginal = original
+		p.conv.lastModel = p.model
 	}
 	if p.locked {
 		p.recordRecall()
@@ -558,6 +562,22 @@ func (p *Pending) Complete(usage *pricing.Usage, at time.Time) {
 	cost, okAfter := p.engine.prices.Price(p.model, after)
 	if okBefore && okAfter {
 		p.record.Priced, p.record.BeforeUSD, p.record.AfterUSD = true, before.Total(), cost.Total()
+	}
+}
+
+// coldCache reports whether the original request would have found no warm
+// prompt cache either: the conversation is new or idle for over an hour, the
+// model changed (caches are per model), or the provider read nothing from the
+// cache. Rewrites never touch the system prompt or tools, so a condensed
+// request with no cache read means the prefix cache had expired anyway.
+func coldCache(billed pricing.Usage, last, at time.Time, lastModel, model string) bool {
+	switch {
+	case last.IsZero(), at.Sub(last) > time.Hour:
+		return true
+	case lastModel != "" && lastModel != model:
+		return true
+	default:
+		return billed.CacheRead == 0 && billed.Cache5m+billed.Cache1h > 0
 	}
 }
 
