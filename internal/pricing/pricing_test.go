@@ -1,10 +1,99 @@
 package pricing
 
 import (
+	"encoding/json"
+	"fmt"
 	"math"
 	"strings"
 	"testing"
 )
+
+func TestLoadRejectsInvalidRates(t *testing.T) {
+	fields := []string{"input", "output", "cache_read", "cache_write", "cache_write_extended", "long_context.input", "long_context.output", "long_context.cache_read", "long_context.cache_write", "long_context.cache_write_extended", "cache_write.five_minute_multiplier", "cache_write.one_hour_multiplier"}
+	for _, field := range fields {
+		for _, invalid := range []string{"-1", ".nan", ".inf", "-.inf"} {
+			t.Run(field+"/"+invalid, func(t *testing.T) {
+				values := map[string]string{}
+				for _, name := range fields {
+					values[name] = "1"
+				}
+				values[field] = invalid
+				yaml := fmt.Sprintf(`version: 1
+provider: anthropic
+as_of: "2026-11-26"
+currency: USD
+cache_write: {five_minute_multiplier: %s, one_hour_multiplier: %s}
+models:
+  synthetic:
+    input: %s
+    output: %s
+    cache_read: %s
+    cache_write: %s
+    cache_write_extended: %s
+    long_context: {over: 1, input: %s, output: %s, cache_read: %s, cache_write: %s, cache_write_extended: %s}
+`, values[fields[10]], values[fields[11]], values[fields[0]], values[fields[1]], values[fields[2]], values[fields[3]], values[fields[4]], values[fields[5]], values[fields[6]], values[fields[7]], values[fields[8]], values[fields[9]])
+				_, err := Load(strings.NewReader(yaml))
+				if err == nil || !strings.Contains(err.Error(), field) || (!strings.HasPrefix(field, "cache_write.") && !strings.Contains(err.Error(), "synthetic")) {
+					t.Fatalf("expected error identifying model and field %s: %v", field, err)
+				}
+			})
+		}
+	}
+	zeroMultipliers := strings.Replace(testTable, "five_minute_multiplier: 1.25", "five_minute_multiplier: 0", 1)
+	zeroMultipliers = strings.Replace(zeroMultipliers, "one_hour_multiplier: 2.0", "one_hour_multiplier: 0", 1)
+	if _, err := Load(strings.NewReader(zeroMultipliers)); err != nil {
+		t.Fatalf("zero multipliers should be valid: %v", err)
+	}
+}
+
+func TestZeroInputLongContextWritePrices(t *testing.T) {
+	table, err := Load(strings.NewReader(`version: 1
+provider: anthropic
+as_of: "2026-11-26"
+currency: USD
+cache_write: {five_minute_multiplier: 1.25, one_hour_multiplier: 2}
+models:
+  synthetic:
+    input: 0
+    cache_write: 3
+    cache_write_extended: 6
+    long_context: {over: 10, input: 2, output: 0, cache_read: 0}
+`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	cost, ok := table.Price("synthetic", Usage{Cache5m: 1000000, Cache1h: 1000000})
+	if !ok || cost.Cache5m != 3 || cost.Cache1h != 6 {
+		t.Fatalf("expected retained absolute write rates, got %+v, priced=%v", cost, ok)
+	}
+	if _, err := json.Marshal(cost); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestPriceRejectsNonFiniteCalculatedCosts(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		model Model
+		usage Usage
+	}{
+		{"input overflow", Model{Input: math.MaxFloat64}, Usage{Input: math.MaxInt64}},
+		{"total overflow", Model{Input: math.MaxFloat64, Output: math.MaxFloat64}, Usage{Input: 1000000, Output: 1000000}},
+		{"invalid inferred rate", Model{Input: math.NaN()}, Usage{Input: 1}},
+		{"long tier ratio overflow", Model{Input: math.SmallestNonzeroFloat64, CacheWrite: ptr(1), LongContext: &LongContext{Input: 1}}, Usage{Input: 1}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			table := loadTestTable(t)
+			table.AddInferred("synthetic", tc.model)
+			cost, ok := table.Price("synthetic", tc.usage)
+			if ok || cost != (Costs{}) {
+				t.Fatalf("unsafe price must be unpriced: %+v, %v", cost, ok)
+			}
+		})
+	}
+}
+
+func ptr(value float64) *float64 { return &value }
 
 func TestUnknownSuffixIsNotPriced(t *testing.T) {
 	table := loadTestTable(t)

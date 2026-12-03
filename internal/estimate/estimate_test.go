@@ -1,13 +1,96 @@
 package estimate
 
 import (
+	"database/sql"
+	"encoding/json"
 	"math"
+	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/yuseferi/token-defrag/internal/pricing"
 	"github.com/yuseferi/token-defrag/internal/rules"
 )
+
+func TestInferenceFailureReportedInBothScenarios(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "opencode.db")
+	db, err := sql.Open("sqlite", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// A valid JSON cost of the wrong type causes inference's numeric scan to fail.
+	for _, query := range []string{
+		`CREATE TABLE session_v2 (id TEXT, directory TEXT, time_created INTEGER, time_updated INTEGER)`,
+		`INSERT INTO session_v2 VALUES ('ses', '/synthetic', 1, 1)`,
+		`CREATE TABLE session_message (id TEXT, session_id TEXT, type TEXT, seq INTEGER, time_created INTEGER, data TEXT)`,
+		`INSERT INTO session_message VALUES ('bad', 'ses', 'assistant', 1, 1, '{"model":{"providerID":"test","id":"test"},"cost":"invalid","tokens":{"input":1,"output":1,"cache":{"read":0,"write":0}}}')`,
+	} {
+		if _, err := db.Exec(query); err != nil {
+			db.Close()
+			t.Fatal(err)
+		}
+	}
+	if err := db.Close(); err != nil {
+		t.Fatal(err)
+	}
+	report, err := Run(Options{Agent: "opencode", OpenCodeDB: path, Provider: "anthropic", Prices: testPrices(t), Rules: rules.DefaultConfig()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if report.Summary.Skipped["opencode_price_inference_failed"] != 1 || report.AllowsEdits == nil || report.AllowsEdits.Summary.Skipped["opencode_price_inference_failed"] != 1 {
+		t.Fatalf("inference failure should appear in both reports: %+v", report)
+	}
+	if report.Summary.Skipped["unreadable_transcripts"] != 0 {
+		t.Fatalf("inference errors should be reported separately from transcript reading: %+v", report.Summary.Skipped)
+	}
+}
+
+func TestZeroInputLongContextEstimateJSON(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "opencode.db")
+	db, err := sql.Open("sqlite", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, query := range []string{
+		`CREATE TABLE session_v2 (id TEXT, directory TEXT, time_created INTEGER, time_updated INTEGER)`,
+		`INSERT INTO session_v2 VALUES ('ses', '/synthetic', 1, 1)`,
+		`CREATE TABLE session_message (id TEXT, session_id TEXT, type TEXT, seq INTEGER, time_created INTEGER, data TEXT)`,
+		`INSERT INTO session_message VALUES ('user', 'ses', 'user', 1, 1, '{"text":"hello"}')`,
+		`INSERT INTO session_message VALUES ('assistant', 'ses', 'assistant', 2, 2, '{"model":{"providerID":"test","id":"synthetic"},"tokens":{"input":0,"output":1,"cache":{"read":0,"write":1000000}}}')`,
+	} {
+		if _, err := db.Exec(query); err != nil {
+			db.Close()
+			t.Fatal(err)
+		}
+	}
+	if err := db.Close(); err != nil {
+		t.Fatal(err)
+	}
+	table, err := pricing.Load(strings.NewReader(`version: 1
+provider: anthropic
+as_of: "2026-11-26"
+currency: USD
+cache_write: {five_minute_multiplier: 1.25, one_hour_multiplier: 2}
+models:
+  synthetic:
+    input: 0
+    cache_write: 3
+    long_context: {over: 10, input: 2, output: 0, cache_read: 0}
+`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	report, err := Run(Options{Agent: "opencode", OpenCodeDB: path, Provider: "anthropic", Prices: table, Rules: rules.DefaultConfig()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if report.Summary.Calls != 1 || report.Summary.Before.Cache5m != 3 {
+		t.Fatalf("unexpected report: %+v", report.Summary)
+	}
+	if _, err := json.Marshal(report); err != nil {
+		t.Fatalf("report must be JSON-serializable: %v", err)
+	}
+}
 
 func testPrices(t *testing.T) *pricing.Table {
 	t.Helper()

@@ -55,7 +55,7 @@ func InferRates(path string, since *time.Time) ([]InferredRate, error) {
 		json_extract(data, '$.tokens.input'), json_extract(data, '$.tokens.output') + IFNULL(json_extract(data, '$.tokens.reasoning'), 0),
 		json_extract(data, '$.tokens.cache.read'), json_extract(data, '$.tokens.cache.write')
 		FROM session_message
-		WHERE type = 'assistant' AND time_created >= ? AND json_type(data, '$.cost') IS NOT NULL AND json_type(data, '$.tokens') = 'object'`, cutoff)
+		WHERE type = 'assistant' AND time_created >= ? AND json_valid(data) AND json_type(data, '$.cost') IS NOT NULL AND json_type(data, '$.tokens') = 'object'`, cutoff)
 	if err != nil {
 		return nil, err
 	}
