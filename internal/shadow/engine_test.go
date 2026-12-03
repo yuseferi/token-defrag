@@ -234,3 +234,42 @@ func TestStdioSkipsOversizedLinesAndContinues(t *testing.T) {
 		t.Fatalf("got %s", output.String())
 	}
 }
+
+func TestColdCacheCoversModelSwitchesAndExpiredCaches(t *testing.T) {
+	now := time.Now()
+	warm := pricing.Usage{Cache5m: 500, CacheRead: 100_000}
+	expired := pricing.Usage{Cache5m: 104_842}
+	cases := []struct {
+		name            string
+		billed          pricing.Usage
+		last            time.Time
+		lastModel, next string
+		want            bool
+	}{
+		{"first request", warm, time.Time{}, "", "sonnet", true},
+		{"idle over an hour", warm, now.Add(-2 * time.Hour), "sonnet", "sonnet", true},
+		{"warm, same model", warm, now.Add(-time.Minute), "sonnet", "sonnet", false},
+		{"model switch", warm, now.Add(-time.Minute), "sonnet", "opus", true},
+		{"provider read nothing", expired, now.Add(-10 * time.Minute), "sonnet", "sonnet", true},
+		{"no cache use at all", pricing.Usage{Input: 900}, now.Add(-time.Minute), "sonnet", "sonnet", false},
+	}
+	for _, c := range cases {
+		if got := coldCache(c.billed, c.last, now, c.lastModel, c.next); got != c.want {
+			t.Errorf("%s: cold = %v, want %v", c.name, got, c.want)
+		}
+	}
+}
+
+func TestBaselineAfterAModelSwitchIsAFullCacheWrite(t *testing.T) {
+	// Recorded case: the conversation moved from Sonnet to Opus, so the
+	// condensed request wrote its whole prompt to a new cache. The original
+	// request would have done the same, plus the tokens the rewrite removed.
+	billed := pricing.Usage{Input: 2, Output: 223, Cache5m: 104_842}
+	saved := int64(1935)
+	original := billed.PromptTokens() + saved
+	cold := coldCache(billed, time.Now().Add(-3*time.Minute), time.Now(), "claude-sonnet-5-5", "claude-opus-5-5")
+	baseline := estimateBaseline(billed, original, 106_777, cold)
+	if baseline.CacheRead != 0 || baseline.Cache5m != billed.Cache5m+saved {
+		t.Fatalf("baseline = %+v, want a full cache write of %d", baseline, billed.Cache5m+saved)
+	}
+}

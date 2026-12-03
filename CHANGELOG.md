@@ -106,6 +106,10 @@ from Conventional Commit messages; each release's notes are on the
 
 ### Fixed
 
+- `stats` no longer reports a live loss when the prompt cache was cold anyway:
+  the estimated cost without TokenDefrag now assumes a cold cache after a model
+  switch or when the provider read nothing from the cache, not only after an
+  hour idle.
 - The paired eval no longer scores runs whose requests the model API refused
   (usage limit, spent budget, bad credentials): it stops and says so, instead of
   reporting the refused runs as cheap failures.
