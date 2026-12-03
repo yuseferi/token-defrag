@@ -27,7 +27,10 @@ function setup(home: string, live = false) {
 }
 async function ledger(home: string) {
   const path = join(home, "stats", "ledger.jsonl")
-  for (let i = 0; i < 100 && !existsSync(path); i++) await Bun.sleep(20)
+  // The engine creates the file before it writes the record, so wait for a
+  // complete line rather than for the file alone.
+  const written = () => existsSync(path) && readFileSync(path, "utf8").endsWith("\n")
+  for (let i = 0; i < 100 && !written(); i++) await Bun.sleep(20)
   return readFileSync(path, "utf8")
 }
 

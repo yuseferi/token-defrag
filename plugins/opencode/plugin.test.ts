@@ -144,7 +144,7 @@ test.each(["text", "failed shell"])("live mode rewrites %s, preserves attachment
     expect(event.messages[1]).toBe(messages[1])
     expect(messages[2].content[0].result).toBe(result)
     const ledger = join(home, "stats", "ledger.jsonl")
-    for (let i = 0; i < 100 && !existsSync(ledger); i++) await Bun.sleep(10)
+    for (let i = 0; i < 100 && !(existsSync(ledger) && readFileSync(ledger, "utf8").endsWith("\n")); i++) await Bun.sleep(10)
     expect(readFileSync(ledger, "utf8")).toContain('"live":true')
     expect(readFileSync(ledger, "utf8")).not.toContain(original.slice(0, 25))
   } finally {
