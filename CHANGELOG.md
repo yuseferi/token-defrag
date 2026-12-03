@@ -120,6 +120,11 @@ from Conventional Commit messages; each release's notes are on the
   containing `#`.
 - The Pi extension keeps measuring after compaction and counts tool-result
   usage in estimates.
+- Estimates report skipped oversized records, no longer count auxiliary usage
+  (such as Pi tool results) as API calls, and keep the right project when
+  `--root` points at a project directory or a single subagent file.
+- Price tables again require positive cache-write multipliers, and
+  `estimate --since ''` is rejected like `stats --since ''`.
 - Live mode preserves images and documents in stale results, no longer stubs a
   different part of a file, and does not reuse a summary after history changes.
 - `stats --since` rejects empty or overflowing durations instead of crashing or
