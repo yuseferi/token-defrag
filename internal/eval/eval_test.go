@@ -53,6 +53,9 @@ func TestMockEvalRunsBothVariantsAndRewritesOnlyTheTreatment(t *testing.T) {
 		if !run.Passed || run.Error != "" {
 			t.Fatalf("%s/%s failed: %s", run.Task, run.Variant, run.Error)
 		}
+		if run.Seconds <= 0 {
+			t.Errorf("%s/%s has no elapsed time: %v", run.Task, run.Variant, run.Seconds)
+		}
 		if run.Variant == Baseline && run.Rewritten != 0 {
 			t.Fatalf("baseline %s was rewritten", run.Task)
 		}
@@ -185,13 +188,33 @@ func TestBudgetStopsTheRun(t *testing.T) {
 }
 
 func TestCleanEnvDropsOtherCredentials(t *testing.T) {
-	t.Setenv("ANTHROPIC_API_KEY", "sk-personal")
-	t.Setenv("CLAUDE_CODE_USE_BEDROCK", "1")
-	t.Setenv("AWS_BEARER_TOKEN_BEDROCK", "token")
+	for _, name := range []string{"ANTHROPIC_API_KEY", "CLAUDE_CODE_USE_BEDROCK", "TOKENDEFRAG_EVAL_API_KEY", "AWS_BEARER_TOKEN_BEDROCK", "AWS_SECRET_ACCESS_KEY", "GITHUB_TOKEN", "GH_TOKEN", "OPENAI_API_KEY", "XDG_SECRET"} {
+		t.Setenv(name, "secret")
+	}
+	for _, name := range []string{"PATH", "HOME", "GOCACHE", "LC_TIME", "XDG_CONFIG_HOME", "NODE_EXTRA_CA_CERTS", "https_proxy"} {
+		t.Setenv(name, "allowed")
+	}
+	got := make(map[string]string)
 	for _, entry := range cleanEnv() {
-		if strings.HasPrefix(entry, "ANTHROPIC_") || strings.HasPrefix(entry, "CLAUDE_") || strings.HasPrefix(entry, "AWS_BEARER_TOKEN_BEDROCK") {
-			t.Fatalf("leaked %s", strings.SplitN(entry, "=", 2)[0])
+		name, value, _ := strings.Cut(entry, "=")
+		got[name] = value
+	}
+	for _, name := range []string{"ANTHROPIC_API_KEY", "CLAUDE_CODE_USE_BEDROCK", "TOKENDEFRAG_EVAL_API_KEY", "AWS_BEARER_TOKEN_BEDROCK", "AWS_SECRET_ACCESS_KEY", "GITHUB_TOKEN", "GH_TOKEN", "OPENAI_API_KEY", "XDG_SECRET"} {
+		if _, ok := got[name]; ok {
+			t.Errorf("leaked %s", name)
 		}
+	}
+	for _, name := range []string{"PATH", "HOME", "GOCACHE", "LC_TIME", "XDG_CONFIG_HOME", "NODE_EXTRA_CA_CERTS", "https_proxy"} {
+		if got[name] != "allowed" {
+			t.Errorf("missing or changed %s", name)
+		}
+	}
+}
+
+func TestRunOneRecordsElapsedTimeOnEarlyError(t *testing.T) {
+	run := runOne(context.Background(), Options{Out: t.TempDir()}, Task{Name: "../unsafe"}, Baseline, 1, nil, nil)
+	if run.Error != "unsafe task name" || run.Seconds <= 0 {
+		t.Fatalf("expected a timed error, got %+v", run)
 	}
 }
 

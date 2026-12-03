@@ -25,6 +25,30 @@ func TestParseSince(t *testing.T) {
 	}
 }
 
+func TestParseSinceRejectsEmptyAndOverflow(t *testing.T) {
+	now := time.Date(2026, 11, 26, 12, 0, 0, 0, time.UTC)
+	for _, value := range []string{"", "2562048h", "106752d", "999999999999999999999999h", "-1h"} {
+		t.Run(value, func(t *testing.T) {
+			_, err := parseSince(value, now)
+			if err == nil || err.Error() != "--since must be YYYY-MM-DD, Nd, or Nh" {
+				t.Fatalf("parseSince(%q) error = %v", value, err)
+			}
+		})
+	}
+	for _, value := range []string{"2562047h", "106751d"} {
+		if _, err := parseSince(value, now); err != nil {
+			t.Errorf("parseSince(%q): %v", value, err)
+		}
+	}
+}
+
+func TestStatsRejectsEmptySince(t *testing.T) {
+	var stdout, stderr bytes.Buffer
+	if code := Main([]string{"stats", "--since", ""}, &stdout, &stderr); code == 0 || !strings.Contains(stderr.String(), "--since must be YYYY-MM-DD, Nd, or Nh") {
+		t.Fatalf("stats exit = %d, stderr = %q", code, stderr.String())
+	}
+}
+
 func TestEstimateFixtureNoContent(t *testing.T) {
 	root, err := filepath.Abs("../../testdata/projects")
 	if err != nil {

@@ -224,18 +224,27 @@ func taskEnv() []string {
 	return out
 }
 
-// cleanEnv drops variables that would route Claude Code elsewhere or use
-// another credential.
+// cleanEnv limits Claude Code and its tools to the variables needed to run.
+// The eval explicitly adds its own routing, configuration, and credential.
 func cleanEnv() []string {
+	allowed := make(map[string]bool, len(taskEnvNames))
+	for _, name := range taskEnvNames {
+		allowed[name] = true
+	}
+	for _, name := range []string{
+		"TEMP", "TMP", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_STATE_HOME",
+		"XDG_CACHE_HOME", "XDG_RUNTIME_DIR", "XDG_DATA_DIRS", "XDG_CONFIG_DIRS",
+		"NODE_EXTRA_CA_CERTS", "SSL_CERT_FILE", "SSL_CERT_DIR",
+		"HTTPS_PROXY", "HTTP_PROXY", "NO_PROXY", "https_proxy", "http_proxy", "no_proxy",
+	} {
+		allowed[name] = true
+	}
 	var out []string
 	for _, entry := range os.Environ() {
 		name, _, _ := strings.Cut(entry, "=")
-		switch {
-		case strings.HasPrefix(name, "ANTHROPIC_"), strings.HasPrefix(name, "CLAUDE_"), strings.HasPrefix(name, "TOKENDEFRAG_EVAL_"),
-			name == "AWS_BEARER_TOKEN_BEDROCK":
-			continue
+		if allowed[name] || strings.HasPrefix(name, "LC_") {
+			out = append(out, entry)
 		}
-		out = append(out, entry)
 	}
 	return out
 }

@@ -106,6 +106,11 @@ from Conventional Commit messages; each release's notes are on the
 
 ### Fixed
 
+- `stats --since` rejects empty or overflowing durations instead of crashing or
+  using a wrapped duration.
+- `stats` shows rejected rewrites even when no live rewrite succeeded.
+- Headless Claude evals no longer inherit unrelated environment credentials.
+- Paired eval results now record elapsed time for each run.
 - `stats` no longer reports a live loss when the prompt cache was cold anyway:
   the estimated cost without TokenDefrag now assumes a cold cache after a model
   switch or when the provider read nothing from the cache, not only after an

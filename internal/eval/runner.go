@@ -170,8 +170,8 @@ func Execute(ctx context.Context, options Options) (Results, error) {
 	return results, nil
 }
 
-func runOne(ctx context.Context, options Options, task Task, variant string, attempt int, allow func([]byte) bool, charge func(shadow.Record)) Run {
-	run := Run{Task: task.Name, Variant: variant, Attempt: attempt}
+func runOne(ctx context.Context, options Options, task Task, variant string, attempt int, allow func([]byte) bool, charge func(shadow.Record)) (run Run) {
+	run = Run{Task: task.Name, Variant: variant, Attempt: attempt}
 	started := time.Now()
 	defer func() { run.Seconds = time.Since(started).Seconds() }()
 	root, err := filepath.Abs(filepath.Join(options.Out, "runs"))
