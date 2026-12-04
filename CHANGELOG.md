@@ -106,6 +106,28 @@ from Conventional Commit messages; each release's notes are on the
 
 ### Fixed
 
+- Live mode aborts the response when the upstream stream breaks midway instead
+  of ending it cleanly, keeps query parameters from a configured upstream URL,
+  retries the original only for invalid-request rejections (never for 413), and
+  removes headers nominated by `Connection`.
+- Price tables reject negative or non-finite rates in every field, and a zero
+  input rate with a long-context tier no longer breaks `estimate --json`.
+- One malformed OpenCode row no longer disables price inference; inference
+  failures are counted in the report.
+- Estimates skip a JSONL record over 64 MiB instead of losing the whole session
+  file, count Claude subagent sessions under their project, read Codex custom
+  tool inputs and compacted tool history, and accept OpenCode database paths
+  containing `#`.
+- The Pi extension keeps measuring after compaction and counts tool-result
+  usage in estimates.
+- Estimates report skipped oversized records, no longer count auxiliary usage
+  (such as Pi tool results) as API calls, and keep the right project when
+  `--root` points at a project directory or a single subagent file.
+- Price tables again require positive cache-write multipliers, and
+  `estimate --since ''` is rejected like `stats --since ''`.
+- Live mode no longer treats a capped default `Read` as covering a whole file,
+  and the live `stats` baseline trusts an observed cache read after a model
+  switch and no longer reads a cold cache into TokenDefrag's own prunes.
 - Live mode preserves images and documents in stale results, no longer stubs a
   different part of a file, and does not reuse a summary after history changes.
 - `stats --since` rejects empty or overflowing durations instead of crashing or
