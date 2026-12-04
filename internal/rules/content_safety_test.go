@@ -70,7 +70,7 @@ func TestStaleReadRequiresCoveredRange(t *testing.T) {
 		want       bool
 	}{
 		{"whole by whole", nil, nil, true},
-		{"partial by whole", map[string]any{"offset": 10, "limit": 10}, nil, true},
+		{"partial by capped default read", map[string]any{"offset": 2500, "limit": 20}, nil, false},
 		{"whole by partial", nil, map[string]any{"offset": 1, "limit": 10}, false},
 		{"same range", map[string]any{"offset": 10, "limit": 10}, map[string]any{"offset": 10, "limit": 10}, true},
 		{"contained", map[string]any{"offset": 10, "limit": 10}, map[string]any{"offset": 5, "limit": 20}, true},

@@ -235,27 +235,35 @@ func TestStdioSkipsOversizedLinesAndContinues(t *testing.T) {
 	}
 }
 
-func TestColdCacheCoversModelSwitchesAndExpiredCaches(t *testing.T) {
+func TestBaselineAnchorFollowsCacheEvidence(t *testing.T) {
 	now := time.Now()
-	warm := pricing.Usage{Cache5m: 500, CacheRead: 100_000}
-	expired := pricing.Usage{Cache5m: 104_842}
+	warm := pricing.Usage{Input: 2, Cache5m: 500, CacheRead: 100_000}
+	expired := pricing.Usage{Input: 2, Cache5m: 104_842}
+	const previous = 120_000
 	cases := []struct {
 		name            string
 		billed          pricing.Usage
 		last            time.Time
 		lastModel, next string
-		want            bool
+		edited          bool
+		anchor          int64
+		cold            bool
 	}{
-		{"first request", warm, time.Time{}, "", "sonnet", true},
-		{"idle over an hour", warm, now.Add(-2 * time.Hour), "sonnet", "sonnet", true},
-		{"warm, same model", warm, now.Add(-time.Minute), "sonnet", "sonnet", false},
-		{"model switch", warm, now.Add(-time.Minute), "sonnet", "opus", true},
-		{"provider read nothing", expired, now.Add(-10 * time.Minute), "sonnet", "sonnet", true},
-		{"no cache use at all", pricing.Usage{Input: 900}, now.Add(-time.Minute), "sonnet", "sonnet", false},
+		{"first request", warm, time.Time{}, "", "sonnet", false, 0, true},
+		{"idle over an hour", warm, now.Add(-2 * time.Hour), "sonnet", "sonnet", false, 0, true},
+		{"warm, same model", warm, now.Add(-time.Minute), "sonnet", "sonnet", false, previous, false},
+		{"model switch, nothing read", expired, now.Add(-time.Minute), "sonnet", "opus", false, 0, true},
+		// A -> B -> A within the TTL: the reported read shows A's prefix was warm.
+		{"model switch, prefix read", warm, now.Add(-time.Minute), "sonnet", "opus", false, 100_002, false},
+		{"provider read nothing", expired, now.Add(-10 * time.Minute), "sonnet", "sonnet", false, 0, true},
+		// A new prune moves the cached prefix, so zero reads prove nothing.
+		{"nothing read after own prune", expired, now.Add(-time.Minute), "sonnet", "sonnet", true, previous, false},
+		{"no cache use at all", pricing.Usage{Input: 900}, now.Add(-time.Minute), "sonnet", "sonnet", false, previous, false},
 	}
 	for _, c := range cases {
-		if got := coldCache(c.billed, c.last, now, c.lastModel, c.next); got != c.want {
-			t.Errorf("%s: cold = %v, want %v", c.name, got, c.want)
+		anchor, cold := baselineAnchor(c.billed, c.last, now, c.lastModel, c.next, previous, c.edited)
+		if anchor != c.anchor || cold != c.cold {
+			t.Errorf("%s: anchor %d cold %v, want %d %v", c.name, anchor, cold, c.anchor, c.cold)
 		}
 	}
 }
@@ -267,9 +275,20 @@ func TestBaselineAfterAModelSwitchIsAFullCacheWrite(t *testing.T) {
 	billed := pricing.Usage{Input: 2, Output: 223, Cache5m: 104_842}
 	saved := int64(1935)
 	original := billed.PromptTokens() + saved
-	cold := coldCache(billed, time.Now().Add(-3*time.Minute), time.Now(), "claude-sonnet-5-5", "claude-opus-5-5")
-	baseline := estimateBaseline(billed, original, 106_777, cold)
+	anchor, cold := baselineAnchor(billed, time.Now().Add(-3*time.Minute), time.Now(), "claude-sonnet-5-5", "claude-opus-5-5", 106_777, false)
+	baseline := estimateBaseline(billed, original, anchor, cold)
 	if baseline.CacheRead != 0 || baseline.Cache5m != billed.Cache5m+saved {
 		t.Fatalf("baseline = %+v, want a full cache write of %d", baseline, billed.Cache5m+saved)
+	}
+}
+
+func TestBaselineAfterAModelSwitchKeepsTheObservedRead(t *testing.T) {
+	billed := pricing.Usage{Input: 2, Output: 50, Cache5m: 3_000, CacheRead: 100_000}
+	saved := int64(1_500)
+	original := billed.PromptTokens() + saved
+	anchor, cold := baselineAnchor(billed, time.Now().Add(-time.Minute), time.Now(), "opus", "sonnet", 50_000, false)
+	baseline := estimateBaseline(billed, original, anchor, cold)
+	if baseline.CacheRead != billed.CacheRead || baseline.Cache5m != billed.Cache5m+saved {
+		t.Fatalf("baseline = %+v, want read %d and write %d", baseline, billed.CacheRead, billed.Cache5m+saved)
 	}
 }

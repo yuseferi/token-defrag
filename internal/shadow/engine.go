@@ -545,7 +545,8 @@ func (p *Pending) Complete(usage *pricing.Usage, at time.Time) {
 		// The usage already belongs to the condensed request; the baseline is
 		// an estimate of the original one.
 		after = *usage
-		estimated := estimateBaseline(*usage, original, p.conv.lastOriginal, coldCache(*usage, state.LastRequest, at, p.conv.lastModel, p.model))
+		anchor, cold := baselineAnchor(*usage, state.LastRequest, at, p.conv.lastModel, p.model, p.conv.lastOriginal, p.plan.NewPrune || p.plan.HistoryEdit)
+		estimated := estimateBaseline(*usage, original, anchor, cold)
 		baseline = &estimated
 	} else {
 		after = estimate.Counterfactual(*usage, p.plan, state.FloorTokens)
@@ -574,24 +575,32 @@ func (p *Pending) Complete(usage *pricing.Usage, at time.Time) {
 	}
 }
 
-// coldCache reports whether the original request would have found no warm
-// prompt cache either: the conversation is new or idle for over an hour, the
-// model changed (caches are per model), or the provider read nothing from the
-// cache. Rewrites never touch the system prompt or tools, so a condensed
-// request with no cache read means the prefix cache had expired anyway.
-func coldCache(billed pricing.Usage, last, at time.Time, lastModel, model string) bool {
+// baselineAnchor decides how much of the original request's prompt would have
+// been read from a warm cache: none when cold (a new conversation, idle over an
+// hour, or evidence the cache expired), otherwise the previous request's
+// original prompt. Caches are per model: after a model switch, only a read the
+// provider reports shows a warm prefix, and that observed prefix is used.
+// A condensed request that reads nothing shows an expired cache only when
+// TokenDefrag did not rewrite history itself; rewrites never touch the system
+// prompt or tools, but a new prune or history edit can move the cached prefix.
+func baselineAnchor(billed pricing.Usage, last, at time.Time, lastModel, model string, previous int64, editedHistory bool) (anchor int64, cold bool) {
 	switch {
 	case last.IsZero(), at.Sub(last) > time.Hour:
-		return true
+		return 0, true
 	case lastModel != "" && lastModel != model:
-		return true
+		if billed.CacheRead == 0 {
+			return 0, true
+		}
+		return billed.CacheRead + billed.Input, false
+	case billed.CacheRead == 0 && billed.Cache5m+billed.Cache1h > 0 && !editedHistory:
+		return 0, true
 	default:
-		return billed.CacheRead == 0 && billed.Cache5m+billed.Cache1h > 0
+		return previous, false
 	}
 }
 
 // estimateBaseline models the original request's usage: its whole prompt, of
-// which only what was added since the previous request is a cache write when
+// which only what was added since the anchored prefix is a cache write when
 // the cache was warm. It is an estimate, and reports label it as one.
 func estimateBaseline(billed pricing.Usage, original, previous int64, cold bool) pricing.Usage {
 	fresh := original - billed.Input
