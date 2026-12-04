@@ -1156,7 +1156,10 @@ func coveringRead(reads map[string][]readCall, call transcript.Block, after int)
 	list := reads[toolPath(name, call)]
 	for i := len(list) - 1; i >= 0; i-- {
 		later := list[i]
-		if later.mi > after && strings.EqualFold(later.name, name) && (later.bounds.whole || (!earlier.whole && later.bounds.start <= earlier.start && later.bounds.end >= earlier.end)) {
+		// A read without offset or limit is capped by the agent (Claude Code and
+		// OpenCode at 2,000 lines, Pi also by bytes), so it is not known to
+		// cover a bounded read; it only supersedes another unbounded read.
+		if later.mi > after && strings.EqualFold(later.name, name) && (later.bounds.whole == earlier.whole) && (later.bounds.whole || (later.bounds.start <= earlier.start && later.bounds.end >= earlier.end)) {
 			return later.mi
 		}
 	}
