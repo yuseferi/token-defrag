@@ -125,6 +125,9 @@ from Conventional Commit messages; each release's notes are on the
   `--root` points at a project directory or a single subagent file.
 - Price tables again require positive cache-write multipliers, and
   `estimate --since ''` is rejected like `stats --since ''`.
+- Live mode no longer treats a capped default `Read` as covering a whole file,
+  and the live `stats` baseline trusts an observed cache read after a model
+  switch and no longer reads a cold cache into TokenDefrag's own prunes.
 - Live mode preserves images and documents in stale results, no longer stubs a
   different part of a file, and does not reuse a summary after history changes.
 - `stats --since` rejects empty or overflowing durations instead of crashing or
