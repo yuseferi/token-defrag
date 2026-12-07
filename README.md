@@ -44,6 +44,17 @@ tokendefrag claude --live         # run Claude Code with rewriting enabled for t
 tokendefrag stats --since 1d     # see how many requests were sent condensed
 ```
 
+To make live mode easy to remember, add a `claudesave` shortcut. Run only the
+line for your shell:
+
+```sh
+echo "alias claudesave='tokendefrag claude --live'" >> ~/.zshrc   # Zsh
+echo "alias claudesave='tokendefrag claude --live'" >> ~/.bashrc  # Bash
+```
+
+Open a new terminal, then run `claudesave` to start a session or
+`claudesave --continue` to resume one.
+
 TokenDefrag can shrink bulky tool output before the model reads it and summarize older turns
 when the expected savings justify rebuilding the prompt cache. It keeps originals locally for
 recovery. If the API rejects a rewrite with a validation error, the proxy retries with the
