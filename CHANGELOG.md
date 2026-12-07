@@ -89,6 +89,9 @@ from Conventional Commit messages; each release's notes are on the
 
 ### Changed
 
+- `stats` separates live summaries from replayed summaries, shows observed and
+  estimated-original prompt cache usage, and surfaces skip and error reasons.
+  Live dollar figures are labeled as usage at list prices.
 - Requires Go 1.27 (toolchain 1.27.4); dependencies updated.
 - Shadow-mode state is bounded: idle conversations are dropped after six hours
   and at most 512 are kept, so long-running proxies and plugins stay small.

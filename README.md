@@ -61,9 +61,11 @@ recovery. If the API rejects a rewrite with a validation error, the proxy retrie
 original request. Short sessions and requests Claude Code has already compacted may see little
 or no change.
 
-In `stats`, **Live** counts requests sent condensed. For priced requests, the cost uses the
-provider's reported usage at list prices. The cost without TokenDefrag is estimated, so the
-difference is an estimate rather than a measured reduction in your bill.
+In `stats`, **Live** counts requests sent condensed and distinguishes new summaries from
+requests that replay them. The prompt breakdown compares provider-reported uncached input,
+cache reads, and cache writes with the estimated original. Skip reasons explain why individual
+rules did not apply, even when another rule rewrote the request. Dollar figures use list prices,
+not your bill or plan allowance.
 
 Use `tokendefrag live on` to enable rewriting for future `tokendefrag claude` launches.
 `tokendefrag live off` restores the shadow default; `tokendefrag off` also bypasses live mode
@@ -146,8 +148,8 @@ users. Dollar figures are API-equivalent estimates, not invoices.
 - Claude Code: **14.3%** estimated overall. OpenCode: **9.4%** estimated, but about a third of that comes
   from trimming tool output, which live mode does today. The rest is old-turn summaries, which OpenCode live mode does not do yet.
 - Summary recall in this history was 84.8% of 7,037 later references still in context.
-- Live Claude Code requests (80, five sessions) billed **$1.33** against a modelled **$1.99** without TokenDefrag.
-  That baseline is estimated, and the sample is small.
+- For live Claude Code, `stats` prices provider-reported usage at list rates and compares it with an
+  estimated original request. The comparison does not report a bill or subscription allowance.
 
 ### Hosted tests: real models, small samples
 
@@ -356,14 +358,12 @@ All amounts are API-equivalent list prices in USD, not invoices or subscription 
 
 ## Roadmap
 
-| Phase | Scope | Status |
+| Area | Available today | Next |
 |---|---|---|
-| **0** | Offline estimator for Claude Code and OpenCode, rules, summary recall, inferred prices, benchmark | **Done** |
-| **1** | Shadow mode: Claude Code proxy, OpenCode plugin, `stats` | **Done** |
-| **1b** | OpenCode `compaction` hook: supply the extractive summary and skip the summarization model call | Next |
-| **2a** | `eval`: paired cost and pass-rate runs with Claude Code, live rewriting inside the eval sandbox, recovery files, fallback to the original | **Built**; real-model results pending |
-| **2b** | Live rewriting for Claude Code (`tokendefrag live on`): saved state, fallback, measured stats | **Built**; real-model validation pending |
-| **2c** | Live tool-output rewriting in the OpenCode plugin | **Built**; OpenCode paired eval planned |
+| **Offline estimates** | Claude Code, OpenCode, Codex CLI, and Pi | Keep usage parsing and price coverage current |
+| **Claude Code** | Shadow mode, live tool-output edits and summaries, and a paired eval harness | Run a hosted long-session pair that sends a summary and checks recall, task completion, and usage |
+| **OpenCode** | Shadow mode and live tool-output edits; a [hosted noisy-build test](docs/eval.md#2026-11-29-native-opencode-noisy-build-on-opencode-go) verified shorter logs | Compare more workloads before extending live edits to compaction |
+| **Pi** | Experimental shadow mode and live text-tool edits on the Anthropic route | Verify dispatch and task outcomes in paired runs |
 
 `estimate` and the OpenCode plugin add no network hop; `tokendefrag claude` adds one local hop
 on `127.0.0.1`. The architecture is in [docs/design.md](docs/design.md).
