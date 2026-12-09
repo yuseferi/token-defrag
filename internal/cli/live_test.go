@@ -72,6 +72,68 @@ func TestOffBypassesTheProxy(t *testing.T) {
 	}
 }
 
+func TestStableBinaryPrefersTheLinkOnPath(t *testing.T) {
+	root := t.TempDir()
+	versioned := filepath.Join(root, "Caskroom", "tokendefrag", "1.0.0", "tokendefrag")
+	bin := filepath.Join(root, "bin")
+	for _, dir := range []string{filepath.Dir(versioned), bin} {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(versioned, []byte("#!/bin/sh\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(bin, "tokendefrag")
+	if err := os.Symlink(versioned, link); err != nil {
+		t.Fatal(err)
+	}
+	resolved, _ := filepath.EvalSymlinks(versioned)
+
+	t.Setenv("PATH", bin)
+	if got := stableBinary(versioned); got != link {
+		t.Fatalf("the upgrade-stable link must win: %s", got)
+	}
+	// Another tokendefrag on PATH is not this binary.
+	other := filepath.Join(root, "other")
+	if err := os.MkdirAll(other, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(other, "tokendefrag"), []byte("#!/bin/sh\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", other)
+	if got := stableBinary(versioned); got != resolved {
+		t.Fatalf("a different binary on PATH must be ignored: %s", got)
+	}
+}
+
+func TestOpenCodeRefreshOnlyRewritesAnInstalledPlugin(t *testing.T) {
+	config := t.TempDir()
+	t.Setenv("XDG_CONFIG_HOME", config)
+	plugin := filepath.Join(config, "opencode", "plugins", "tokendefrag", "index.ts")
+	var stdout, stderr bytes.Buffer
+	if code := Main([]string{"opencode", "refresh"}, &stdout, &stderr); code != 0 {
+		t.Fatalf("refresh without a plugin must succeed: %s", stderr.String())
+	}
+	if _, err := os.Stat(plugin); !os.IsNotExist(err) {
+		t.Fatal("refresh must not install the plugin")
+	}
+	if err := os.MkdirAll(filepath.Dir(plugin), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(plugin, []byte(`const defaultBinary = "/old/Caskroom/tokendefrag/0.1.0/tokendefrag"`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if code := Main([]string{"opencode", "refresh"}, &stdout, &stderr); code != 0 {
+		t.Fatalf("refresh: %s", stderr.String())
+	}
+	data, err := os.ReadFile(plugin)
+	if err != nil || strings.Contains(string(data), "/old/") || !strings.Contains(string(data), `id: "tokendefrag"`) || !strings.Contains(stdout.String(), "Restart OpenCode") {
+		t.Fatalf("refresh must rewrite the installed plugin: %v\n%s", err, stdout.String())
+	}
+}
+
 func TestOpenCodeInstallWritesPluginWithBinaryPath(t *testing.T) {
 	config := t.TempDir()
 	t.Setenv("XDG_CONFIG_HOME", config)
