@@ -115,6 +115,58 @@ Two things the harness already showed:
 
 ## Real-agent results
 
+### 2026-12-04: Repeated native OpenCode noisy-build pair
+
+OpenCode 2.4.4 used `deepseek-v4.1-flash` on OpenCode Go. We ran the repeatable
+check below once in shadow and once in live mode, with fresh projects and the
+same synthetic buried-diagnostic fixture. Both runs passed all checks: each
+reported the diagnostic, changed only the intended setting, and ran the build
+twice (one failure, one successful verification).
+
+| Result | Shadow | Live |
+|---|---:|---:|
+| Model requests | 6 | 6 |
+| Requests carrying the shortened log | 0 | 4 |
+| First failed log on the wire | 37,931 bytes | 12,694 bytes |
+| Prompt tokens | 73,259 | 52,735 |
+| Of which cache reads | 57,600 | 33,280 |
+| Cache-write tokens | 0 | 0 |
+| Output tokens | 843 | 824 |
+| Go allowance used (USD equivalent of plan allowance) | $0.00181648 | $0.00210749 |
+| Pay-as-you-go charge | $0 | $0 |
+
+Live mode sent **28.0% fewer prompt tokens** but used **16.0% more Go
+allowance** in this pair. It sent 19,455 uncached prompt tokens versus 15,659
+in shadow. This is why the benchmark reports provider allowance separately
+from prompt size. There were no provider errors; the rolling dashboard stayed
+at 0% at displayed precision.
+
+### Re-run the native OpenCode noisy-build check
+
+With OpenCode V2 and Python 3 installed, run `task eval-opencode` from a
+checkout. Each variant starts with a fresh project and an isolated OpenCode
+configuration. The check requires a shorter failed log on the wire in live
+mode, the buried diagnostic and exit status to survive, and both variants to
+fix the setting and run exactly one successful verification build.
+
+The default provider is a scripted loopback mock. To try a hosted model with
+no local inference, opt in to `deepseek-v4.1-flash` on OpenCode Go. Put your Go
+key in an owner-only file and point the eval at it:
+
+```sh
+TOKENDEFRAG_EVAL_GO=1 TOKENDEFRAG_EVAL_GO_KEY_FILE=/path/to/go-key task eval-opencode
+```
+
+The hosted run uses one attempt per variant, starts only below 30% rolling
+allowance, and stops above 60% or on provider refusal. An incomplete pair is
+excluded from comparison. The key stays in the metering process; OpenCode only
+receives a dummy key for the loopback proxy.
+
+The JSON output reports each variant's checks, build and model request counts,
+and the failed log size seen by the provider. The hosted run also reports
+prompt and output tokens, cache reads and writes, Go allowance use, and any
+pay-as-you-go charge separately.
+
 ### 2026-11-29: Native OpenCode noisy-build on OpenCode Go
 
 OpenCode 2.4.2 used `deepseek-v4.1-flash` on OpenCode Go with TokenDefrag v0.5.0.

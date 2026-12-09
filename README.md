@@ -157,6 +157,10 @@ In one [hosted OpenCode noisy-build test](docs/eval.md#2026-11-29-native-opencod
 TokenDefrag cut the failed log from **38.0 KB to 12.7 KB**, with **28.4% fewer prompt tokens**
 and **27.0% less of the OpenCode Go plan allowance** over the whole task. Both runs found the buried diagnostic and
 fixed the build; live mode ran one extra verification build. It is one task and one pair of runs.
+A [repeat on the same kind of task](docs/eval.md#2026-12-04-repeated-native-opencode-noisy-build-pair)
+used **28.0% fewer prompt tokens** with no extra builds, but **16.0% more Go allowance**.
+Live mode sent more uncached input in the repeat. The shorter log is reproducible; allowance
+savings varied across the two pairs.
 A hosted Claude Code long-session pair has not yet sent a condensed request, so it shows no saving either way.
 
 ### Synthetic benchmark and mock eval: controlled, reproducible
