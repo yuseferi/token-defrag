@@ -39,10 +39,15 @@ optional binary path:
 - `tokendefrag off` bypasses both modes. The mode file is rechecked at most
   once a second.
 
-Usage is not visible inside the hook, so `stats` reports applied rewrites and
-approximate tokens for OpenCode. It cannot tell whether a provider accepted the
-request. `tokendefrag estimate --agent opencode` prices usage from OpenCode's
-database.
+Usage is not visible inside the hook. Each ledger record instead keeps a
+pseudonym of OpenCode's session ID, and `stats` joins each rewrite to the call
+OpenCode recorded in its database (read-only, numbers only) right after the
+plan. Matched rewrites show the provider-reported usage, an estimated original
+built as for the Claude Code proxy, and list prices; prices for unlisted models
+are inferred from OpenCode's recorded costs. Pass `--opencode-db` for another
+database. Records written before this join existed, and calls OpenCode did not
+record, stay unpriced. `tokendefrag estimate --agent opencode` remains the
+offline what-if for all of OpenCode's history.
 
 ## Tests
 

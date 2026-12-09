@@ -106,6 +106,13 @@ func readLine(reader *bufio.Reader, limit int) ([]byte, bool, error) {
 	}
 }
 
+// setThread records the pseudonym of OpenCode's session ID for the usage join.
+func (p *Pending) setThread(session string) {
+	if p != nil && session != "" {
+		p.record.Thread = opencode.SessionKey(session)
+	}
+}
+
 func (e *Engine) serveRequest(request stdioRequest, encoder *json.Encoder) *Pending {
 	switch request.Op {
 	case "ping":
@@ -117,6 +124,7 @@ func (e *Engine) serveRequest(request stdioRequest, encoder *json.Encoder) *Pend
 		}
 		messages := opencode.FromHook(request.Messages)
 		pending := e.Plan(opencode.Agent, request.Session, request.Model.ID, messages, true)
+		pending.setThread(request.Session)
 		pending.Complete(nil, time.Now())
 		_ = encoder.Encode(stdioResponse{ID: request.ID, OK: pending.record.Error == "", Mode: ModeShadow,
 			Saved: pending.record.Saved, Rules: pending.record.Rules, NewPrune: pending.record.NewPrune, Error: pending.record.Error})
@@ -130,6 +138,7 @@ func (e *Engine) serveRequest(request stdioRequest, encoder *json.Encoder) *Pend
 		fresh := len(request.Messages) > 0 && request.Messages[len(request.Messages)-1].Role == "tool"
 		pending := e.PlanRequest(PlanRequest{Agent: opencode.Agent, Hint: hint, Model: request.Model.ID,
 			Messages: opencode.FromLiveHook(request.Messages), Live: true, FreshOnly: true, ReplayOnly: !fresh})
+		pending.setThread(request.Session)
 		if _, ok := pending.Rewritten(); ok && len(pending.plan.Applied) > 0 {
 			if encoder.Encode(stdioResponse{ID: request.ID, OK: true, Mode: ModeLive, Edits: pending.plan.Applied}) == nil {
 				return pending

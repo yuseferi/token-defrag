@@ -64,10 +64,13 @@ func WriteMode(mode string) error {
 
 // Record is one ledger line. It holds counts, costs, and pseudonyms only.
 type Record struct {
-	Version   int              `json:"v"`
-	Time      time.Time        `json:"t"`
-	Agent     string           `json:"agent"`
-	Session   string           `json:"session"`
+	Version int       `json:"v"`
+	Time    time.Time `json:"t"`
+	Agent   string    `json:"agent"`
+	Session string    `json:"session"`
+	// Thread is the pseudonym of the agent's own session ID (OpenCode only),
+	// so stats can join the record to the usage the agent stored locally.
+	Thread    string           `json:"thread,omitempty"`
 	Model     string           `json:"model"`
 	Messages  int              `json:"messages"`
 	Usage     *pricing.Usage   `json:"usage,omitempty"`

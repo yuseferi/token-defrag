@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/yuseferi/token-defrag/internal/opencode"
 	"github.com/yuseferi/token-defrag/internal/pricing"
 	"github.com/yuseferi/token-defrag/internal/rules"
 	"github.com/yuseferi/token-defrag/internal/transcript"
@@ -186,6 +187,10 @@ func TestStdioPlansOpenCodeRequestsAndPrunesLongOnes(t *testing.T) {
 	_ = WriteText(&text, stats)
 	if !strings.Contains(text.String(), "OpenCode") || strings.Contains(text.String(), "synthetic") {
 		t.Fatalf("stats text: %s", text.String())
+	}
+	ledger, _ := os.ReadFile(filepath.Join(home, "stats", "ledger.jsonl"))
+	if want := `"thread":"` + opencode.SessionKey("ses_1") + `"`; strings.Count(string(ledger), want) != 2 || strings.Contains(string(ledger), "ses_1") {
+		t.Fatalf("records must carry only the session pseudonym: %s", ledger)
 	}
 }
 
