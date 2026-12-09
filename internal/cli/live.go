@@ -189,6 +189,9 @@ func runStats(args []string, stdout, stderr io.Writer) error {
 	return shadow.WriteText(stdout, stats)
 }
 
+// inferRates is replaceable in tests.
+var inferRates = opencode.InferRates
+
 // attachOpenCodeUsage prices OpenCode rewrites from the usage OpenCode
 // recorded, inferring prices for unlisted models from OpenCode's recorded
 // costs the same way estimate does.
@@ -201,7 +204,7 @@ func attachOpenCodeUsage(stats *shadow.Stats, db, pricesPath string, since time.
 	if !since.IsZero() {
 		cutoff = &since
 	}
-	rates, err := opencode.InferRates(db, cutoff)
+	rates, err := inferRates(db, cutoff)
 	if err != nil {
 		fmt.Fprintln(stderr, "tokendefrag: OpenCode price inference failed; models outside the price table stay unpriced")
 	}

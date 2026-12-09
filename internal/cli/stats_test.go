@@ -3,6 +3,7 @@ package cli
 import (
 	"bytes"
 	"database/sql"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -69,6 +70,19 @@ func TestStatsPricesOpenCodeRewritesFromItsDatabase(t *testing.T) {
 	if code := Main([]string{"stats", "--since", "1d", "--opencode-db", db, "--prices", filepath.Join(t.TempDir(), "missing.yaml")}, &stdout, &stderr); code != 0 ||
 		!strings.Contains(stderr.String(), "OpenCode usage not read") || !strings.Contains(stdout.String(), "Usage is not visible") {
 		t.Fatalf("a bad price table must warn and fall back: %d %q\n%s", code, stderr.String(), stdout.String())
+	}
+}
+
+func TestStatsReportsFailedPriceInference(t *testing.T) {
+	db := statsFixture(t, true)
+	saved := inferRates
+	t.Cleanup(func() { inferRates = saved })
+	inferRates = func(string, *time.Time) ([]opencode.InferredRate, error) { return nil, errors.New("synthetic failure") }
+	var stdout, stderr bytes.Buffer
+	if code := Main([]string{"stats", "--since", "1d", "--opencode-db", db}, &stdout, &stderr); code != 0 ||
+		!strings.Contains(stderr.String(), "OpenCode price inference failed") ||
+		!strings.Contains(stdout.String(), "List-price comparison (1 priced rewrites)") {
+		t.Fatalf("listed models must stay priced and the failure must be reported: %d %q\n%s", code, stderr.String(), stdout.String())
 	}
 }
 

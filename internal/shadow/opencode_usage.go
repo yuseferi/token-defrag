@@ -9,12 +9,13 @@ import (
 )
 
 // A call is matched to the latest rewrite of the same model planned in its
-// session from shortly before the call was recorded until just after: the
-// plugin plans inside the context hook, and OpenCode creates the call's
-// message as the request goes out. On real sessions the call was recorded
-// between 0.7 s before and 12 ms after the plan started.
+// session shortly before the call was recorded: the plugin plans inside the
+// context hook, and OpenCode creates the call's message as the request goes
+// out. Across 1,541 real rewrites the message was never created more than
+// 0.4 ms before the plan, 99% within 27 ms after, and at most 1.5 s after.
+// A plan made after the call completed belongs to a later call.
 const (
-	matchEarly = time.Second
+	matchEarly = 250 * time.Millisecond
 	matchLate  = 2 * time.Second
 	// anchorLookback loads earlier calls so the first matched call of the
 	// window knows whether its prompt was warm in the cache.
@@ -77,15 +78,23 @@ func joinThread(agent *AgentStats, records []Record, steps []opencode.Step, pric
 		for next < len(records) && step.At.Sub(records[next].Time) > matchLate {
 			next++
 		}
-		// Of several plans before this call, the latest is the one sent;
-		// earlier ones belong to aborted or failed requests.
-		for next+1 < len(records) && records[next+1].Time.Sub(step.At) <= matchEarly {
-			next++
+		limit := step.At.Add(matchEarly)
+		if !step.Completed.IsZero() && step.Completed.Before(limit) {
+			limit = step.Completed
 		}
+		end := next
+		for end < len(records) && !records[end].Time.After(limit) {
+			end++
+		}
+		// Of several plans before this call, the latest of its model is the
+		// one sent; earlier ones belong to aborted or failed requests.
 		var matched *Record
-		if next < len(records) && records[next].Time.Sub(step.At) <= matchEarly && records[next].Model == step.Model {
-			matched = &records[next]
-			next++
+		for i := end - 1; i >= next; i-- {
+			if records[i].Model == step.Model {
+				matched = &records[i]
+				next = end
+				break
+			}
 		}
 		original := step.Usage.PromptTokens()
 		if matched != nil {

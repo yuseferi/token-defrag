@@ -11,11 +11,13 @@ import (
 // set, a compaction: the history restarts from its summary, so the next
 // call's prefix is new.
 type Step struct {
-	At       time.Time
-	Provider string
-	Model    string
-	Usage    pricing.Usage
-	Reset    bool
+	At time.Time
+	// Completed is when the call finished; zero when OpenCode did not record it.
+	Completed time.Time
+	Provider  string
+	Model     string
+	Usage     pricing.Usage
+	Reset     bool
 }
 
 // SessionKey is the pseudonym the ledger stores for an OpenCode session ID,
@@ -43,7 +45,8 @@ func Steps(path string, since time.Time, keys map[string]bool) (map[string][]Ste
 		CASE WHEN type = 'assistant' THEN CAST(json_extract(data, '$.tokens.input') AS REAL) END,
 		CASE WHEN type = 'assistant' THEN CAST(json_extract(data, '$.tokens.output') AS REAL) + IFNULL(CAST(json_extract(data, '$.tokens.reasoning') AS REAL), 0) END,
 		CASE WHEN type = 'assistant' THEN CAST(json_extract(data, '$.tokens.cache.read') AS REAL) END,
-		CASE WHEN type = 'assistant' THEN CAST(json_extract(data, '$.tokens.cache.write') AS REAL) END
+		CASE WHEN type = 'assistant' THEN CAST(json_extract(data, '$.tokens.cache.write') AS REAL) END,
+		CASE WHEN type = 'assistant' THEN CAST(json_extract(data, '$.time.completed') AS REAL) END
 		FROM session_message
 		WHERE time_created >= ? AND (type = 'compaction' OR (type = 'assistant' AND json_valid(data) AND json_type(data, '$.tokens') = 'object'))
 		ORDER BY session_id, seq`, since.UnixMilli())
@@ -56,8 +59,8 @@ func Steps(path string, since time.Time, keys map[string]bool) (map[string][]Ste
 		var created int64
 		var reset bool
 		var provider, model *string
-		var input, output, read, write *float64
-		if err := rows.Scan(&session, &created, &reset, &provider, &model, &input, &output, &read, &write); err != nil {
+		var input, output, read, write, completed *float64
+		if err := rows.Scan(&session, &created, &reset, &provider, &model, &input, &output, &read, &write, &completed); err != nil {
 			return nil, err
 		}
 		key := pseudonym(session)
@@ -77,6 +80,9 @@ func Steps(path string, since time.Time, keys map[string]bool) (map[string][]Ste
 			continue
 		}
 		step := Step{At: time.UnixMilli(created), Model: *model, Usage: usage}
+		if ms := count(completed); ms > 0 {
+			step.Completed = time.UnixMilli(ms)
+		}
 		if provider != nil {
 			step.Provider = *provider
 		}
