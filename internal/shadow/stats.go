@@ -63,6 +63,9 @@ type Stats struct {
 	Since  string                 `json:"since,omitempty"`
 	Mode   string                 `json:"mode"`
 	Agents map[string]*AgentStats `json:"agents"`
+
+	// openCodeLive holds OpenCode rewrites awaiting the usage join.
+	openCodeLive []Record
 }
 
 // ReadStats aggregates the ledger at path, keeping records at or after since.
@@ -104,6 +107,9 @@ func ReadStats(path string, since time.Time) (Stats, error) {
 		case record.Live:
 			agent.LiveRequests++
 			agent.LiveTokensSaved += record.Saved
+			if record.Agent == "opencode" && record.Thread != "" && record.Usage == nil {
+				stats.openCodeLive = append(stats.openCodeLive, record)
+			}
 			if record.NewPrune {
 				agent.LiveSummaries++
 			} else if record.Rules[rules.OldTurns] > 0 {
@@ -215,7 +221,11 @@ func WriteText(w io.Writer, stats Stats) error {
 		if a.LiveRequests > 0 {
 			if name == "opencode" {
 				p("  Live: %d requests condensed before dispatch", a.LiveRequests)
-				p("  Usage is not visible to the plugin; no live cost is reported.")
+				if a.LiveUsage != nil {
+					p("  Usage: provider-reported tokens from OpenCode's database for %d of %d rewrites.", a.LiveUsage.Requests, a.LiveRequests)
+				} else {
+					p("  Usage is not visible to the plugin; no live cost is reported.")
+				}
 			} else {
 				p("  Live: %d requests sent condensed", a.LiveRequests)
 			}

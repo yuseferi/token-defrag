@@ -10,6 +10,11 @@ from Conventional Commit messages; each release's notes are on the
 
 ### Added
 
+- `tokendefrag stats` reports provider-reported usage and list-price savings
+  for OpenCode live rewrites by joining each rewrite to the call OpenCode
+  recorded in its local database (read-only). Ledger records keep only a
+  pseudonym of OpenCode's session ID.
+
 - Price current OpenAI models for Codex estimates, including long-context tiers
   and published historical Codex model rates; account for reported cache writes
   and model-specific rebuild premiums.

@@ -16,6 +16,7 @@ import (
 
 	opencodeplugin "github.com/yuseferi/token-defrag/plugins/opencode"
 
+	"github.com/yuseferi/token-defrag/internal/opencode"
 	"github.com/yuseferi/token-defrag/internal/proxy"
 	"github.com/yuseferi/token-defrag/internal/rules"
 	"github.com/yuseferi/token-defrag/internal/shadow"
@@ -157,6 +158,8 @@ func runStats(args []string, stdout, stderr io.Writer) error {
 	flags.SetOutput(stderr)
 	sinceText := flags.String("since", "30d", "date or duration; 0d for everything")
 	machine := flags.Bool("json", false, "JSON report")
+	openCodeDB := flags.String("opencode-db", opencode.DefaultDB(), "OpenCode database to read rewritten calls' usage from")
+	pricesPath := flags.String("prices", "", "local YAML table")
 	if err := flags.Parse(args); err != nil {
 		return err
 	}
@@ -173,10 +176,44 @@ func runStats(args []string, stdout, stderr io.Writer) error {
 		return fmt.Errorf("could not read the local ledger")
 	}
 	stats.Since = *sinceText
+	if stats.OpenCodeRewrites() > 0 {
+		if _, err := os.Stat(*openCodeDB); err == nil {
+			if err := attachOpenCodeUsage(&stats, *openCodeDB, *pricesPath, since, stderr); err != nil {
+				fmt.Fprintf(stderr, "tokendefrag: OpenCode usage not read: %v\n", err)
+			}
+		}
+	}
 	if *machine {
 		return writeJSON(stdout, stats)
 	}
 	return shadow.WriteText(stdout, stats)
+}
+
+// inferRates is replaceable in tests.
+var inferRates = opencode.InferRates
+
+// attachOpenCodeUsage prices OpenCode rewrites from the usage OpenCode
+// recorded, inferring prices for unlisted models from OpenCode's recorded
+// costs the same way estimate does.
+func attachOpenCodeUsage(stats *shadow.Stats, db, pricesPath string, since time.Time, stderr io.Writer) error {
+	table, err := loadPrices(pricesPath)
+	if err != nil {
+		return err
+	}
+	var cutoff *time.Time
+	if !since.IsZero() {
+		cutoff = &since
+	}
+	rates, err := inferRates(db, cutoff)
+	if err != nil {
+		fmt.Fprintln(stderr, "tokendefrag: OpenCode price inference failed; models outside the price table stay unpriced")
+	}
+	for _, rate := range rates {
+		if _, _, known := table.Lookup(rate.Model); !known {
+			table.AddInferred(rate.Provider+"/"+rate.Model, rate.Price)
+		}
+	}
+	return shadow.AttachOpenCodeUsage(stats, db, table)
 }
 
 // OpenCodePluginDir is where `opencode install` writes the plugin.
