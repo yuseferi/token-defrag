@@ -83,5 +83,6 @@ homebrew_casks:
             system_command "/usr/bin/xattr", args: ["-dr", "com.apple.quarantine", "#{staged_path}/tokendefrag"]
           end
           # Point an installed OpenCode plugin at this version; a no-op when
-          # the plugin is not installed, and never fails the install.
-          system_command "#{staged_path}/tokendefrag", args: ["opencode", "refresh"], must_succeed: false, print_stderr: false
+          # the plugin is not installed, and never fails the install. Brew's
+          # hook PATH omits its bin directory, which holds the stable link.
+          system_command "#{staged_path}/tokendefrag", args: ["opencode", "refresh"], env: { "PATH" => "#{HOMEBREW_PREFIX}/bin:#{ENV.fetch("PATH", "")}" }, must_succeed: false, print_stderr: false
