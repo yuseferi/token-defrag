@@ -82,3 +82,6 @@ homebrew_casks:
           if OS.mac?
             system_command "/usr/bin/xattr", args: ["-dr", "com.apple.quarantine", "#{staged_path}/tokendefrag"]
           end
+          # Point an installed OpenCode plugin at this version; a no-op when
+          # the plugin is not installed, and never fails the install.
+          system_command "#{staged_path}/tokendefrag", args: ["opencode", "refresh"], must_succeed: false, print_stderr: false

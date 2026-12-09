@@ -14,7 +14,12 @@ tokendefrag live off             # back to shadow mode
 tokendefrag opencode uninstall
 ```
 
-The installed copy points at the `tokendefrag` binary that installed it. To load
+The installed copy points at the `tokendefrag` binary that installed it, using
+the link on `PATH` (for example `/opt/homebrew/bin/tokendefrag`) when it points
+at the same binary, so package upgrades do not leave it on a removed version.
+The Homebrew cask also runs `tokendefrag opencode refresh` after each install or
+upgrade, which rewrites an installed plugin with the new version's code and does
+nothing otherwise. Restart OpenCode afterwards to load it. To load
 it from somewhere else, add the directory to `plugins` in `opencode.json`, with an
 optional binary path:
 

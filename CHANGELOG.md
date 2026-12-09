@@ -114,6 +114,11 @@ from Conventional Commit messages; each release's notes are on the
 
 ### Fixed
 
+- `tokendefrag opencode install` records the binary's link on `PATH` instead of
+  the versioned Homebrew path, so upgrades no longer leave the plugin on an old
+  or removed version. New `tokendefrag opencode refresh`, run by the Homebrew
+  cask after each install or upgrade, rewrites an installed plugin.
+
 - Live mode aborts the response when the upstream stream breaks midway instead
   of ending it cleanly, keeps query parameters from a configured upstream URL,
   retries the original only for invalid-request rejections (never for 413), and

@@ -56,6 +56,7 @@ Usage:
   tokendefrag claude [--live|--shadow] [claude args...]   run Claude Code through the local proxy
   tokendefrag pi [--live|--shadow] [--] [pi args...]      run Pi with the bundled extension (Pi 1.7.0 hook required)
   tokendefrag opencode install          install or update the OpenCode V2 plugin
+  tokendefrag opencode refresh          update the plugin only if installed (run on upgrade)
   tokendefrag opencode uninstall        remove it
   tokendefrag stats [--since 7d] [--json]
   tokendefrag live on | off             condense requests (experimental), or only measure

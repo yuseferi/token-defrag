@@ -216,6 +216,25 @@ func attachOpenCodeUsage(stats *shadow.Stats, db, pricesPath string, since time.
 	return shadow.AttachOpenCodeUsage(stats, db, table)
 }
 
+// stableBinary returns the path the plugin should start. A package manager
+// installs each version in its own directory and links it from a bin
+// directory on PATH; the link survives upgrades while the versioned target
+// is removed, so the link is preferred when it points at this binary.
+func stableBinary(executable string) string {
+	resolved, err := filepath.EvalSymlinks(executable)
+	if err != nil {
+		return executable
+	}
+	if found, err := exec.LookPath("tokendefrag"); err == nil {
+		if found, err = filepath.Abs(found); err == nil {
+			if target, err := filepath.EvalSymlinks(found); err == nil && target == resolved {
+				return found
+			}
+		}
+	}
+	return resolved
+}
+
 // OpenCodePluginDir is where `opencode install` writes the plugin.
 func OpenCodePluginDir() string {
 	base := os.Getenv("XDG_CONFIG_HOME")
@@ -227,11 +246,17 @@ func OpenCodePluginDir() string {
 }
 
 func runOpenCode(args []string, stdout io.Writer) error {
-	if len(args) != 1 || (args[0] != "install" && args[0] != "uninstall") {
-		return fmt.Errorf("usage: tokendefrag opencode install|uninstall")
+	if len(args) != 1 || (args[0] != "install" && args[0] != "uninstall" && args[0] != "refresh") {
+		return fmt.Errorf("usage: tokendefrag opencode install|uninstall|refresh")
 	}
 	dir := OpenCodePluginDir()
 	target := filepath.Join(dir, "index.ts")
+	if args[0] == "refresh" {
+		// Package upgrades run this: only an existing install is rewritten.
+		if _, err := os.Stat(target); err != nil {
+			return nil
+		}
+	}
 	if args[0] == "uninstall" {
 		if err := os.Remove(target); err != nil && !os.IsNotExist(err) {
 			return err
@@ -244,15 +269,17 @@ func runOpenCode(args []string, stdout io.Writer) error {
 	if err != nil {
 		return err
 	}
-	if resolved, err := filepath.EvalSymlinks(executable); err == nil {
-		executable = resolved
-	}
+	executable = stableBinary(executable)
 	source := strings.Replace(opencodeplugin.Source, `defaultBinary = "tokendefrag"`, fmt.Sprintf("defaultBinary = %q", executable), 1)
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return err
 	}
 	if err := os.WriteFile(target, []byte(source), 0o644); err != nil {
 		return err
+	}
+	if args[0] == "refresh" {
+		fmt.Fprintf(stdout, "Refreshed the TokenDefrag OpenCode plugin at %s (binary %s). Restart OpenCode to load it.\n", target, executable)
+		return nil
 	}
 	fmt.Fprintf(stdout, "Installed the TokenDefrag OpenCode plugin at %s\n", target)
 	fmt.Fprintln(stdout, "OpenCode loads it on its next reload. Shadow mode is the default; `tokendefrag live on` enables rewriting.")
