@@ -176,9 +176,11 @@ func runStats(args []string, stdout, stderr io.Writer) error {
 		return fmt.Errorf("could not read the local ledger")
 	}
 	stats.Since = *sinceText
-	if _, err := os.Stat(*openCodeDB); err == nil {
-		if err := attachOpenCodeUsage(&stats, *openCodeDB, *pricesPath, since); err != nil {
-			fmt.Fprintf(stderr, "tokendefrag: OpenCode usage not read: %v\n", err)
+	if stats.OpenCodeRewrites() > 0 {
+		if _, err := os.Stat(*openCodeDB); err == nil {
+			if err := attachOpenCodeUsage(&stats, *openCodeDB, *pricesPath, since, stderr); err != nil {
+				fmt.Fprintf(stderr, "tokendefrag: OpenCode usage not read: %v\n", err)
+			}
 		}
 	}
 	if *machine {
@@ -190,7 +192,7 @@ func runStats(args []string, stdout, stderr io.Writer) error {
 // attachOpenCodeUsage prices OpenCode rewrites from the usage OpenCode
 // recorded, inferring prices for unlisted models from OpenCode's recorded
 // costs the same way estimate does.
-func attachOpenCodeUsage(stats *shadow.Stats, db, pricesPath string, since time.Time) error {
+func attachOpenCodeUsage(stats *shadow.Stats, db, pricesPath string, since time.Time, stderr io.Writer) error {
 	table, err := loadPrices(pricesPath)
 	if err != nil {
 		return err
@@ -199,11 +201,13 @@ func attachOpenCodeUsage(stats *shadow.Stats, db, pricesPath string, since time.
 	if !since.IsZero() {
 		cutoff = &since
 	}
-	if rates, err := opencode.InferRates(db, cutoff); err == nil {
-		for _, rate := range rates {
-			if _, _, known := table.Lookup(rate.Model); !known {
-				table.AddInferred(rate.Provider+"/"+rate.Model, rate.Price)
-			}
+	rates, err := opencode.InferRates(db, cutoff)
+	if err != nil {
+		fmt.Fprintln(stderr, "tokendefrag: OpenCode price inference failed; models outside the price table stay unpriced")
+	}
+	for _, rate := range rates {
+		if _, _, known := table.Lookup(rate.Model); !known {
+			table.AddInferred(rate.Provider+"/"+rate.Model, rate.Price)
 		}
 	}
 	return shadow.AttachOpenCodeUsage(stats, db, table)

@@ -8,17 +8,22 @@ import (
 	"github.com/yuseferi/token-defrag/internal/pricing"
 )
 
-// A rewrite is matched to the first call OpenCode recorded in the same
-// session from just before the plan started until shortly after: the plugin
-// plans inside the context hook, and OpenCode creates the call's message
-// as the request goes out.
+// A call is matched to the latest rewrite of the same model planned in its
+// session from shortly before the call was recorded until just after: the
+// plugin plans inside the context hook, and OpenCode creates the call's
+// message as the request goes out. On real sessions the call was recorded
+// between 0.7 s before and 12 ms after the plan started.
 const (
 	matchEarly = time.Second
-	matchLate  = 10 * time.Second
+	matchLate  = 2 * time.Second
 	// anchorLookback loads earlier calls so the first matched call of the
 	// window knows whether its prompt was warm in the cache.
 	anchorLookback = time.Hour
 )
+
+// OpenCodeRewrites counts the OpenCode rewrites AttachOpenCodeUsage can
+// try to join; zero means the database need not be read.
+func (s Stats) OpenCodeRewrites() int { return len(s.openCodeLive) }
 
 // AttachOpenCodeUsage joins OpenCode rewrites to the usage OpenCode stored
 // for the same calls in its database, read-only. Matched rewrites gain the
@@ -55,18 +60,30 @@ func AttachOpenCodeUsage(stats *Stats, db string, prices *pricing.Table) error {
 }
 
 // joinThread walks one session's calls in order, replaying the engine's
-// baseline state: the previous call's original prompt, time, and model.
+// baseline state: the previous call's original prompt, time, and model. A
+// compaction starts a new conversation, as the engine's key changes with the
+// first message.
 func joinThread(agent *AgentStats, records []Record, steps []opencode.Step, prices *pricing.Table) {
 	var lastAt time.Time
 	var lastModel string
 	var lastOriginal int64
 	next := 0
 	for _, step := range steps {
+		if step.Reset {
+			lastAt, lastModel, lastOriginal = time.Time{}, "", 0
+			continue
+		}
+		// Plans too old for this call never reached a recorded call.
 		for next < len(records) && step.At.Sub(records[next].Time) > matchLate {
-			next++ // its call was not recorded
+			next++
+		}
+		// Of several plans before this call, the latest is the one sent;
+		// earlier ones belong to aborted or failed requests.
+		for next+1 < len(records) && records[next+1].Time.Sub(step.At) <= matchEarly {
+			next++
 		}
 		var matched *Record
-		if next < len(records) && step.At.Sub(records[next].Time) >= -matchEarly {
+		if next < len(records) && records[next].Time.Sub(step.At) <= matchEarly && records[next].Model == step.Model {
 			matched = &records[next]
 			next++
 		}
