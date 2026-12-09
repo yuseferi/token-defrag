@@ -155,6 +155,19 @@ func TestAttachOpenCodeUsageNeverCreditsAPlanMadeAfterTheCallCompleted(t *testin
 	}
 }
 
+func TestAttachOpenCodeUsageLeavesAFailedRequestsPlanWithItsCall(t *testing.T) {
+	// The rewritten request failed with no usage; the retry 1.5 s later was
+	// not rewritten, so nothing may be credited to it.
+	stats := joinFixture(t, []row{
+		{"assistant", 0, warmCall, "", 0},
+		{"assistant", 30*time.Second + 3*time.Millisecond, `{"input":0,"output":0,"cache":{"read":0,"write":0}}`, "", 0},
+		{"assistant", 31*time.Second + 500*time.Millisecond, nextCall, "", 0},
+	}, []plan{{30 * time.Second, 999, ""}})
+	if usage := stats.Agents["opencode"].LiveUsage; usage != nil {
+		t.Fatalf("the failed request's plan must not reach the retry: %+v", usage)
+	}
+}
+
 func TestAttachOpenCodeUsagePrefersTheLatestPlanOfTheCallsModel(t *testing.T) {
 	stats := joinFixture(t, []row{{"assistant", 0, warmCall, "", 0}, {"assistant", 30 * time.Second, nextCall, "", 0}},
 		[]plan{{30*time.Second - 3*time.Millisecond, 500, ""}, {30*time.Second + 100*time.Millisecond, 70, "claude-other"}})

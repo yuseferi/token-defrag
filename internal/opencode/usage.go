@@ -9,7 +9,8 @@ import (
 
 // Step is the usage OpenCode recorded for one model call, or, when Reset is
 // set, a compaction: the history restarts from its summary, so the next
-// call's prefix is new.
+// call's prefix is new. An aborted or failed call has a zero Usage; it is
+// kept so the plan made for it cannot be credited to a later call.
 type Step struct {
 	At time.Time
 	// Completed is when the call finished; zero when OpenCode did not record it.
@@ -75,10 +76,6 @@ func Steps(path string, since time.Time, keys map[string]bool) (map[string][]Ste
 			continue
 		}
 		usage := pricing.Usage{Input: count(input), Output: count(output), CacheRead: count(read), Cache5m: count(write)}
-		if usage.PromptTokens() == 0 && usage.Output == 0 {
-			// Aborted or failed calls carry no usage.
-			continue
-		}
 		step := Step{At: time.UnixMilli(created), Model: *model, Usage: usage}
 		if ms := count(completed); ms > 0 {
 			step.Completed = time.UnixMilli(ms)
@@ -90,6 +87,9 @@ func Steps(path string, since time.Time, keys map[string]bool) (map[string][]Ste
 	}
 	return out, rows.Err()
 }
+
+// NoUsage reports an aborted or failed call.
+func (s Step) NoUsage() bool { return s.Usage.PromptTokens() == 0 && s.Usage.Output == 0 }
 
 func count(value *float64) int64 {
 	if value == nil || *value < 0 {

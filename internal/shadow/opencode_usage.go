@@ -9,11 +9,12 @@ import (
 )
 
 // A call is matched to the latest rewrite of the same model planned in its
-// session shortly before the call was recorded: the plugin plans inside the
-// context hook, and OpenCode creates the call's message as the request goes
-// out. Across 1,541 real rewrites the message was never created more than
-// 0.4 ms before the plan, 99% within 27 ms after, and at most 1.5 s after.
-// A plan made after the call completed belongs to a later call.
+// session from matchLate before its message was created to matchEarly after
+// (or its completion, if sooner): the plugin plans inside the context hook,
+// and OpenCode creates the call's message as the request goes out. Across
+// 1,541 real rewrites the message was created at most 0.4 ms before the plan,
+// 99% within 27 ms after it, and at most 1.5 s after it. A plan made after
+// the call completed belongs to a later call.
 const (
 	matchEarly = 250 * time.Millisecond
 	matchLate  = 2 * time.Second
@@ -95,6 +96,11 @@ func joinThread(agent *AgentStats, records []Record, steps []opencode.Step, pric
 				next = end
 				break
 			}
+		}
+		if step.NoUsage() {
+			// An aborted call consumes its plan; like the engine, it leaves
+			// the baseline state unchanged.
+			continue
 		}
 		original := step.Usage.PromptTokens()
 		if matched != nil {

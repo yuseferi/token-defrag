@@ -18,6 +18,8 @@ func TestStepsReadsOnlySelectedSessionsAndSurvivesBadRows(t *testing.T) {
 		add("ses_synthetic", "assistant", map[string]any{"model": map[string]any{"id": "claude-test"}, "time": map[string]any{"completed": 1790000003500},
 			"tokens": map[string]any{"input": "many", "output": 7, "cache": map[string]any{"read": "x", "write": 0}}})
 		add("ses_synthetic", "compaction", map[string]any{"summary": "synthetic summary"})
+		add("ses_synthetic", "assistant", map[string]any{"model": map[string]any{"id": "claude-test"},
+			"tokens": map[string]any{"input": 0, "output": 0, "cache": map[string]any{"read": 0, "write": 0}}})
 		add("ses_synthetic", "assistant", map[string]any{"model": map[string]any{"providerID": 7, "id": "claude-test"}, "tokens": "not an object"})
 		add("ses_other", "assistant", map[string]any{"model": map[string]any{"providerID": "test", "id": "claude-test"},
 			"tokens": map[string]any{"input": 9, "output": 9, "cache": map[string]any{"read": 9, "write": 9}}})
@@ -40,8 +42,8 @@ func TestStepsReadsOnlySelectedSessionsAndSurvivesBadRows(t *testing.T) {
 		t.Fatalf("only the selected session must be read: %v", steps)
 	}
 	got := steps[key]
-	if len(got) != 3 {
-		t.Fatalf("expected two calls and a compaction, got %+v", got)
+	if len(got) != 4 {
+		t.Fatalf("expected two calls, a compaction, and an aborted call, got %+v", got)
 	}
 	if s := got[0]; s.Provider != "test" || s.Model != "claude-test" || s.Usage.Input != 3 || s.Usage.Output != 5 ||
 		s.Usage.CacheRead != 100 || s.Usage.Cache5m != 20 || s.Reset || !s.Completed.IsZero() || !s.At.Equal(time.UnixMilli(1790000002000)) {
@@ -52,6 +54,9 @@ func TestStepsReadsOnlySelectedSessionsAndSurvivesBadRows(t *testing.T) {
 	}
 	if !got[2].Reset {
 		t.Fatalf("compaction must be a reset marker: %+v", got[2])
+	}
+	if !got[3].NoUsage() || got[3].Reset || got[0].NoUsage() {
+		t.Fatalf("an aborted call must be kept without usage: %+v", got[3])
 	}
 	encoded, _ := json.Marshal(steps)
 	for _, leaked := range []string{"ses_synthetic", "synthetic prompt", "synthetic summary", "sk-synthetic-secret"} {
