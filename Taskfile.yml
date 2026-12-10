@@ -30,6 +30,12 @@ tasks:
       - TOKENDEFRAG_BIN={{.ROOT_DIR}}/bin/{{.BINARY}} bun test plugins/opencode
       - TOKENDEFRAG_BIN={{.ROOT_DIR}}/bin/{{.BINARY}} bun test plugins/pi
 
+  eval-opencode:
+    desc: Run a native OpenCode noisy-build pair (offline mock by default; optionally OpenCode Go)
+    deps: [build]
+    cmds:
+      - python3 scripts/eval-opencode.py bin/{{.BINARY}}
+
   lint:
     desc: go vet and gofmt
     cmds:
