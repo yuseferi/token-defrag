@@ -15,15 +15,15 @@ and agent behaviour held unchanged; they are not measured bills.
 
 | Workload | What it simulates | Sessions | API calls | Cost before | Cost after | Saving |
 |---|---|---:|---:|---:|---:|---:|
-| `quick-fix` | Short bug fix: a few reads, one edit, one test run | 8 | 75 | $1.37 | $1.35 | **0.9%** |
-| `feature` | Feature work: read, edit, re-read, test, repeat | 4 | 322 | $13.64 | $13.27 | **2.7%** |
-| `debugging` | Debugging with long, noisy build and test logs | 3 | 248 | $14.47 | $10.68 | **26.2%** |
-| `api-research` | MCP and API tools returning pretty-printed JSON | 3 | 220 | $19.76 | $7.46 | **62.3%** |
-| `marathon` | All-day refactor that grows far past 200k tokens | 2 | 527 | $69.33 | $35.00 | **49.5%** |
-| **All** | | 20 | 1,392 | $118.57 | $67.77 | **42.8%** |
+| `quick-fix` | Short bug fix: a few reads, one edit, one test run | 8 | 75 | $1.37 | $1.31 | **4.1%** |
+| `feature` | Feature work: read, edit, re-read, test, repeat | 4 | 322 | $13.64 | $11.81 | **13.5%** |
+| `debugging` | Debugging with long, noisy build and test logs | 3 | 248 | $14.47 | $9.91 | **31.5%** |
+| `api-research` | MCP and API tools returning pretty-printed JSON | 3 | 220 | $19.76 | $6.97 | **64.7%** |
+| `marathon` | All-day refactor that grows far past 200k tokens | 2 | 527 | $69.33 | $33.46 | **51.7%** |
+| **All** | | 20 | 1,392 | $118.57 | $63.45 | **46.5%** |
 
 The saving column is the conservative scenario (accounts that enforce the thinking-prefix check).
-With history edits allowed, the whole corpus saves 43.0%.
+With history edits allowed, the whole corpus saves 46.5%.
 
 Short sessions are left almost untouched by design: nothing is condensed until it pays for
 its own cache rebuild. The saving grows with session length and with noisy tool output.
@@ -32,12 +32,16 @@ its own cache rebuild. The saving grows with session length and with noisy tool 
 
 | Rule | `quick-fix` | `feature` | `debugging` | `api-research` | `marathon` | All |
 |---|---:|---:|---:|---:|---:|---:|
-| Old-turn summary | $0.00 | $0.00 | $0.00 | $0.00 | $30.37 | $30.37 |
-| Large-output trim | $0.01 | $0.37 | $1.29 | $11.53 | $2.62 | $15.83 |
-| Terminal noise | $0.00 | $0.00 | $2.49 | $0.00 | $1.33 | $3.83 |
+| Old-turn summary | $0.00 | $0.00 | $0.00 | $0.00 | $31.24 | $31.24 |
+| Large-output trim | $0.02 | $0.39 | $1.29 | $11.57 | $2.66 | $15.94 |
+| Terminal noise | $0.00 | $0.00 | $2.48 | $0.00 | $1.36 | $3.85 |
 | JSON minify | $0.00 | $0.00 | $0.00 | $0.77 | $0.00 | $0.77 |
 | Stale reads | $0.00 | $0.00 | $0.00 | $0.00 | $0.00 | $0.00 |
 | Repeated searches | $0.00 | $0.00 | $0.00 | $0.00 | $0.00 | $0.00 |
+| Exact duplicates | $0.04 | $1.44 | $0.78 | $0.45 | $0.62 | $3.33 |
+| JSON tables | $0.00 | $0.00 | $0.00 | $0.00 | $0.00 | $0.00 |
+| Grep paths | $0.00 | $0.00 | $0.00 | $0.00 | $0.00 | $0.00 |
+| Overlapping reads | $0.00 | $0.00 | $0.00 | $0.00 | $0.00 | $0.00 |
 
 Net saving per rule includes frozen replays on later calls and every one-time cache rebuild,
 so each column adds up to its workload's total saving.
@@ -46,11 +50,11 @@ so each column adds up to its workload's total saving.
 
 | Corpus | API calls | Median run | Throughput | Allocated per run |
 |---|---:|---:|---:|---:|
-| 20 files, 18.2 MB | 1,392 | 695 ms | 2,001 calls/s | 680 MB |
+| 20 files, 18.2 MB | 1,392 | 1333 ms | 1,044 calls/s | 597 MB |
 
 Measured in-process on darwin/arm64 with go1.27.4. Each run parses every transcript once and replays both
 account scenarios.
-One full CLI run, including startup, took 1.04 s.
+One full CLI run, including startup, took 1.29 s.
 
 ## Reproduce
 

@@ -10,6 +10,15 @@ from Conventional Commit messages; each release's notes are on the
 
 ### Added
 
+- Opt-in JSON tables, grep path grouping and overlapping read references via
+  `TOKENDEFRAG_STRUCTURED`. `task quality` checks preservation and replay, and
+  the paired eval includes a `middle-record` task.
+
+- Exact duplicate detection for fresh Read, NotebookRead, Grep and Glob output.
+  References require an identical full result in recent context and are rechecked on replay.
+  Historical replacements now require identical successful results. Tool-output rewrites
+  skip skill instructions, recognized instruction files and direct recovery reads.
+
 - `tokendefrag stats` reports provider-reported usage and list-price savings
   for OpenCode live rewrites by joining each rewrite to the call OpenCode
   recorded in its local database (read-only). Ledger records keep only a

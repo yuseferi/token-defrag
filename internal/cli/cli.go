@@ -177,7 +177,7 @@ func Main(args []string, stdout, stderr io.Writer) int {
 			return 1
 		}
 		shadow.Retain(shadow.Home(), retentionDays*24*time.Hour)
-		if err := shadow.NewLive(table, rules.DefaultConfig()).ServeStdio(os.Stdin, stdout); err != nil {
+		if err := shadow.NewLive(table, rules.ConfigFromEnv()).ServeStdio(os.Stdin, stdout); err != nil {
 			return 1
 		}
 		return 0
@@ -254,7 +254,7 @@ func runEstimate(args []string, stdout, stderr io.Writer) error {
 	if err != nil {
 		return err
 	}
-	config := rules.DefaultConfig()
+	config := rules.ConfigFromEnv()
 	config.ThresholdTokens = *threshold
 	value, err := estimate.Run(estimate.Options{Agent: *agent, OpenCodeDB: *openCodeDB, CodexHome: *codexHome, PiDir: *piDir, NoInferPrices: *noInfer, Root: *root, Since: since, SinceLabel: *sinceText,
 		Project: *project, Provider: *provider, Prices: table, Rules: config})

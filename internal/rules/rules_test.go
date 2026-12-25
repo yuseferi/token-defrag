@@ -136,7 +136,7 @@ func TestHistoryBatchChoosesOneCandidatePerResult(t *testing.T) {
 	messages := []transcript.Message{
 		textMessage("user", "first"),
 		callMessage("old", "Read", "fixture.txt"), resultMessage("old", original),
-		callMessage("new", "Read", "fixture.txt"), resultMessage("new", "latest"),
+		callMessage("new", "Read", "fixture.txt"), resultMessage("new", original),
 		textMessage("user", "oldest protected"), textMessage("user", "middle protected"), textMessage("user", "latest protected"),
 	}
 	cfg := DefaultConfig()

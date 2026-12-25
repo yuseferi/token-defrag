@@ -13,6 +13,10 @@ sessions.
   verifies that the tool result was shortened before dispatch.
 - `hero.png` and `social-preview.png` (1280x640, for the repository's social
   preview setting).
+- `structured.gif`: 18-second loop showing excerpts from the JSON, grep and read
+  fixtures. `node scripts/render-structured.mjs` runs the Go quality tests to get
+  token estimates, draws the frames with Sharp and encodes the GIF with FFmpeg.
+  Run from the repository root with FFmpeg on `PATH` and the dependencies below.
 - `concept-rereading.png`, `concept-defrag.png`, `concept-frozen.png`, and
   `architecture.png`: illustrations, labelled as such where they show numbers.
 

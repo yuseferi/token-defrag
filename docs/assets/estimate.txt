@@ -9,32 +9,36 @@ Where the money went                           Cost   Share
   Total                                     $118.57
 
 With TokenDefrag
-  Estimated cost                             $67.77
-  Estimated saving                           $50.80   42.8%
+  Estimated cost                             $63.45
+  Estimated saving                           $55.12   46.5%
   Summary recall                             100.0%  of 581 later references still in context
 
 Where the saving comes from              Net saving   Fired
-  Old-turn summary                           $30.37       6
-  Large-output trim                          $15.83     215
-  Terminal noise                              $3.83      85
+  Old-turn summary                           $31.24       6
+  Large-output trim                          $15.94     215
+  Terminal noise                              $3.85      85
+  Exact duplicates                            $3.33     121
   JSON minify                                 $0.77      35
   Stale file reads                            $0.00       0
   Repeated searches                           $0.00       0
+  JSON tables                                 $0.00       0
+  Grep paths                                  $0.00       0
+  Overlapping reads                           $0.00       0
   Net savings include frozen replays on later calls and every one-time cache rebuild.
 
 Saving grows with session length           Sessions   Spend   Saving
-  1-49 calls                                      8    1.2%     0.9%
-  50-199 calls                                   10   40.4%    34.4%
-  200+ calls                                      2   58.5%    49.5%
+  1-49 calls                                      8    1.2%     4.1%
+  50-199 calls                                   10   40.4%    40.1%
+  200+ calls                                      2   58.5%    51.7%
 
 Largest sessions (pseudonymous IDs)
   Session       Project        Calls       Before        After   Saving
-  cf1b055d62c4  6d205806e19d     271       $35.00       $17.38    50.3%
-  4d314a9a83c8  6d205806e19d     256       $34.33       $17.62    48.7%
-  5d1f3f206970  b519ac9eb123      81        $7.88        $2.83    64.1%
+  cf1b055d62c4  6d205806e19d     271       $35.00       $16.27    53.5%
+  4d314a9a83c8  6d205806e19d     256       $34.33       $17.19    49.9%
+  5d1f3f206970  b519ac9eb123      81        $7.88        $2.67    66.1%
 
-Account scenarios: thinking-prefix enforced 42.8% · history edits allowed 43.0%
-12 of 20 sessions affected · 341 condensations · 6 old-turn summaries · 0 duplicate responses skipped
+Account scenarios: thinking-prefix enforced 46.5% · history edits allowed 46.5%
+17 of 20 sessions affected · 462 condensations · 6 old-turn summaries · 0 duplicate responses skipped
 
 API-equivalent list prices, not an invoice. Output and agent behavior are held unchanged;
 only a paired eval can prove equal quality. Method and limits: --verbose or docs/estimate-method.md

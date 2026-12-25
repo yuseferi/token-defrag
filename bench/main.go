@@ -152,7 +152,7 @@ func run(seed uint64, out, jsonOut string, runs int, keep, bin, pricePath, corpu
 }
 
 func estimateRow(root string, table *pricing.Table) (row, error) {
-	report, err := estimate.Run(estimate.Options{Root: root, Provider: "anthropic", Prices: table, Rules: rules.DefaultConfig()})
+	report, err := estimate.Run(estimate.Options{Root: root, Provider: "anthropic", Prices: table, Rules: rules.ConfigFromEnv()})
 	if err != nil {
 		return row{}, err
 	}
@@ -179,7 +179,7 @@ func measure(root string, paths []string, table *pricing.Table, runs int) (perf,
 		var before, after runtime.MemStats
 		runtime.ReadMemStats(&before)
 		start := time.Now()
-		report, err := estimate.Run(estimate.Options{Root: root, Provider: "anthropic", Prices: table, Rules: rules.DefaultConfig()})
+		report, err := estimate.Run(estimate.Options{Root: root, Provider: "anthropic", Prices: table, Rules: rules.ConfigFromEnv()})
 		if err != nil {
 			return p, err
 		}
@@ -200,6 +200,10 @@ var ruleLabels = []struct{ name, label string }{
 	{rules.OldTurns, "Old-turn summary"}, {rules.LargeOutputs, "Large-output trim"},
 	{rules.NoiseStrip, "Terminal noise"}, {rules.JSONMinify, "JSON minify"},
 	{rules.StaleReads, "Stale reads"}, {rules.RepeatedSearches, "Repeated searches"},
+	{rules.DuplicateResult, "Exact duplicates"},
+	{rules.JSONTable, "JSON tables"},
+	{rules.GrepPaths, "Grep paths"},
+	{rules.ReadOverlap, "Overlapping reads"},
 }
 
 func render(w io.Writer, res result, pricesAsOf string) error {

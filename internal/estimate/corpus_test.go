@@ -44,6 +44,9 @@ func TestBenchmarkCorpusInvariants(t *testing.T) {
 	if got := byName["marathon"].Summary.SavingsPercent; got < 30 {
 		t.Fatalf("long sessions should save substantially, saved %.1f%%", got)
 	}
+	if dup := byName["feature"].Rules[rules.DuplicateResult]; dup.Firings == 0 || dup.NetSavings <= 0 {
+		t.Fatalf("feature workload should save on exact duplicates: %+v", dup)
+	}
 	if byName["marathon"].Summary.Prunes == 0 || byName["api-research"].Rules[rules.JSONMinify].Firings == 0 || byName["debugging"].Rules[rules.NoiseStrip].Firings == 0 {
 		t.Fatal("benchmark workloads no longer exercise their rules")
 	}

@@ -20,11 +20,24 @@ TokenDefrag shortens noisy tool output, keeps diagnostics, and can summarize old
 
 ---
 
-<div align="center">
-<img src="docs/assets/demo.gif" alt="Claude Code and OpenCode live sessions followed by TokenDefrag stats for condensed tool output" width="760">
-<br>
-<sub>Watch live mode shorten noisy build output and report the rewrites in <code>tokendefrag stats</code>. This demo uses a <a href="docs/eval.md#offline-results">scripted Claude Code eval</a> and an OpenCode session against a local mock model.</sub>
-</div>
+## Structured tool output (opt-in)
+
+![Three synthetic examples: 240 JSON records shrink from 5,014 to 1,698 estimated tokens, 120 grep matches from 1,803 to 846, and a second overlapping read from 1,113 to 606.](docs/assets/structured.gif)
+
+Try the experimental rules separately or together from a build of this checkout:
+
+```sh
+TOKENDEFRAG_STRUCTURED=grep,overlap tokendefrag estimate --since 7d
+TOKENDEFRAG_STRUCTURED=1 tokendefrag claude --live
+```
+
+`grep` lists repeated paths once. `overlap` references verified lines from a recent read.
+`json` packs matching objects into columns and rows. `1` enables all three. Leave the
+variable unset for the defaults. For OpenCode or Pi, set it before starting the host process.
+
+The animation shows estimated tokens for individual test results, including recovery notes.
+Keeping every JSON record can cost more than trimming away the middle. See the
+[quality checks and workload comparison](docs/eval.md#structured-output-checks).
 
 ## Quick start
 
@@ -165,8 +178,8 @@ A hosted Claude Code long-session pair has not yet sent a condensed request, so 
 
 ### Synthetic benchmark and mock eval: controlled, reproducible
 
-On the [offline synthetic benchmark](docs/benchmarks.md), the estimate is **42.8% lower API-equivalent
-cost** overall, from 0.9% on quick fixes to 62.3% on API-heavy workloads. In the Claude Code
+On the [offline synthetic benchmark](docs/benchmarks.md), the estimate is **46.5% lower API-equivalent
+cost** overall, from 4.1% on quick fixes to 64.7% on API-heavy workloads. In the Claude Code
 [paired mock eval](docs/eval.md#offline-results), live mode rewrote 120 requests and sent
 **37.3% fewer prompt tokens** with every task still passing. These use generated workloads that are
 rich in long sessions and noisy output, plus simulated prices. They check the mechanism and compare
@@ -196,12 +209,12 @@ the same numbers with `task bench`.
 
 | Workload | What it simulates | Saving |
 |---|---|---:|
-| `quick-fix` | A few reads, one edit, one test run | 0.9% |
-| `feature` | Read, edit, re-read, test, repeat | 2.7% |
-| `debugging` | Long, noisy build and test logs | 26.2% |
-| `api-research` | MCP and API tools returning pretty-printed JSON | 62.3% |
-| `marathon` | An all-day refactor far past 200k tokens | 49.5% |
-| **All** | | **42.8%** |
+| `quick-fix` | A few reads, one edit, one test run | 4.1% |
+| `feature` | Read, edit, re-read, test, repeat | 13.5% |
+| `debugging` | Long, noisy build and test logs | 31.5% |
+| `api-research` | MCP and API tools returning pretty-printed JSON | 64.7% |
+| `marathon` | An all-day refactor far past 200k tokens | 51.7% |
+| **All** | | **46.5%** |
 
 The synthetic corpus is deliberately rich in long sessions and noisy output, so it likely saves
 more than a typical month of real work; it exists to catch regressions and compare designs. Your own history is the test
@@ -210,6 +223,12 @@ that matters.
 Full tables, per-rule breakdowns, and reproduction steps: **[docs/benchmarks.md](docs/benchmarks.md)**.
 
 ### Paired eval: with and without, same tasks
+
+<div align="center">
+<img src="docs/assets/demo.gif" alt="Claude Code and OpenCode live sessions followed by TokenDefrag stats for condensed tool output" width="760">
+<br>
+<sub>Watch live mode shorten noisy build output and report the rewrites in <code>tokendefrag stats</code>. This demo uses a <a href="docs/eval.md#offline-results">scripted Claude Code eval</a> and an OpenCode session against a local mock model.</sub>
+</div>
 
 The paired eval runs the same tasks with and without request rewriting and compares token usage,
 cost at list prices, and task pass rates. Run these commands from a checkout of this repository
@@ -262,7 +281,12 @@ The rules:
 | **Large-output trim** | Keeps the head, the tail, and every error line of output over ~4k tokens. | Fresh output, before the model reads it |
 | **JSON minify** | Removes whitespace from pretty-printed JSON. Key order, escapes, and numbers stay byte for byte. | Fresh output |
 | **Terminal noise** | Strips ANSI codes, keeps the final frame of progress bars, collapses repeated lines with a count. | Fresh output |
-| **Stale reads, repeated searches** | Superseded file reads and identical searches become one-line pointers to the newer result. | At a prompt, only if the history edit pays for itself |
+| **Exact duplicates** | A repeated Read, NotebookRead, Grep or Glob with identical arguments and text points to the earlier full result. | Fresh output, within ten assistant turns |
+| **Stale reads, repeated searches** | An older read or search points to a newer successful result with identical text. | At a prompt, only if the history edit pays for itself |
+
+Tool-output rules skip skill instructions, reads of `AGENTS.md`, `CLAUDE.md` and `SKILL.md`,
+and direct reads of TokenDefrag recovery files. If the full result disappears from context,
+TokenDefrag sends the duplicate in full again.
 
 Three ideas make it safe and cheap:
 

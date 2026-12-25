@@ -29,6 +29,10 @@ const (
 	OldTurns         = "old_turn_summary"
 	StaleReads       = "stale_reads"
 	RepeatedSearches = "repeated_searches"
+	DuplicateResult  = "duplicate_result"
+	JSONTable        = "json_table"
+	GrepPaths        = "grep_paths"
+	ReadOverlap      = "read_overlap"
 	LargeOutputs     = "large_output_trim"
 	JSONMinify       = "json_minify"
 	NoiseStrip       = "noise_strip"
@@ -36,7 +40,7 @@ const (
 
 // Names lists every rule in report order.
 func Names() []string {
-	return []string{OldTurns, StaleReads, RepeatedSearches, LargeOutputs, JSONMinify, NoiseStrip}
+	return []string{OldTurns, StaleReads, RepeatedSearches, DuplicateResult, JSONTable, GrepPaths, ReadOverlap, LargeOutputs, JSONMinify, NoiseStrip}
 }
 
 // Config controls simulation. Token counts are approximations except the trigger,
@@ -56,6 +60,7 @@ type Config struct {
 	MinDropTokens     int64   `json:"min_drop_tokens"`
 	PruneSafetyFactor float64 `json:"prune_safety_factor"`
 	LosslessMinTokens int64   `json:"lossless_min_tokens"`
+	Structured        string  `json:"structured,omitempty"`
 	// RecoveryDir is the directory named in stubs and summaries as the place
 	// where condensed originals are kept. Live mode writes them there.
 	RecoveryDir string `json:"-"`
@@ -92,6 +97,8 @@ type rewrite struct {
 	Hash, Text, Rule string
 	OriginalTokens   int64
 	RecoveryPath     string `json:",omitempty"`
+	AnchorID         string `json:",omitempty"`
+	CallHash         string `json:",omitempty"`
 	// quick is a fast in-process fingerprint of the original (maphash plus
 	// length), so replays need not rehash it with SHA-256 or keep its text.
 	quick uint64
@@ -258,11 +265,12 @@ func ApplyRequest(session *Session, request Request, cfg Config) Plan {
 			}
 		}
 	}
+	boundary := 0
 	if storedPruneMatches && !alreadyPruned {
 		session.observeRecall(request.Messages)
+		boundary = session.Prunes[len(session.Prunes)-1].Boundary
 	}
-	plan.applyStoredRewrites(session)
-	replayMessages := shareMessages(plan.Messages)
+	plan.applyStoredRewrites(session, boundary, cfg)
 	if storedPruneMatches && !alreadyPruned {
 		stored := session.Prunes[len(session.Prunes)-1]
 		plan.Changes = visibleRewrites(plan.Changes, request.Messages, stored.Boundary)
@@ -296,12 +304,15 @@ func ApplyRequest(session *Session, request Request, cfg Config) Plan {
 			originalPlan := Plan{Messages: shareMessages(request.Messages), Skipped: plan.Skipped}
 			if originalPlan.newPrune(session, request, cfg, cold, unpruned, storedPruneMatches) {
 				latest := session.Prunes[len(session.Prunes)-1]
-				plan.Changes = visibleRewrites(plan.Changes, request.Messages, latest.Boundary)
-				plan.keepVisibleRecovery(request.Messages[latest.Boundary:])
+				// Recheck references against the new suffix: a retained duplicate
+				// may have lost its original to this summary.
+				plan.Messages = shareMessages(request.Messages)
+				plan.Applied, plan.Changes, plan.Recovery = nil, nil, nil
+				plan.applyStoredRewrites(session, latest.Boundary, cfg)
 				plan.ReplaySaved = plan.TotalSaved()
 				plan.Changes = append(plan.Changes, originalPlan.Changes...)
 				plan.Recovery = append(plan.Recovery, originalPlan.Recovery...)
-				plan.Messages = appendPrune(replayMessages, latest.Boundary, latest.Summary, request.StripThinking, len(request.Messages))
+				plan.Messages = appendPrune(plan.Messages, latest.Boundary, latest.Summary, request.StripThinking, len(request.Messages))
 				// Plugins may resume with rewritten content; fingerprint the sent suffix
 				// (including any stripped thinking) rather than the original suffix.
 				summaryIndex := 1 + latest.CarriedSystems
@@ -350,10 +361,13 @@ func ApplyRequest(session *Session, request Request, cfg Config) Plan {
 	return plan
 }
 
-func (p *Plan) applyStoredRewrites(session *Session) {
-	var calls map[string]transcript.Block
-	var reads map[string][]readCall
-	for mi := range p.Messages {
+func (p *Plan) applyStoredRewrites(session *Session, start int, cfg Config) {
+	if len(session.Rewrites) == 0 {
+		return
+	}
+	calls := toolCalls(p.Messages[start:])
+	var results *resultIndex
+	for mi := start; mi < len(p.Messages); mi++ {
 		for bi := range p.Messages[mi].Content {
 			block := p.Messages[mi].Content[bi]
 			if kind(block) != "tool_result" {
@@ -369,16 +383,26 @@ func (p *Plan) applyStoredRewrites(session *Session) {
 				p.Skipped["rewrite_fingerprint_mismatch"]++
 				continue
 			}
-			if stored.Rule == StaleReads {
-				if calls == nil {
-					calls, reads = toolCalls(p.Messages), readCalls(p.Messages)
+			if protectedTool(calls[id]) || !cfg.canReplay(stored, calls[id], block) {
+				continue
+			}
+			if stored.Rule == StaleReads || stored.Rule == RepeatedSearches || stored.Rule == DuplicateResult || stored.Rule == ReadOverlap {
+				if results == nil {
+					results = indexResults(p.Messages[start:], calls, session)
 				}
-				if coveringRead(reads, calls[id], mi) < 0 {
+				if !results.validReplay(id, stored) {
 					p.Skipped["rewrite_fingerprint_mismatch"]++
 					continue
 				}
 			}
 			setContent(&p.Messages[mi].Content[bi], replacementContent(block, stored.Text))
+			if stored.Rule == GrepPaths && results != nil {
+				// References later in this replay can use this complete match list.
+				if evidence, ok := results.byID[id]; ok {
+					evidence.rewritten = false
+					results.byID[id] = evidence
+				}
+			}
 			p.Messages[mi].Edited = true
 			p.Applied = append(p.Applied, AppliedRewrite{ToolID: id, Text: stored.Text})
 			if stored.RecoveryPath != "" {
@@ -516,7 +540,34 @@ func (p *Plan) addFreshTrims(session *Session, cfg Config) {
 	if last < 0 || userPrompt(p.Messages[last]) {
 		return
 	}
-	for bi := range p.Messages[last].Content {
+	recent := recentMessages(p.Messages[:last+1])
+	calls := toolCalls(recent)
+	var results *resultIndex
+	for bi, block := range p.Messages[last].Content {
+		id := stringField(block, "tool_use_id")
+		if kind(block) != "tool_result" || protectedTool(calls[id]) {
+			continue
+		}
+		if _, done := session.Rewrites[id]; done {
+			continue
+		}
+		if duplicateTool(calls[id]) {
+			if results == nil {
+				results = indexResults(recent, calls, session)
+			}
+			if p.deduplicate(session, results, id, last, bi) {
+				continue
+			}
+			if cfg.enabled("overlap") && strings.EqualFold(stringField(calls[id], "name"), "read") {
+				if bounds, ok := readBounds(calls[id]); ok && !bounds.whole {
+					p.tryOverlap(session, last, bi, results, id, cfg)
+					continue
+				}
+			}
+		}
+		if cfg.Structured != "" && p.tryStructured(session, last, bi, calls[id], cfg) {
+			continue
+		}
 		p.considerTrim(session, last, bi, true, cfg)
 	}
 }
@@ -532,23 +583,15 @@ func lastConversationTurn(messages []transcript.Message) int {
 func (p *Plan) addHistoryBatch(session *Session, cfg Config, request Request) {
 	enforced := request.Enforced
 	calls := toolCalls(p.Messages)
-	reads := readCalls(p.Messages)
-	latestSearch := make(map[string]int)
-	for mi, message := range p.Messages {
-		for _, block := range message.Content {
-			if kind(block) != "tool_use" {
-				continue
-			}
-			name := stringField(block, "name")
-			if isSearch(name) {
-				latestSearch[name+canonical(block["input"])] = mi
-			}
-		}
+	results := indexResults(p.Messages, calls, session)
+	pinned := make(map[string]bool)
+	for _, r := range session.Rewrites {
+		pinned[r.AnchorID] = true
 	}
 	protected := protectedBoundary(p.Messages, cfg.ProtectedPrompts)
 	type candidate struct {
-		mi, bi                   int
-		text, rule, id, original string
+		mi, bi                           int
+		text, rule, id, original, anchor string
 	}
 	var candidates []candidate
 	var savings int64
@@ -558,30 +601,28 @@ func (p *Plan) addHistoryBatch(session *Session, cfg Config, request Request) {
 				continue
 			}
 			id := stringField(block, "tool_use_id")
-			if _, done := session.Rewrites[id]; done {
+			if _, done := session.Rewrites[id]; done || pinned[id] {
 				continue
 			}
 			original, ok := resultText(block)
 			if !ok || !textOnlyResult(block) || (enforced && hasThinking(p.Messages[mi+1:])) {
 				continue
 			}
-			call := calls[id]
-			name := stringField(call, "name")
-			path := toolPath(name, call)
-			var replacement, rule string
-			laterRead := coveringRead(reads, call, mi)
-			if isRead(name) && path != "" && laterRead >= 0 && tokens(original) >= 200 {
-				replacement = fmt.Sprintf("[TokenDefrag: superseded read of %s. A newer read of the same file is retained at message %d.]", path, laterRead+1)
+			rule := RepeatedSearches
+			if isRead(stringField(calls[id], "name")) {
 				rule = StaleReads
-			} else if isSearch(name) && latestSearch[name+canonical(call["input"])] > mi && tokens(original) >= 50 {
-				replacement = fmt.Sprintf("[TokenDefrag: repeated %s with identical arguments. The newest result is retained at message %d.]", name, latestSearch[name+canonical(call["input"])]+1)
-				rule = RepeatedSearches
 			}
-			if replacement == "" {
+			if tokens(original) < 50 || (rule == StaleReads && tokens(original) < 200) {
 				continue
 			}
+			anchor := results.findReference(id, rule)
+			if anchor == "" {
+				continue
+			}
+			replacement := referenceText(anchor)
 			if tokens(original)-tokens(replacement) > 0 {
-				candidates = append(candidates, candidate{mi, bi, replacement, rule, id, original})
+				pinned[anchor] = true
+				candidates = append(candidates, candidate{mi, bi, replacement, rule, id, original, anchor})
 				savings += tokens(original) - tokens(replacement)
 			}
 		}
@@ -597,16 +638,20 @@ func (p *Plan) addHistoryBatch(session *Session, cfg Config, request Request) {
 				continue
 			}
 			id := stringField(block, "tool_use_id")
-			if _, done := session.Rewrites[id]; done || selected[id] {
+			name := stringField(calls[id], "name")
+			if _, done := session.Rewrites[id]; done || selected[id] || pinned[id] || protectedTool(calls[id]) || isRead(name) || isSearch(name) {
 				continue
 			}
 			original, ok := resultText(block)
 			if !ok || !textOnlyResult(block) || tokens(original) <= int64(cfg.LargeOutputTokens) {
 				continue
 			}
+			if cfg.enabled("json") && jsonDocument(original) {
+				continue
+			}
 			replacement := trimOutput(original, cfg, id, trimDigest(original))
 			if tokens(replacement)*4 <= tokens(original)*3 {
-				candidates = append(candidates, candidate{mi, bi, replacement, LargeOutputs, id, original})
+				candidates = append(candidates, candidate{mi, bi, replacement, LargeOutputs, id, original, ""})
 				savings += tokens(original) - tokens(replacement)
 			}
 		}
@@ -626,6 +671,9 @@ func (p *Plan) addHistoryBatch(session *Session, cfg Config, request Request) {
 		}
 		parts := []part{{Rule: item.rule, Tokens: tokens(item.original) - tokens(item.text)}}
 		p.replaceParts(session, item.mi, item.bi, item.original, item.text, parts, false, recoveryPath)
+		if item.anchor != "" {
+			session.setAnchor(item.id, item.anchor)
+		}
 	}
 }
 
@@ -996,7 +1044,12 @@ func toolCalls(messages []transcript.Message) map[string]transcript.Block {
 	for _, message := range messages {
 		for _, block := range message.Content {
 			if kind(block) == "tool_use" {
-				out[stringField(block, "id")] = block
+				id := stringField(block, "id")
+				if _, seen := out[id]; seen {
+					out[id] = nil // ambiguous tool identity
+				} else {
+					out[id] = block
+				}
 			}
 		}
 	}
@@ -1077,12 +1130,6 @@ type readRange struct {
 	whole      bool
 }
 
-type readCall struct {
-	mi     int
-	name   string
-	bounds readRange
-}
-
 // readBounds only accepts complete, unambiguous ranges. An omitted offset
 // or limit on its own is deliberately not guessed to mean a particular end.
 func readBounds(block transcript.Block) (readRange, bool) {
@@ -1125,45 +1172,6 @@ func rangeInteger(value any) (int64, bool) {
 		}
 	}
 	return 0, false
-}
-
-func readCalls(messages []transcript.Message) map[string][]readCall {
-	reads := make(map[string][]readCall)
-	for mi, message := range messages {
-		for _, block := range message.Content {
-			name := stringField(block, "name")
-			if kind(block) != "tool_use" || !isRead(name) {
-				continue
-			}
-			path := toolPath(name, block)
-			if bounds, ok := readBounds(block); path != "" && ok {
-				reads[path] = append(reads[path], readCall{mi, name, bounds})
-			}
-		}
-	}
-	return reads
-}
-
-func coveringRead(reads map[string][]readCall, call transcript.Block, after int) int {
-	name := stringField(call, "name")
-	if !isRead(name) {
-		return -1
-	}
-	earlier, ok := readBounds(call)
-	if !ok {
-		return -1
-	}
-	list := reads[toolPath(name, call)]
-	for i := len(list) - 1; i >= 0; i-- {
-		later := list[i]
-		// A read without offset or limit is capped by the agent (Claude Code and
-		// OpenCode at 2,000 lines, Pi also by bytes), so it is not known to
-		// cover a bounded read; it only supersedes another unbounded read.
-		if later.mi > after && strings.EqualFold(later.name, name) && (later.bounds.whole == earlier.whole) && (later.bounds.whole || (later.bounds.start <= earlier.start && later.bounds.end >= earlier.end)) {
-			return later.mi
-		}
-	}
-	return -1
 }
 
 func replacementContent(block transcript.Block, text string) any {

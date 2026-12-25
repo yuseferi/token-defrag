@@ -86,8 +86,11 @@ owner-only permissions:
 |---|---|
 | `mode` | `shadow`, `live`, or `off` |
 | `stats/ledger.jsonl` | One line per measured request: time, agent, pseudonymous session, model ID, message count, token usage when visible, would-be usage and cost, approximate tokens per rule, summary-recall counts, planning time, and error codes. When local validation rejects a rewrite, the `validation` field records structural reason codes for the original and proposed requests (`ok` means the original passed). Never content, paths, or credentials. |
-| `condensed/`, `history/` | Live mode only: the original text of every tool result or turn it replaced, so the condensed request can point at it. This is **content**. |
+| `condensed/`, `history/` | Live mode only: original text for recovery pointers, including opt-in JSON tables, grouped grep results, overlapping reads and summarized turns. Exact duplicate references reuse a complete result in context without saving another copy. This is **content**. |
 | `state/` | Live mode only: one file per conversation with the rewritten text and summaries, so a restart sends the same bytes and the provider's prompt cache stays valid. This is **content**. |
+
+`TOKENDEFRAG_STRUCTURED` selects local formatting rules. It does not enable live mode.
+Frozen references in `state/` include tool-call IDs and fingerprints for replay validation.
 
 Shadow mode changes nothing, so it writes neither directory. Live mode
 (`tokendefrag live on`) writes both, owner-only, and deletes files not touched

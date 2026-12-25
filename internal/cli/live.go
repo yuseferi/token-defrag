@@ -64,7 +64,7 @@ func runClaude(args []string, stderr io.Writer) int {
 		if shadow.Retain(shadow.Home(), retentionDays*24*time.Hour) > 0 {
 			fmt.Fprintf(stderr, "tokendefrag: removed saved state older than %d days.\n", retentionDays)
 		}
-		engine = shadow.NewLive(table, rules.DefaultConfig())
+		engine = shadow.NewLive(table, rules.ConfigFromEnv())
 		server, err = proxy.Start(proxy.Options{Upstream: upstream, Engine: engine, Mode: sessionMode(override)})
 		if err != nil {
 			fmt.Fprintln(stderr, "tokendefrag: could not start the local proxy; starting Claude Code unchanged.")

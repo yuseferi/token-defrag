@@ -15,15 +15,15 @@ and agent behaviour held unchanged; they are not measured bills.
 
 | Workload | What it simulates | Sessions | API calls | Cost before | Cost after | Saving |
 |---|---|---:|---:|---:|---:|---:|
-| `ci-triage` | Investigate noisy CI failures with few edits | 3 | 144 | $3.87 | $2.69 | **30.6%** |
-| `monorepo-refactor` | Cross-package refactor with many files and rereads | 3 | 286 | $8.08 | $8.05 | **0.4%** |
-| `code-review` | Short read-and-search review with little editing | 5 | 59 | $0.85 | $0.85 | **0.0%** |
-| `mcp-research` | Research using MCP issue searches and source reads | 3 | 128 | $9.34 | $3.73 | **60.0%** |
-| `long-feature` | Multi-prompt feature development with tests | 2 | 281 | $14.92 | $14.21 | **4.8%** |
-| **All** | | 16 | 898 | $37.07 | $29.54 | **20.3%** |
+| `ci-triage` | Investigate noisy CI failures with few edits | 3 | 144 | $3.87 | $2.67 | **31.1%** |
+| `monorepo-refactor` | Cross-package refactor with many files and rereads | 3 | 286 | $8.08 | $7.59 | **6.2%** |
+| `code-review` | Short read-and-search review with little editing | 5 | 59 | $0.85 | $0.83 | **2.9%** |
+| `mcp-research` | Research using MCP issue searches and source reads | 3 | 128 | $9.34 | $3.65 | **60.9%** |
+| `long-feature` | Multi-prompt feature development with tests | 2 | 281 | $14.92 | $12.47 | **16.4%** |
+| **All** | | 16 | 898 | $37.07 | $27.21 | **26.6%** |
 
 The saving column is the conservative scenario (accounts that enforce the thinking-prefix check).
-With history edits allowed, the whole corpus saves 23.5%.
+With history edits allowed, the whole corpus saves 27.2%.
 
 These additional scenarios are separate from the standard benchmark, not a representative sample
 of real sessions. Savings vary with session length, tool output and cache rebuild costs.
@@ -33,11 +33,15 @@ of real sessions. Savings vary with session length, tool output and cache rebuil
 | Rule | `ci-triage` | `monorepo-refactor` | `code-review` | `mcp-research` | `long-feature` | All |
 |---|---:|---:|---:|---:|---:|---:|
 | Old-turn summary | $0.00 | $0.00 | $0.00 | $0.00 | $0.00 | $0.00 |
-| Large-output trim | $0.38 | $0.03 | $0.00 | $5.26 | $0.71 | $6.38 |
-| Terminal noise | $0.81 | $0.00 | $0.00 | $0.00 | $0.00 | $0.81 |
+| Large-output trim | $0.38 | $0.01 | $0.00 | $5.30 | $0.73 | $6.41 |
+| Terminal noise | $0.80 | $0.00 | $0.00 | $0.00 | $0.00 | $0.80 |
 | JSON minify | $0.00 | $0.00 | $0.00 | $0.35 | $0.00 | $0.35 |
 | Stale reads | $0.00 | $0.00 | $0.00 | $0.00 | $0.00 | $0.00 |
 | Repeated searches | $0.00 | $0.00 | $0.00 | $0.00 | $0.00 | $0.00 |
+| Exact duplicates | $0.03 | $0.49 | $0.02 | $0.04 | $1.72 | $2.30 |
+| JSON tables | $0.00 | $0.00 | $0.00 | $0.00 | $0.00 | $0.00 |
+| Grep paths | $0.00 | $0.00 | $0.00 | $0.00 | $0.00 | $0.00 |
+| Overlapping reads | $0.00 | $0.00 | $0.00 | $0.00 | $0.00 | $0.00 |
 
 Net saving per rule includes frozen replays on later calls and every one-time cache rebuild,
 so each column adds up to its workload's total saving.
@@ -46,11 +50,11 @@ so each column adds up to its workload's total saving.
 
 | Corpus | API calls | Median run | Throughput | Allocated per run |
 |---|---:|---:|---:|---:|
-| 16 files, 8.7 MB | 898 | 331 ms | 2,710 calls/s | 238 MB |
+| 16 files, 8.7 MB | 898 | 535 ms | 1,678 calls/s | 261 MB |
 
 Measured in-process on darwin/arm64 with go1.27.4. Each run parses every transcript once and replays both
 account scenarios.
-One full CLI run, including startup, took 0.70 s.
+One full CLI run, including startup, took 1.66 s.
 
 ## Reproduce
 

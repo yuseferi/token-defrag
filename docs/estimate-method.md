@@ -128,8 +128,9 @@ price. Their calls are counted and excluded from all dollar totals.
    replace an older safe span with a bounded extractive summary. The first prompt
    and recent prompts/work are preserved. A prune never begins during an open
    tool loop.
-2. **Stale reads and repeated searches.** Superseded reads and identical repeated
-   search inputs become short pointers to the retained newer result.
+2. **Stale reads and repeated searches.** Older reads with a covering newer read
+   or Grep/Glob searches with identical arguments can point to the newer result.
+   Both results must be successful, with identical text and no media.
 3. **Large outputs.** Output over 4,000 approximate tokens keeps its head, tail,
    and detected diagnostics with context, including file locations and stack
    frames. Fresh unseen output reduces a cache write;
@@ -144,12 +145,42 @@ price. Their calls are counted and excluded from all dollar totals.
    three or more identical lines become one line plus a
    `[TokenDefrag: previous line repeated N more times]` marker. In live mode,
    the rewrite includes a path to the original even when only this rule fires.
+6. **Exact duplicates.** Before rules 3–5, a fresh Read, NotebookRead, Grep or Glob
+   result of 200–4,000 estimated tokens can reference a full result from the previous
+   ten assistant turns. Tool name, canonical arguments and successful text must match.
+   The pointer must save at least 50 tokens. The engine checks the target on every
+   replay, including after a summary or restart. It never chains references.
+
+Tool-output rules skip the skill tool, recognized instruction files (`AGENTS.md`,
+`CLAUDE.md`, `SKILL.md`) and reads of saved `condensed` and `history` files.
+Old-turn summaries have their own retention policy.
 
 Rules 4 and 5 run before rule 3 and only on output the model has not seen yet,
 so they never invalidate a cached prefix. They need at least 50 approximate
 tokens of gain (`lossless_min_tokens`) and skip results that contain images. When
 both a lossless rule and a trim shape one result, each is credited with the
 tokens it removed.
+
+### Opt-in structured formats
+
+`TOKENDEFRAG_STRUCTURED` accepts `1` or a comma-separated selection of `json`, `grep`
+and `overlap`. They run on fresh text after exact deduplication. Each new format must
+save at least 50 estimated tokens including its local recovery pointer. A frozen edit
+requires the same tool and input, original text, and enabled format on replay.
+
+- `json`: an array of objects, optionally inside an object with one array field, becomes
+  `{"columns":[...],"rows":[...]}`. Column names and order must agree across all rows.
+  Expansion must exactly reproduce the compact array, including raw number and string
+  spellings. The comparison for savings uses compact JSON. Valid but unsupported documents
+  stay whole or receive only whitespace minification. Table encoding skips file reads,
+  documents over 1 MiB and arrays over 10,000 rows.
+- `grep`: for `path:line:match` output, define each path once as `@1=path` and emit
+  `@1:line:match` in input order. Expansion must reproduce the exact result. Mixed formats,
+  ANSI control sequences and context lines are left alone.
+- `overlap`: both reads must specify offset and limit, match in all other arguments,
+  and include complete, consecutive line numbers. The rule checks up to 2,000 lines per
+  result within ten assistant turns. It substitutes a range pointer only if the earlier
+  full text reconstructs the new result byte for byte. Replay repeats the range check.
 
 ### History-edit gate
 
