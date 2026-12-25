@@ -152,6 +152,36 @@ func hookMessages(turns int) []map[string]any {
 	return messages
 }
 
+func TestLiveHookExactDuplicate(t *testing.T) {
+	for _, op := range []string{"live_context", "pi_live_context"} {
+		t.Run(op, func(t *testing.T) {
+			t.Setenv("TOKENDEFRAG_HOME", t.TempDir())
+			t.Setenv("TOKENDEFRAG_PI_MODE", ModeLive)
+			if err := WriteMode(ModeLive); err != nil {
+				t.Fatal(err)
+			}
+			engine := NewLive(testPrices(t), rules.DefaultConfig())
+			pair := func(id string) string {
+				return fmt.Sprintf(`{"role":"assistant","content":[{"type":"tool-call","id":%[1]q,"name":"read","input":{"filePath":"fixture.go"}}]},`+
+					`{"role":"tool","content":[{"type":"tool-result","id":%[1]q,"name":"read","result":{"type":"text","value":%[2]q}}]}`, id, strings.Repeat("unchanged source text ", 100))
+			}
+			request := fmt.Sprintf(`{"id":1,"op":%q,"session":"demo","model":{"providerID":"anthropic","id":"claude-test"},"messages":[`+
+				`{"role":"user","content":[{"type":"text","text":"read twice"}]},%s,%s]}`, op, pair("first"), pair("second"))
+			var out bytes.Buffer
+			if err := engine.ServeStdio(strings.NewReader(request+"\n"+`{"id":1,"op":"applied","applied":true}`+"\n"), &out); err != nil {
+				t.Fatal(err)
+			}
+			var reply stdioResponse
+			if err := json.NewDecoder(&out).Decode(&reply); err != nil {
+				t.Fatal(err)
+			}
+			if !reply.OK || len(reply.Edits) != 1 || reply.Edits[0].ToolID != "second" || !strings.Contains(reply.Edits[0].Text, "first") {
+				t.Fatalf("unexpected edits: %+v", reply)
+			}
+		})
+	}
+}
+
 func TestStdioPlansOpenCodeRequestsAndPrunesLongOnes(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("TOKENDEFRAG_HOME", home)

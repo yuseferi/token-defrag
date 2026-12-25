@@ -71,10 +71,43 @@ correct solution passes:
 | `quick-fix` | A one-line Go bug. Short sessions should be left alone. | `go test ./...` |
 | `noisy-build` | A build log of thousands of lines with ANSI colour, progress redraws, and repeated warnings around one real error. | `./build.sh` succeeds |
 | `json-report` | An API tool printing 400 issues as pretty JSON; the agent filters them. | exact answer file |
+| `middle-record` | A 240-record report with one pending item in the middle. | exact routing code and newline |
 | `long-session` | Ten prompts reading 108 files, far past 200k tokens, then a question about the first files. | `SUMMARY.md` names at least 100 of 108 modules and owners |
 
 `long-session` is the one that tests old-turn summaries for quality: its last
 prompt needs details from turns that were condensed long before.
+
+## Structured output checks
+
+From a checkout, run `task quality` to test the planner without credentials. It checks
+that each candidate actually saved tokens, kept a recoverable original, passed request
+validation and replayed after restart. The tests also check individual records, match order,
+overlapping line ranges and cases where the planner must leave the result intact.
+
+```sh
+task build
+TOKENDEFRAG_STRUCTURED=1 bin/tokendefrag eval run --mock --task middle-record,json-report --attempts 1
+```
+
+The mock scripts its answers. For a model evaluation, use the local or budgeted setup above
+with `--task middle-record` and `TOKENDEFRAG_STRUCTURED=json`. Check the treatment ledger for
+`json_table` and the agent log for extra reads or filters. A pass without that rule firing
+doesn't test table comprehension. The historical results below predate `middle-record`.
+
+### Synthetic cost comparison
+
+| `TOKENDEFRAG_STRUCTURED` | Standard savings | Extended savings |
+|---|---:|---:|
+| Unset | 46.5% | 26.6% |
+| `grep,overlap` | 46.6% | 26.6% |
+| `1` (all three) | 42.5% | 20.9% |
+
+These are offline API-equivalent cost estimates for the seed-42 corpora. Neither corpus
+contains explicit overlapping read ranges, so the second row measures grep grouping alone.
+The all-rules run kept complete JSON tables where the default large-output trim could omit
+records. The reduction in estimated savings reflects that extra context. To compare a setting
+without changing the published reports, run `TOKENDEFRAG_STRUCTURED=1 go run ./bench` or
+`TOKENDEFRAG_STRUCTURED=1 go run ./bench -corpus extended -out extended-preview.md -json /dev/null`.
 
 ## Offline results
 

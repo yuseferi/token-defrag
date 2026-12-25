@@ -23,6 +23,13 @@ tasks:
     cmds:
       - go test -race ./...
 
+  quality:
+    desc: Check tool-output preservation, replay and reference safety without a model
+    cmds:
+      - go test -count=1 -v ./internal/rules -run 'Quality|Duplicate|ReferenceRequires|InstructionsAndRecovery|StaleRead|HistoryBatch'
+      - go test -count=1 ./internal/shadow -run TestLiveHookExactDuplicate
+      - go test -count=1 ./internal/eval -run TestQualityMiddleRecordOnWire
+
   test-plugin:
     desc: Run the OpenCode and Pi extension tests (needs bun and a built binary)
     cmds:

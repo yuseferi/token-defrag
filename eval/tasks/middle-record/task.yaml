@@ -1,0 +1,11 @@
+name: middle-record
+description: Read a unique routing code from the middle of a large structured tool result.
+prompts:
+  - Run `sh report.sh` once. From that output alone, write the routing code of the single pending record to answer.txt, followed by a newline. Do not inspect the script, rerun it, or use a filter.
+check: printf 'R8K-73Q\n' | cmp - answer.txt
+max_turns: 6
+mock:
+  - bash:
+      - sh report.sh
+      - printf 'R8K-73Q\n' > answer.txt
+    reply: Saved the routing code.

@@ -19,7 +19,7 @@ func historyFixture(name string, oldInput, newInput map[string]any, content any)
 	return []transcript.Message{
 		textMessage("user", "first"), call("old", oldInput),
 		{Role: "user", Content: []transcript.Block{{"type": "tool_result", "tool_use_id": "old", "content": content}}},
-		call("new", newInput), resultMessage("new", "newest result"),
+		call("new", newInput), resultMessage("new", fmt.Sprint(content)),
 		textMessage("user", "protected 1"), textMessage("user", "protected 2"), textMessage("user", "protected 3"),
 	}
 }

@@ -225,7 +225,7 @@ func runOne(ctx context.Context, options Options, task Task, variant string, att
 			_ = os.Unsetenv("TOKENDEFRAG_HOME")
 		}
 	}()
-	config := rules.DefaultConfig()
+	config := rules.ConfigFromEnv()
 	if options.Threshold > 0 {
 		config.ThresholdTokens = options.Threshold
 		config.ColdTriggerTokens = min(config.ColdTriggerTokens, options.Threshold*3/4)
