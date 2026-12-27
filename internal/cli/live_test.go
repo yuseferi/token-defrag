@@ -2,6 +2,8 @@ package cli
 
 import (
 	"bytes"
+	"github.com/yuseferi/token-defrag/internal/integrations"
+	opencodeplugin "github.com/yuseferi/token-defrag/plugins/opencode"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -92,7 +94,7 @@ func TestStableBinaryPrefersTheLinkOnPath(t *testing.T) {
 	resolved, _ := filepath.EvalSymlinks(versioned)
 
 	t.Setenv("PATH", bin)
-	if got := stableBinary(versioned); got != link {
+	if got := integrations.StableBinary(versioned); got != link {
 		t.Fatalf("the upgrade-stable link must win: %s", got)
 	}
 	// Another tokendefrag on PATH is not this binary.
@@ -104,12 +106,13 @@ func TestStableBinaryPrefersTheLinkOnPath(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Setenv("PATH", other)
-	if got := stableBinary(versioned); got != resolved {
+	if got := integrations.StableBinary(versioned); got != resolved {
 		t.Fatalf("a different binary on PATH must be ignored: %s", got)
 	}
 }
 
 func TestOpenCodeRefreshOnlyRewritesAnInstalledPlugin(t *testing.T) {
+	t.Setenv("TOKENDEFRAG_HOME", t.TempDir())
 	config := t.TempDir()
 	t.Setenv("XDG_CONFIG_HOME", config)
 	plugin := filepath.Join(config, "opencode", "plugins", "tokendefrag", "index.ts")
@@ -123,19 +126,20 @@ func TestOpenCodeRefreshOnlyRewritesAnInstalledPlugin(t *testing.T) {
 	if err := os.MkdirAll(filepath.Dir(plugin), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(plugin, []byte(`const defaultBinary = "/old/Caskroom/tokendefrag/0.1.0/tokendefrag"`), 0o644); err != nil {
+	if err := os.WriteFile(plugin, []byte(strings.Replace(opencodeplugin.Source, `defaultBinary = "tokendefrag"`, `defaultBinary = "/old/Caskroom/tokendefrag/0.1.0/tokendefrag"`, 1)), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	if code := Main([]string{"opencode", "refresh"}, &stdout, &stderr); code != 0 {
 		t.Fatalf("refresh: %s", stderr.String())
 	}
 	data, err := os.ReadFile(plugin)
-	if err != nil || strings.Contains(string(data), "/old/") || !strings.Contains(string(data), `id: "tokendefrag"`) || !strings.Contains(stdout.String(), "Restart OpenCode") {
+	if err != nil || strings.Contains(string(data), "/old/") || !strings.Contains(string(data), `id: "tokendefrag"`) || !strings.Contains(stdout.String(), "Refreshed the TokenDefrag") {
 		t.Fatalf("refresh must rewrite the installed plugin: %v\n%s", err, stdout.String())
 	}
 }
 
 func TestOpenCodeInstallWritesPluginWithBinaryPath(t *testing.T) {
+	t.Setenv("TOKENDEFRAG_HOME", t.TempDir())
 	config := t.TempDir()
 	t.Setenv("XDG_CONFIG_HOME", config)
 	var stdout, stderr bytes.Buffer

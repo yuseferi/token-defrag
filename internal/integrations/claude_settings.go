@@ -1,4 +1,4 @@
-package cli
+package integrations
 
 import (
 	"bytes"
@@ -36,7 +36,17 @@ func bashHook(binary string, live bool) map[string]any {
 	}}}
 }
 
-func manageClaudeHooks(args []string, out io.Writer) error {
+func Claude(args []string, out io.Writer) error {
+	if len(args) == 1 && args[0] == "doctor" {
+		return claudeSettings(args, out, &Hook{})
+	}
+	return locked(func() error { return claudeSettings(args, out, &Hook{}) })
+}
+
+func claudeSettings(args []string, out io.Writer, status *Hook) error {
+	if len(args) == 0 || (args[0] != "install-hooks" && args[0] != "uninstall-hooks" && args[0] != "doctor") {
+		return os.ErrInvalid
+	}
 	action := args[0]
 	live := action == "install-hooks" && len(args) == 2 && args[1] == "--live"
 	if len(args) != 1 && !live {
@@ -58,7 +68,7 @@ func manageClaudeHooks(args []string, out io.Writer) error {
 	if err != nil {
 		return err
 	}
-	binary = stableBinary(binary)
+	binary = StableBinary(binary)
 	if strings.ContainsAny(binary, "\r\n") {
 		return errors.New("unsupported binary path")
 	}
@@ -105,7 +115,10 @@ func manageClaudeHooks(args []string, out io.Writer) error {
 			hook, _ := entry.(map[string]any)
 			command, _ := hook["command"].(string)
 			if !strings.HasSuffix(command, hookMarker) {
-				if action == "install-hooks" && strings.Contains(command, "claude-hook") {
+				if strings.Contains(command, "claude-hook") {
+					status.Manual = true
+				}
+				if action == "install-hooks" && status.Manual {
 					return errors.New("existing manual claude-hook detected; remove it before installing")
 				}
 				continue
@@ -120,11 +133,14 @@ func manageClaudeHooks(args []string, out io.Writer) error {
 				mode = "live"
 			}
 			if action == "doctor" && command != hookCommand(binary, mode == "live") {
+				status.DifferentBinary = true
 				fmt.Fprintln(out, "Warning: configured executable differs from this build. Reinstall to update it.")
 			}
 		}
 	}
 	if action == "doctor" {
+		status.Mode = mode
+		status.Disabled = settings["disableAllHooks"] == true
 		fmt.Fprintf(out, "Settings: %s\nManaged Bash hook: %s\n", path, mode)
 		if settings["disableAllHooks"] == true || shadow.ReadMode() == shadow.ModeOff {
 			fmt.Fprintln(out, "Disabled by Claude settings or tokendefrag off.")
@@ -166,7 +182,7 @@ func manageClaudeHooks(args []string, out io.Writer) error {
 	}
 	data = append(data, '\n')
 	if !bytes.Equal(original, data) {
-		if err := replaceClaudeSettings(path, original, data); err != nil {
+		if err := replaceFile(path, original, data); err != nil {
 			return err
 		}
 	}
@@ -174,7 +190,7 @@ func manageClaudeHooks(args []string, out io.Writer) error {
 	return nil
 }
 
-func replaceClaudeSettings(path string, original, data []byte) error {
+func replaceFile(path string, original, data []byte) error {
 	dir := filepath.Dir(path)
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return err

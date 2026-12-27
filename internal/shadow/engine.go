@@ -56,10 +56,13 @@ func ReadMode() string {
 
 // WriteMode stores the mode for every running and future session.
 func WriteMode(mode string) error {
+	if mode != ModeLive && mode != ModeShadow && mode != ModeOff {
+		return os.ErrInvalid
+	}
 	if err := os.MkdirAll(Home(), 0o700); err != nil {
 		return err
 	}
-	return os.WriteFile(filepath.Join(Home(), "mode"), []byte(mode+"\n"), 0o600)
+	return writeFileAtomic(filepath.Join(Home(), "mode"), []byte(mode+"\n"))
 }
 
 // Record is one ledger line. It holds counts, costs, and pseudonyms only.

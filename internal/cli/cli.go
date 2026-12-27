@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"flag"
 	"fmt"
+	"github.com/yuseferi/token-defrag/internal/integrations"
 	"io"
 	"math"
 	"os"
@@ -121,7 +122,7 @@ func Main(args []string, stdout, stderr io.Writer) int {
 		return 0
 	case "claude":
 		if len(args) > 1 && (args[1] == "install-hooks" || args[1] == "uninstall-hooks" || args[1] == "doctor") {
-			if err := manageClaudeHooks(args[1:], stdout); err != nil {
+			if err := integrations.Claude(args[1:], stdout); err != nil {
 				fmt.Fprintln(stderr, "tokendefrag:", err)
 				return 1
 			}
@@ -143,7 +144,7 @@ func Main(args []string, stdout, stderr io.Writer) int {
 		if args[0] == "off" {
 			mode = shadow.ModeOff
 		}
-		if err := shadow.WriteMode(mode); err != nil {
+		if err := integrations.SetMode(mode); err != nil {
 			fmt.Fprintln(stderr, "tokendefrag:", err)
 			return 1
 		}
@@ -159,7 +160,7 @@ func Main(args []string, stdout, stderr io.Writer) int {
 		off := (args[0] == "live" && len(args) == 2 && args[1] == "off") || (args[0] == "shadow" && len(args) == 2 && args[1] == "on")
 		switch {
 		case on:
-			if err := shadow.WriteMode(shadow.ModeLive); err != nil {
+			if err := integrations.SetMode(shadow.ModeLive); err != nil {
 				fmt.Fprintln(stderr, "tokendefrag:", err)
 				return 1
 			}
@@ -169,7 +170,7 @@ func Main(args []string, stdout, stderr io.Writer) int {
 			fmt.Fprintln(stdout, "`tokendefrag live off` restores shadow mode except for explicit --live hooks; `tokendefrag off` bypasses everything.")
 			return 0
 		case off:
-			if err := shadow.WriteMode(shadow.ModeShadow); err != nil {
+			if err := integrations.SetMode(shadow.ModeShadow); err != nil {
 				fmt.Fprintln(stderr, "tokendefrag:", err)
 				return 1
 			}
@@ -194,7 +195,7 @@ func Main(args []string, stdout, stderr io.Writer) int {
 		}
 		return 0
 	case "opencode":
-		if err := runOpenCode(args[1:], stdout); err != nil {
+		if err := integrations.OpenCode(args[1:], stdout); err != nil {
 			fmt.Fprintln(stderr, "tokendefrag:", err)
 			return 1
 		}
@@ -347,7 +348,7 @@ func runDoctor(args []string, stdout io.Writer) error {
 		fmt.Fprintln(stdout, "Mode: shadow (requests are never rewritten; `tokendefrag live on` to condense them)")
 	}
 	fmt.Fprintln(stdout, "Network access during estimate: none")
-	if _, err := os.Stat(filepath.Join(OpenCodePluginDir(), "index.ts")); err == nil {
+	if _, err := os.Stat(filepath.Join(integrations.OpenCodePluginDir(), "index.ts")); err == nil {
 		fmt.Fprintln(stdout, "OpenCode plugin: installed")
 	} else {
 		fmt.Fprintln(stdout, "OpenCode plugin: not installed (tokendefrag opencode install)")
