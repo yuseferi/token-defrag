@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 	"sort"
 	"strings"
 	"time"
@@ -59,10 +60,11 @@ type LiveUsageComparison struct {
 
 // Stats is the `tokendefrag stats` report.
 type Stats struct {
-	Schema string                 `json:"schema"`
-	Since  string                 `json:"since,omitempty"`
-	Mode   string                 `json:"mode"`
-	Agents map[string]*AgentStats `json:"agents"`
+	Schema     string                 `json:"schema"`
+	Since      string                 `json:"since,omitempty"`
+	Mode       string                 `json:"mode"`
+	Agents     map[string]*AgentStats `json:"agents"`
+	ClaudeHook *HookStats             `json:"claude_hook,omitempty"`
 
 	// openCodeLive holds OpenCode rewrites awaiting the usage join.
 	openCodeLive []Record
@@ -70,7 +72,24 @@ type Stats struct {
 
 // ReadStats aggregates the ledger at path, keeping records at or after since.
 func ReadStats(path string, since time.Time) (Stats, error) {
+	return readStats(path, since, nil)
+}
+
+func readStats(path string, since time.Time, series *timeSeries) (Stats, error) {
 	stats := Stats{Schema: "tokendefrag.stats.v1", Mode: ReadMode(), Agents: map[string]*AgentStats{}}
+	if filepath.Base(path) == "ledger.jsonl" {
+		if err := readHooks(filepath.Dir(path), since, func(event HookEvent) {
+			if stats.ClaudeHook == nil {
+				stats.ClaudeHook = &HookStats{}
+			}
+			stats.ClaudeHook.add(event)
+			if series != nil {
+				series.bucket(event.Time).ClaudeHook.add(event)
+			}
+		}); err != nil {
+			return stats, err
+		}
+	}
 	file, err := os.Open(path)
 	if os.IsNotExist(err) {
 		return stats, nil
@@ -85,8 +104,11 @@ func ReadStats(path string, since time.Time) (Stats, error) {
 	latencies := map[string][]float64{}
 	for scanner.Scan() {
 		var record Record
-		if json.Unmarshal(scanner.Bytes(), &record) != nil || record.Time.Before(since) {
+		if json.Unmarshal(scanner.Bytes(), &record) != nil || record.Time.Before(since) || record.Agent == "" {
 			continue
+		}
+		if series != nil {
+			series.add(record)
 		}
 		agent := stats.Agents[record.Agent]
 		if agent == nil {
@@ -183,7 +205,17 @@ func WriteText(w io.Writer, stats Stats) error {
 	var b strings.Builder
 	p := func(format string, args ...any) { fmt.Fprintf(&b, format+"\n", args...) }
 	p("TokenDefrag · measurements · mode: %s", stats.Mode)
-	if len(stats.Agents) == 0 {
+	if h := stats.ClaudeHook; h != nil {
+		p("")
+		p("Claude native hook · Bash outputs (separate from requests and pricing)")
+		if h.Shadow.Outputs > 0 {
+			p("  Shadow: %d observed, %d could shrink · %d estimated tokens potentially removable", h.Shadow.Outputs, h.Shadow.Shorter, h.Shadow.Tokens)
+		}
+		if h.Live.Outputs > 0 {
+			p("  Live: %d observed, %d replacements returned · %d estimated tokens removed · %d failures", h.Live.Outputs, h.Live.Shorter, h.Live.Tokens, h.Live.Failed)
+		}
+	}
+	if len(stats.Agents) == 0 && stats.ClaudeHook == nil {
 		p("")
 		p("No shadow measurements yet. Start a session with `tokendefrag claude`, or install the")
 		p("OpenCode plugin with `tokendefrag opencode install`. Requests are forwarded unchanged.")

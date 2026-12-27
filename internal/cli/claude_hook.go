@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+	"time"
 
 	"github.com/yuseferi/token-defrag/internal/rules"
 	"github.com/yuseferi/token-defrag/internal/shadow"
@@ -62,24 +63,38 @@ func runClaudeHook(args []string, in io.Reader, out, diagnostics io.Writer) int 
 	}
 	var text string
 	if string(r["interrupted"]) != "false" || string(r["isImage"]) != "false" ||
-		!strings.HasPrefix(string(r["stderr"]), `"`) || json.Unmarshal(r["stdout"], &text) != nil ||
+		!strings.HasPrefix(string(r["stderr"]), `"`) || !strings.HasPrefix(string(r["stdout"]), `"`) || json.Unmarshal(r["stdout"], &text) != nil ||
 		strings.ContainsAny(text, "\x00\ufffd") || strings.Count(text, "\n") > 50000 {
 		return 0
 	}
+	start := time.Now()
+	before := rules.Tokens(text)
+	metric := shadow.HookEvent{Time: start.UTC(), Live: live, Before: before, After: before}
+	defer func() {
+		metric.Micros = time.Since(start).Microseconds()
+		shadow.RecordHook(home, metric)
+	}()
 	shorter, file := rules.TrimStandalone(text, event.ID, event.Input.Command, home)
 	if shorter == "" {
 		return 0
 	}
 	if !live {
-		fmt.Fprintf(diagnostics, "TokenDefrag shadow: Bash stdout %d -> %d estimated tokens\n", rules.Tokens(text), rules.Tokens(shorter))
+		metric.After = rules.Tokens(shorter)
+		fmt.Fprintf(diagnostics, "TokenDefrag shadow: Bash stdout %d -> %d estimated tokens\n", before, metric.After)
 		return 0
 	}
 	if shadow.StoreRecovery(home, file) != nil {
+		metric.Failed = true
 		return 0
 	}
 	r["stdout"], _ = json.Marshal(shorter)
-	_ = json.NewEncoder(out).Encode(map[string]any{"hookSpecificOutput": map[string]any{
+	err = json.NewEncoder(out).Encode(map[string]any{"hookSpecificOutput": map[string]any{
 		"hookEventName": event.Event, "updatedToolOutput": r,
 	}})
+	if err != nil {
+		metric.Failed = true
+	} else {
+		metric.After = rules.Tokens(shorter)
+	}
 	return 0
 }

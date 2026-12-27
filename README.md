@@ -47,8 +47,9 @@ or start a new **Claude Desktop → Code → Local** session. No alias or extra 
 Desktop Chat and Cowork aren't covered.
 
 Run `tokendefrag claude doctor` to inspect user settings and `/hooks` in Claude Code to
-check that the hook loaded. The hook handles Bash stdout only. Shadow estimates go to
-stderr, which Claude may hide, rather than `tokendefrag stats`.
+check that the hook loaded. The hook handles Bash stdout only. On this development branch,
+`tokendefrag stats` separates potential shadow reductions from live replacements. Released
+v0.12.0 reports hook estimates only on stderr, which Claude may hide.
 
 To return to shadow mode, run `tokendefrag claude install-hooks` without `--live`.
 To remove the hook, run `tokendefrag claude uninstall-hooks`. Start a new session after changes.

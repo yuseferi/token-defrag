@@ -93,6 +93,7 @@ owner-only permissions:
 | Path | Contents |
 |---|---|
 | `mode` | `shadow`, `live`, or `off` |
+| `stats/claude-hook.jsonl` | One line per supported Bash output: schema version, timestamp, live flag, estimated before/after tokens, processing duration and failure flag. No commands, paths, tool IDs, session IDs or output text. |
 | `stats/ledger.jsonl` | One line per measured request: time, agent, pseudonymous session, model ID, message count, token usage when visible, would-be usage and cost, approximate tokens per rule, summary-recall counts, planning time, and error codes. When local validation rejects a rewrite, the `validation` field records structural reason codes for the original and proposed requests (`ok` means the original passed). Never content, paths, or credentials. |
 | `condensed/`, `history/` | Live mode only: original text for recovery pointers, including opt-in JSON tables, grouped grep results, overlapping reads and summarized turns. Exact duplicate references reuse a complete result in context without saving another copy. This is **content**. |
 | `state/` | Live mode only: one file per conversation with the rewritten text and summaries, so a restart sends the same bytes and the provider's prompt cache stays valid. This is **content**. |
@@ -106,7 +107,8 @@ for 30 days when the Claude Code proxy or a plugin engine starts. `tokendefrag p
 removes them at once.
 
 The experimental `claude-hook` reads a Bash event locally and makes no network calls.
-Shadow writes no files. With `claude-hook --live`, it saves the full original stdout
+Shadow records numeric observations only. Live reductions count replacements returned by
+the hook, not provider-confirmed usage. With `claude-hook --live`, it saves the full original stdout
 of each trimmed result under `condensed/`. This can include secrets. The replacement
 includes the absolute recovery path, which Claude can send to the provider. The hook
 doesn't run the 30-day cleanup itself. Hook-only users should remove unneeded originals
