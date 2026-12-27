@@ -222,6 +222,9 @@ func WriteText(w io.Writer, stats Stats) error {
 	if h := stats.ClaudeHook; h != nil {
 		p("")
 		p("Claude native hook · Bash outputs (separate from requests and pricing)")
+		if n := h.Shadow.NativeFallbacks + h.Live.NativeFallbacks; n > 0 {
+			p("  Native plugin: %d Bash-only observations without full request access", n)
+		}
 		if h.Shadow.Outputs > 0 {
 			p("  Shadow: %d observed, %d could shrink · %d estimated tokens potentially removable", h.Shadow.Outputs, h.Shadow.Shorter, h.Shadow.Tokens)
 		}

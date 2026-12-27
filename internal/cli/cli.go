@@ -168,12 +168,15 @@ func Main(args []string, stdout, stderr io.Writer) int {
 		return runClaude(args[1:], stderr)
 	case "claude-hook":
 		return runClaudeHook(args[1:], os.Stdin, stdout, stderr)
-	case "claude-native-stdio":
+	case "claude-native-stdio", "claude-native-bash":
 		if os.Getenv("TOKENDEFRAG_CLAUDE_NATIVE") == "" {
 			hook := integrations.Inspect().Claude
 			if hook.Manual || hook.Mode != "absent" {
 				return 0
 			}
+		}
+		if args[0] == "claude-native-bash" {
+			return handleClaudeHook(args[1:], os.Stdin, stdout, stderr, true)
 		}
 		table, err := loadPrices("")
 		if err != nil {

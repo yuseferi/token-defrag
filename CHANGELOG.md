@@ -10,6 +10,11 @@ from Conventional Commit messages; each release's notes are on the
 
 ### Added
 
+- Offline rates for Claude Opus 5.6, Sonnet 5.6 and GPT-6.3 Astra, including
+  separate Bedrock Global, US and in-region pricing and Astra's long-context tier.
+- Experimental Claude plugin fallback for hosts that expose Bash results without
+  supported Messages requests. Stats count these separately from full requests.
+
 - Opt-in JSON tables, grep path grouping and overlapping read references via
   `TOKENDEFRAG_STRUCTURED`. `task quality` checks preservation and replay, and
   the paired eval includes a `middle-record` task.

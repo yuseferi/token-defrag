@@ -1,14 +1,55 @@
-# Anthropic first-party list prices, USD per million tokens.
+# Standard API list prices, USD per million tokens. See provider notes below.
 # Source: https://platform.claude.com/docs/en/about-claude/pricing
 # Do not update this table from a network request during an estimate.
 version: 1
 provider: anthropic
-as_of: "2026-11-26"
+as_of: "2026-12-28"
 currency: USD
 cache_write:
   five_minute_multiplier: 1.25
   one_hour_multiplier: 2.0
 models:
+  # Verified 2026-12-28: https://developers.openai.com/api/docs/models/gpt-6.3-astra
+  # 30-minute and 12-hour cache writes. The long tier applies to the whole request.
+  codex/gpt-6.3-astra: &astra63
+    input: 8
+    output: 40
+    cache_read: 0.4
+    cache_write: 10
+    cache_write_extended: 20
+    long_context:
+      over: 272000
+      input: 16
+      output: 60
+      cache_read: 0.8
+      cache_write: 20
+      cache_write_extended: 40
+  openai/gpt-6.3-astra: *astra63
+  # Verified 2026-12-28: https://docs.aws.amazon.com/bedrock/latest/userguide/model-card-openai-gpt-6-3-astra.html
+  # Bedrock Standard, commercial regions. Only 30-minute cache writes.
+  global.openai.gpt-6.3-astra:
+    input: 8
+    output: 40
+    cache_read: 0.4
+    cache_write: 10
+    long_context:
+      over: 272000
+      input: 16
+      output: 60
+      cache_read: 0.8
+      cache_write: 20
+  us.openai.gpt-6.3-astra: &astra63regional
+    input: 8.8
+    output: 44
+    cache_read: 0.44
+    cache_write: 11
+    long_context:
+      over: 272000
+      input: 17.6
+      output: 66
+      cache_read: 0.88
+      cache_write: 22
+  openai.gpt-6.3-astra: *astra63regional
   # OpenAI standard API prices, verified 2026-11-30:
   # https://developers.openai.com/api/docs/pricing/
   codex/gpt-6.2-astra:
@@ -205,6 +246,15 @@ models:
     output: 10
     cache_read: 0.125
     cache_write: 1.25
+  # Verified 2026-12-28: https://platform.claude.com/docs/en/about-claude/pricing
+  claude-opus-5-6:
+    input: 4
+    output: 20
+    cache_read: 0.20
+  claude-sonnet-5-6:
+    input: 2
+    output: 10
+    cache_read: 0.10
   claude-opus-5-5:
     input: 4
     output: 20

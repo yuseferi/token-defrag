@@ -66,9 +66,14 @@ and shortened the fixture when invoked from a terminal against a loopback mock.
 
 Two limitations matter. Claude's [managed policy](https://code.claude.com/docs/en/plugins/mods/admin#know-what-happens-by-default)
 can withhold engine events from user mods. Separately, an isolated planner replay with
-the session's model ID (`claude-opus-5-6`) recorded `live_unpriced_model` and produced
-no edit. That explains a planner skip, not the missing event. The test did not establish
-the exact cause. The earlier successful Desktop test used the separate Bash hook.
+the session's model ID (`claude-opus-5-6`) originally recorded `live_unpriced_model`.
+After adding that rate, the isolated planner priced and edited the request. Against a
+loopback mock, both CLI 2.1.352 and the Desktop executable 2.1.355 retained the diagnostic
+in 383 characters with either full requests or a simulated Bash-only route.
+
+The signed-in Opus 5.6 retest with plugin 0.2.0 returned the correct reference but no
+marker or recovery filename. Neither a native step nor a Bash fallback was recorded.
+The cause remains unconfirmed. The successful in-app test used the separate Bash hook.
 
 ### Local model recall checks
 

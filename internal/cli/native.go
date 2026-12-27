@@ -28,12 +28,13 @@ func writeNativePlugin(dir string, live, sessionOnly bool) error {
 	}
 	js := strings.NewReplacer("__TD_BINARY__", string(encoded), "__TD_LIVE__", fmt.Sprint(live), "__TD_SESSION_ONLY__", fmt.Sprint(sessionOnly)).Replace(nativeSource)
 	for path, data := range map[string]string{
-		".claude-plugin/plugin.json": `{"name":"tokendefrag-native","version":"0.1.0","license":"MIT","author":{"name":"TokenDefrag"},"description":"Experimental local request optimization for Claude Code"}`,
+		".claude-plugin/plugin.json": `{"name":"tokendefrag-native","version":"0.2.0","license":"MIT","author":{"name":"TokenDefrag"},"description":"Local request optimization with Bash-only fallback for Claude Code"}`,
 		"README.md": `TokenDefrag native request optimization for Claude Code.
 
 This experimental mod processes Messages API bodies with the local TokenDefrag binary.
 Claude sends each request itself. Live mode can replace older turns and tool results,
-and stores originals locally for recovery. Remove the standalone Bash hook first.
+and stores originals locally for recovery. Where the host does not expose requests,
+the plugin can shorten eligible Bash results only. Remove the standalone Bash hook first.
 Use tokendefrag off to pause or disable this plugin in Claude Code.
 
 After adding the generated local marketplace: /plugin install tokendefrag-native@tokendefrag-local`,

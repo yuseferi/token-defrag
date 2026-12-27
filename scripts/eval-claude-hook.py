@@ -89,7 +89,12 @@ def compare(binary, server, mode):
                 args, cwd=td, env=env, stdout=subprocess.DEVNULL, check=True, timeout=45
             )
 
-        if mode == "native-installed":
+        installed = mode in ("native-installed", "native-bash-only")
+        if mode == "native-bash-only":
+            # A loopback gateway outside the mod's request allowlist. Only
+            # the supported Bash result event can edit this fixture.
+            env["ANTHROPIC_BASE_URL"] += "/gateway"
+        if installed:
             # User-scoped plugin discovery as used by Desktop Code, with
             # isolated profiles and no changes to the actual user account.
             market = root / "local-market"
@@ -107,7 +112,7 @@ def compare(binary, server, mode):
         launcher = ["claude"]
         if mode in ("proxy", "proxy-shadow"):
             launcher = [binary, "claude", "--live" if mode == "proxy" else "--shadow"]
-        if mode.startswith("native") and mode != "native-installed":
+        if mode.startswith("native") and not installed:
             launcher = [
                 binary,
                 "claude",
@@ -122,7 +127,7 @@ def compare(binary, server, mode):
                 "-p",
                 "buildtest",
                 "--model",
-                "claude-sonnet-4-6",
+                "claude-opus-5-6" if installed else "claude-sonnet-4-6",
                 "--no-session-persistence",
                 "--strict-mcp-config",
                 "--disable-slash-commands",
@@ -135,7 +140,15 @@ def compare(binary, server, mode):
             ]
         )
         output = server.output
-        if mode.startswith("native"):
+        if mode == "native-bash-only":
+            if (root / "data/stats/ledger.jsonl").exists():
+                raise RuntimeError("unexpected request processing on unsupported route")
+            ledger = root / "data/stats/claude-hook.jsonl"
+            if not ledger.exists() or not json.loads(ledger.read_text()).get("native_fallback"):
+                raise RuntimeError("missing Bash-only observation")
+            if "[TokenDefrag:" not in output:
+                raise RuntimeError("Bash fallback did not reach the provider")
+        elif mode.startswith("native"):
             records = [
                 json.loads(line)
                 for line in (root / "data/stats/ledger.jsonl").read_text().splitlines()
@@ -146,6 +159,8 @@ def compare(binary, server, mode):
                 raise RuntimeError("missing native step usage")
             if (root / "data/stats/claude-hook.jsonl").exists():
                 raise RuntimeError("standalone hook ran alongside native mod")
+            if installed and not (records[-1].get('live') and records[-1].get('priced') and records[-1]['model']=='claude-opus-5-6'):
+                raise RuntimeError("Opus 5.6 rewrite was not priced")
             if server.reject and (
                 server.rejections != 1
                 or not records[-1].get("fallback")
@@ -180,6 +195,7 @@ if __name__ == "__main__":
                 "native",
                 "native-rejected",
                 "native-installed",
+                "native-bash-only",
             )
         }
         mock.shutdown()

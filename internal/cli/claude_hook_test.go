@@ -153,7 +153,20 @@ func TestClaudeHookBypass(t *testing.T) {
 
 func TestClaudeHookOffAndProxy(t *testing.T) {
 	home, _, input := hookFixture(t)
+	checkFallbackPaused := func() {
+		t.Helper()
+		var out, diag bytes.Buffer
+		if handleClaudeHook([]string{"--live"}, strings.NewReader(input), &out, &diag, true) != 0 || out.Len()+diag.Len() != 0 {
+			t.Fatal("native fallback did not bypass")
+		}
+	}
+	t.Setenv("TOKENDEFRAG_CLAUDE_NATIVE", "1")
+	if out, diag := invokeHook(t, input, "--live"); out+diag != "" {
+		t.Fatal("standalone hook active alongside native launcher")
+	}
+	t.Setenv("TOKENDEFRAG_CLAUDE_NATIVE", "")
 	t.Setenv("TOKENDEFRAG_CLAUDE_PROXY", "1")
+	checkFallbackPaused()
 	if out, diag := invokeHook(t, input, "--live"); out+diag != "" {
 		t.Fatal("hook active alongside proxy")
 	}
@@ -164,6 +177,7 @@ func TestClaudeHookOffAndProxy(t *testing.T) {
 	if out, diag := invokeHook(t, input, "--live"); out+diag != "" {
 		t.Fatal("hook active when off")
 	}
+	checkFallbackPaused()
 	if _, err := os.Stat(filepath.Join(home, "stats")); !os.IsNotExist(err) {
 		t.Fatal("bypass recorded metrics")
 	}

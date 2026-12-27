@@ -504,9 +504,14 @@ func (e *Engine) PlanRequest(r PlanRequest) (pending *Pending) {
 	}
 	state := conv.state
 	readMultiplier, writeMultiplier := 0.1, 1.25
-	if price, _, found := e.prices.Lookup(e.modelForPlanning(r.Model)); found && price.Input > 0 {
+	ttl := time.Hour
+	if price, id, found := e.prices.Lookup(e.modelForPlanning(r.Model)); found && price.Input > 0 {
 		readMultiplier = price.CacheRead / price.Input
-		_, writeMultiplier = e.prices.WriteMultipliers(price)
+		short, extended := e.prices.WriteMultipliers(price)
+		writeMultiplier = extended
+		if pricing.IsAstra63(id) {
+			ttl, writeMultiplier = 30*time.Minute, short
+		}
 	}
 	context := state.PreviousPrompt
 	cfg := e.config
@@ -532,7 +537,7 @@ func (e *Engine) PlanRequest(r PlanRequest) (pending *Pending) {
 	pending.mark = state.Mark()
 	pending.state = state
 	pending.plan = rules.ApplyRequest(state, rules.Request{Messages: messages, ContextTokens: context,
-		At: start, CacheTTL: time.Hour, WriteMultiplier: writeMultiplier, ReadMultiplier: readMultiplier, Enforced: true,
+		At: start, CacheTTL: ttl, WriteMultiplier: writeMultiplier, ReadMultiplier: readMultiplier, Enforced: true,
 		StripThinking: pending.live && !r.FreshOnly, ReplayOnly: r.ReplayOnly || pending.live && conv.level >= 1, FreshOnly: r.FreshOnly}, cfg)
 	pending.record.Rules = map[string]int64{}
 	for _, change := range pending.plan.Changes {

@@ -192,6 +192,43 @@ func TestWriteSplits(t *testing.T) {
 	}
 }
 
+func TestDecemberModelPrices(t *testing.T) {
+	table, err := LoadFile("../../prices.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// USD per million: 1000 input, 200 output, 2000 short writes,
+	// 3000 extended writes, 100000 cache hits.
+	u := Usage{Input: 1000, Output: 200, Cache5m: 2000, Cache1h: 3000, CacheRead: 100000}
+	for model, want := range map[string]float64{
+		"claude-opus-5-6": 0.062, "global.anthropic.claude-opus-5-6": 0.062,
+		"claude-sonnet-5-6": 0.031, "claude-opus-5-6[1m]": 0.062,
+		"codex/gpt-6-3-astra-xhigh": 0.136, "openai/gpt-6.3-astra": 0.136,
+	} {
+		cost, ok := table.Price(model, u)
+		if !ok || math.Abs(cost.Total()-want) > 1e-9 {
+			t.Errorf("%s: got %v (priced %t), want %v", model, cost.Total(), ok, want)
+		}
+	}
+	for model, multiplier := range map[string]float64{"global.openai.gpt-6.3-astra": 1, "amazon-bedrock/global.openai.gpt-6.3-astra": 1, "amazon-bedrock/us.openai.gpt-6.3-astra": 1.1, "openai.gpt-6.3-astra": 1.1} {
+		for _, n := range []int64{270000, 270001} {
+			cost, ok := table.Price(model, Usage{Input: n, CacheRead: 1000, Cache5m: 1000, Output: 1000})
+			want := 2.2104 // 2.16 + 0.0004 + 0.01 + 0.04
+			if n == 270001 {
+				want = 4.400816
+			} // 4.320016 + 0.0008 + 0.02 + 0.06
+			if !ok || math.Abs(cost.Total()-want*multiplier) > 1e-9 {
+				t.Errorf("%s %d: got %v, want %v", model, n, cost.Total(), want*multiplier)
+			}
+		}
+	}
+	for _, unknown := range []string{"claude-opus-5-7", "codex/gpt-6.4-astra", "amazon-bedrock/eu.openai.gpt-6.3-astra", "other/gpt-6.3-astra"} {
+		if _, _, ok := table.Lookup(unknown); ok {
+			t.Errorf("unexpected rate for %s", unknown)
+		}
+	}
+}
+
 func TestOpenAIPrices(t *testing.T) {
 	table, err := LoadFile("../../prices.yaml")
 	if err != nil {
@@ -202,6 +239,7 @@ func TestOpenAIPrices(t *testing.T) {
 		name        string
 		short, long [5]float64
 	}{
+		{"gpt-6.3-astra", [5]float64{8, 40, .4, 10, 20}, [5]float64{16, 60, .8, 20, 40}},
 		{"gpt-6.2-astra", [5]float64{8, 40, .4, 10, 20}, [5]float64{16, 60, .8, 20, 40}},
 		{"gpt-6.2-sol", [5]float64{2, 10, .1, 2.5, 5}, [5]float64{4, 15, .2, 5, 10}},
 		{"gpt-6-astra", [5]float64{10, 50, 1, 12.5, 25}, [5]float64{20, 75, 2, 25, 50}},

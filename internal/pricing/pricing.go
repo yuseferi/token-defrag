@@ -46,6 +46,15 @@ type Model struct {
 	CacheWriteExtended *float64 `yaml:"cache_write_extended,omitempty" json:"cache_write_extended,omitempty"`
 }
 
+// IsAstra63 identifies canonical lookup IDs with 30-minute default writes.
+func IsAstra63(id string) bool {
+	switch id {
+	case "codex/gpt-6.3-astra", "openai/gpt-6.3-astra", "global.openai.gpt-6.3-astra", "us.openai.gpt-6.3-astra", "openai.gpt-6.3-astra":
+		return true
+	}
+	return false
+}
+
 // WriteMultipliers returns this model's cache-write cost relative to input.
 func (t *Table) WriteMultipliers(model Model) (fiveMinute, oneHour float64) {
 	if model.CacheWrite != nil {
@@ -217,9 +226,19 @@ func normalize(model string) string {
 // Unknown model IDs are unpriced rather than silently assigned another model's price.
 func (t *Table) Lookup(model string) (Model, string, bool) {
 	name := normalize(model)
-	// Only normalize Codex-scoped OpenAI IDs, and require an exact priced
+	// Preserve the routing prefix: Global and US geographic Bedrock
+	// inference have different prices. Prefer any explicit scoped rate.
+	if strings.HasPrefix(name, "amazon-bedrock/") {
+		if _, explicit := t.Models[name]; !explicit {
+			id := strings.TrimPrefix(name, "amazon-bedrock/")
+			if strings.HasPrefix(id, "global.openai.") || strings.HasPrefix(id, "us.openai.") || strings.HasPrefix(id, "openai.") {
+				name = id
+			}
+		}
+	}
+	// Only normalize provider-scoped OpenAI IDs, and require an exact priced
 	// target after removing a recognized reasoning-effort suffix.
-	if strings.HasPrefix(name, "codex/gpt-") {
+	if strings.HasPrefix(name, "codex/gpt-") || strings.HasPrefix(name, "openai/gpt-") {
 		candidate := name
 		for _, effort := range []string{"-minimal", "-low", "-medium", "-high", "-xhigh"} {
 			if strings.HasSuffix(candidate, effort) {

@@ -87,8 +87,17 @@ Claude sees on subsequent requests. Desktop Chat and Cowork are outside this int
 
 **Desktop limitation:** the [in-app full-context test](eval.md#desktop-full-context-result)
 showed the plugin as installed but did not verify a rewrite. If the native step count stays
-at zero, use the standard Bash hook. [Managed sessions](https://code.claude.com/docs/en/plugins/mods/admin#know-what-happens-by-default)
-can restrict engine events. Separately, `live_unpriced_model` means the planner left
+at zero, check `tokendefrag stats --since 1d` for **Bash-only observations**. These
+mean the plugin received completed Bash results but could not see a supported request.
+It cannot summarize history in this mode. If neither count increases after an eligible
+Bash command, disable the mod and use `tokendefrag claude install-hooks` in a new local
+Code session. Add `--live` only when you want to change outputs.
+
+Managed sessions can restrict engine events. For full requests, ask your administrator
+to review [organization deployment](https://code.claude.com/docs/en/plugins/mods/admin#install-your-organizations-mods).
+For a local marketplace, use an administrator-controlled absolute directory in managed
+`extraKnownMarketplaces`, a relative plugin source and managed `enabledPlugins`. Verify
+completed native steps after deployment. Separately, `live_unpriced_model` means the planner left
 the request unchanged because the model has no known pricing.
 
 ## Optional Claude CLI proxy

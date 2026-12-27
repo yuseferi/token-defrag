@@ -141,9 +141,9 @@ func Assumptions() []string {
 		"Fresh-output trimming reduces that call's cache write; stored edits reduce later cache reads. No model-written summary is requested or charged.",
 		"Repeated response IDs across resumed transcript files are counted once. Transcript reconstruction may differ from the exact wire request.",
 		"Unknown model prices are excluded from dollar totals and counted as unpriced, never treated as free.",
-		"Server-tool fees, fast mode, batch discounts, inference-geography premiums, and negotiated prices are not modelled.",
+		"Server-tool fees, fast mode, batch discounts and negotiated prices are not modelled. Geography premiums require an explicit rate for the routing ID.",
 		"The --since filter selects transcripts by file modification time and retains their full request sequences; the report contains pseudonyms, never project names or content.",
-		"OpenCode sessions are read from its local database, read-only, using only the session and message tables. Its cache writes carry no lifetime split and are priced as 5-minute writes; Bedrock and other resellers are priced at Anthropic list prices, without regional premiums. Its own recorded cost is reported alongside as a cross-check.",
+		"OpenCode sessions are read from the local database in read-only mode. Writes use the short cache tier (5 minutes for Claude, 30 minutes for GPT-6.3 Astra). Claude uses first-party list prices; GPT-6.3 Astra on Bedrock uses the published routing tier. Recorded cost is shown as a cross-check.",
 		"Summary recall counts later references (paths and distinctive identifiers in prompts, replies, and tool inputs) to content an old-turn summary dropped. A miss means the name was only in the dropped turns; it suggests, but does not prove, that the agent needed condensed detail.",
 	}
 }
@@ -415,10 +415,11 @@ func (s *scenario) visit(file transcript.File, call transcript.Call) {
 	if automaticCache {
 		writeMultiplier = 1
 	}
-	if price, _, found := options.Prices.Lookup(model); found && price.Input > 0 {
+	price, priceID, found := options.Prices.Lookup(model)
+	if found && price.Input > 0 {
 		readMultiplier = price.CacheRead / price.Input
 		fiveMinute, oneHour := options.Prices.WriteMultipliers(price)
-		if call.Usage.Cache1h > 0 || call.Usage.Cache5m == 0 {
+		if call.Usage.Cache1h > 0 || (call.Usage.Cache5m == 0 && !pricing.IsAstra63(priceID)) {
 			writeMultiplier = oneHour
 		} else {
 			writeMultiplier = fiveMinute
@@ -433,10 +434,7 @@ func (s *scenario) visit(file transcript.File, call transcript.Call) {
 	}
 	plan := rules.Plan{}
 	if !call.Auxiliary {
-		ttl := cacheTTL(call.Usage)
-		if automaticCache && premiumRebuild {
-			ttl = 30 * time.Minute
-		}
+		ttl := cacheTTL(priceID, call.Usage, automaticCache && premiumRebuild)
 		plan = rules.ApplyRequest(state, rules.Request{Messages: call.Messages, ContextTokens: state.PreviousPrompt,
 			At: call.At, CacheTTL: ttl, WriteMultiplier: writeMultiplier, ReadMultiplier: readMultiplier, Enforced: options.Enforced}, options.Rules)
 	}
@@ -706,7 +704,16 @@ func take(value *int64, amount int64) int64 {
 	return amount - removed
 }
 
-func cacheTTL(usage pricing.Usage) time.Duration {
+func cacheTTL(id string, usage pricing.Usage, automaticPremium bool) time.Duration {
+	if pricing.IsAstra63(id) {
+		if usage.Cache1h > 0 && (id == "codex/gpt-6.3-astra" || id == "openai/gpt-6.3-astra") {
+			return 12 * time.Hour
+		}
+		return 30 * time.Minute
+	}
+	if automaticPremium {
+		return 30 * time.Minute
+	}
 	if usage.Cache1h > 0 || usage.Cache5m == 0 {
 		return time.Hour
 	}

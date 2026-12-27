@@ -8,7 +8,7 @@ model output are involved, so anyone can regenerate the same corpus and get the 
 The corpus is a regression and comparison harness. Your own sessions are the real test:
 run `tokendefrag estimate` on them.
 
-Costs are API-equivalent list prices as of 2026-11-26. Savings are offline estimates with output
+Costs are API-equivalent list prices as of 2026-12-28. Savings are offline estimates with output
 and agent behaviour held unchanged; they are not measured bills.
 
 ## Savings by workload
@@ -50,11 +50,11 @@ so each column adds up to its workload's total saving.
 
 | Corpus | API calls | Median run | Throughput | Allocated per run |
 |---|---:|---:|---:|---:|
-| 20 files, 18.2 MB | 1,392 | 1333 ms | 1,044 calls/s | 597 MB |
+| 20 files, 18.2 MB | 1,392 | 1263 ms | 1,101 calls/s | 598 MB |
 
 Measured in-process on darwin/arm64 with go1.27.4. Each run parses every transcript once and replays both
 account scenarios.
-One full CLI run, including startup, took 1.29 s.
+One full CLI run, including startup, took 1.78 s.
 
 ## Reproduce
 

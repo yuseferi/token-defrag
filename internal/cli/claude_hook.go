@@ -22,13 +22,17 @@ var hookToolID = regexp.MustCompile(`^[a-zA-Z0-9_-]{1,128}$`)
 // A successful hook with empty stdout leaves Claude's tool result untouched.
 // Never echo input, command text or parser errors into a session.
 func runClaudeHook(args []string, in io.Reader, out, diagnostics io.Writer) int {
+	return handleClaudeHook(args, in, out, diagnostics, false)
+}
+
+func handleClaudeHook(args []string, in io.Reader, out, diagnostics io.Writer, nativeFallback bool) int {
 	live := len(args) == 1 && args[0] == "--live"
 	if len(args) > 0 && !live {
 		fmt.Fprintln(diagnostics, "usage: tokendefrag claude-hook [--live]")
 		return 1
 	}
 	home := shadow.Home()
-	if os.Getenv("TOKENDEFRAG_CLAUDE_PROXY") != "" || os.Getenv("TOKENDEFRAG_CLAUDE_NATIVE") != "" || !filepath.IsAbs(home) || shadow.ReadMode() == shadow.ModeOff {
+	if os.Getenv("TOKENDEFRAG_CLAUDE_PROXY") != "" || (!nativeFallback && os.Getenv("TOKENDEFRAG_CLAUDE_NATIVE") != "") || !filepath.IsAbs(home) || shadow.ReadMode() == shadow.ModeOff {
 		return 0
 	}
 	data, err := io.ReadAll(io.LimitReader(in, maxHookBytes+1))
@@ -69,7 +73,7 @@ func runClaudeHook(args []string, in io.Reader, out, diagnostics io.Writer) int 
 	}
 	start := time.Now()
 	before := rules.Tokens(text)
-	metric := shadow.HookEvent{Time: start.UTC(), Live: live, Before: before, After: before}
+	metric := shadow.HookEvent{Time: start.UTC(), Live: live, Before: before, After: before, NativeFallback: nativeFallback}
 	defer func() {
 		metric.Micros = time.Since(start).Microseconds()
 		shadow.RecordHook(home, metric)
