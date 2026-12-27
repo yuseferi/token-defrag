@@ -2,18 +2,22 @@
 package cli
 
 import (
+	"context"
 	"embed"
 	"encoding/json"
 	"flag"
 	"fmt"
+	"github.com/yuseferi/token-defrag/internal/dashboard"
 	"github.com/yuseferi/token-defrag/internal/integrations"
 	"io"
 	"math"
 	"os"
+	"os/signal"
 	"path/filepath"
 	"runtime/debug"
 	"strconv"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/yuseferi/token-defrag/internal/codex"
@@ -53,6 +57,7 @@ Shadow mode: TokenDefrag measures what it would save and changes nothing.
 No model calls, no telemetry, nothing leaves this machine.
 
 Usage:
+  tokendefrag dashboard [--port N] [--no-open]  open the local dashboard
   tokendefrag estimate [flags]          offline estimate from past sessions
   tokendefrag claude install-hooks [--live]  configure native Bash hooks for CLI and Desktop Code
   tokendefrag claude doctor | uninstall-hooks  inspect or remove the native integration
@@ -99,6 +104,28 @@ func Main(args []string, stdout, stderr io.Writer) int {
 		return 0
 	}
 	switch args[0] {
+	case "dashboard":
+		flags := flag.NewFlagSet("dashboard", flag.ContinueOnError)
+		flags.SetOutput(stderr)
+		port := flags.Int("port", 0, "loopback port (default: automatically selected)")
+		noOpen := flags.Bool("no-open", false, "print a private URL instead of opening the browser")
+		if err := flags.Parse(args[1:]); err != nil {
+			if err == flag.ErrHelp {
+				return 0
+			}
+			return 2
+		}
+		if flags.NArg() != 0 || *port < 0 || *port > 65535 {
+			fmt.Fprintln(stderr, "usage: tokendefrag dashboard [--port N] [--no-open]")
+			return 2
+		}
+		ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+		defer cancel()
+		if err := dashboard.Run(ctx, *port, !*noOpen, Version, stdout); err != nil {
+			fmt.Fprintln(stderr, "tokendefrag:", err)
+			return 1
+		}
+		return 0
 	case "estimate":
 		if err := runEstimate(args[1:], stdout, stderr); err != nil {
 			fmt.Fprintln(stderr, "tokendefrag:", err)

@@ -9,11 +9,14 @@ import (
 // ActivityBucket separates request-level activity from Pi context observations
 // and individual Claude Bash outputs. Only fixed integration names are exposed.
 type ActivityBucket struct {
-	Start       time.Time      `json:"start"`
-	ClaudeHook  HookStats      `json:"claude_hook"`
-	ClaudeProxy ActivityCounts `json:"claude_proxy"`
-	OpenCode    ActivityCounts `json:"opencode"`
-	Pi          ActivityCounts `json:"pi"`
+	Priced      int              `json:"priced"`
+	Savings     float64          `json:"savings"`
+	Rules       map[string]int64 `json:"rules,omitempty"`
+	Start       time.Time        `json:"start"`
+	ClaudeHook  HookStats        `json:"claude_hook"`
+	ClaudeProxy ActivityCounts   `json:"claude_proxy"`
+	OpenCode    ActivityCounts   `json:"opencode"`
+	Pi          ActivityCounts   `json:"pi"`
 }
 
 type ActivityCounts struct {
