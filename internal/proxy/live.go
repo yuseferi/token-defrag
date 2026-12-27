@@ -195,6 +195,19 @@ func rebuild(body []byte, originals []json.RawMessage, messages []transcript.Mes
 		var encoded bytes.Buffer
 		encoder := json.NewEncoder(&encoded)
 		encoder.SetEscapeHTML(false)
+		// An edit to an existing message changes only its content. Preserve
+		// any fields introduced by newer hosts that Message doesn't model.
+		if message.Origin > 0 && message.Origin <= len(originals) {
+			if err := encoder.Encode(message.Content); err != nil {
+				return nil, err
+			}
+			edited, err := replaceField(originals[message.Origin-1], "content", bytes.TrimSpace(encoded.Bytes()))
+			if err != nil {
+				return nil, err
+			}
+			array.Write(edited)
+			continue
+		}
 		if err := encoder.Encode(message); err != nil {
 			return nil, err
 		}

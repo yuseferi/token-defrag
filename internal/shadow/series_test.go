@@ -33,7 +33,7 @@ bad line
 		t.Fatal(err)
 	}
 	stats, days, err := ReadActivity(home, start, true)
-	if err != nil || len(days) != 2 || len(stats.Agents) != 3 || days[0].ClaudeHook.Live.Tokens != 8000 || days[0].ClaudeProxy.Unapplied != 18 || days[0].ClaudeProxy.Removed != 0 || days[1].OpenCode.Removed != 35 || days[1].Pi.Removed != 0 {
+	if err != nil || len(days) != 2 || len(stats.Agents) != 3 || days[0].ClaudeHook.Live.Tokens != 8000 || days[0].ClaudeProxy.Unapplied != 18 || days[0].ClaudeProxy.Removed != 0 || days[1].OpenCode.Removed != 35 || days[1].Pi.Removed != 0 || stats.Agents["pi"].LiveTokensSaved != 0 || stats.Agents["pi"].Rejected != 1 {
 		t.Fatalf("unexpected daily activity: %+v %v", days, err)
 	}
 }

@@ -61,11 +61,12 @@ type LiveUsageComparison struct {
 
 // Stats is the `tokendefrag stats` report.
 type Stats struct {
-	Schema     string                 `json:"schema"`
-	Since      string                 `json:"since,omitempty"`
-	Mode       string                 `json:"mode"`
-	Agents     map[string]*AgentStats `json:"agents"`
-	ClaudeHook *HookStats             `json:"claude_hook,omitempty"`
+	Schema       string                 `json:"schema"`
+	Since        string                 `json:"since,omitempty"`
+	Mode         string                 `json:"mode"`
+	OpenCodeMode string                 `json:"opencode_mode"`
+	Agents       map[string]*AgentStats `json:"agents"`
+	ClaudeHook   *HookStats             `json:"claude_hook,omitempty"`
 
 	// openCodeLive holds OpenCode rewrites awaiting the usage join.
 	openCodeLive []Record
@@ -77,7 +78,7 @@ func ReadStats(path string, since time.Time) (Stats, error) {
 }
 
 func readStats(path string, since time.Time, series *timeSeries) (Stats, error) {
-	stats := Stats{Schema: "tokendefrag.stats.v1", Mode: ReadMode(), Agents: map[string]*AgentStats{}}
+	stats := Stats{Schema: "tokendefrag.stats.v1", Mode: ReadMode(), OpenCodeMode: OpenCodeMode(), Agents: map[string]*AgentStats{}}
 	if filepath.Base(path) == "ledger.jsonl" {
 		if err := readHooks(filepath.Dir(path), since, func(event HookEvent) {
 			if stats.ClaudeHook == nil {
@@ -105,7 +106,7 @@ func readStats(path string, since time.Time, series *timeSeries) (Stats, error) 
 	latencies := map[string][]float64{}
 	for scanner.Scan() {
 		var record Record
-		if json.Unmarshal(scanner.Bytes(), &record) != nil || record.Time.Before(since) || record.Agent == "" {
+		if json.Unmarshal(scanner.Bytes(), &record) != nil || record.Time.Before(since) || record.Agent == "" || record.Version < 0 || record.Version > 1 {
 			continue
 		}
 		if series != nil {
@@ -128,6 +129,15 @@ func readStats(path string, since time.Time, series *timeSeries) (Stats, error) 
 		}
 		for reason, count := range record.Skipped {
 			agent.Skipped[reason] += count
+		}
+		// Keep failures in the observed count but never claim their planned
+		// reductions as live savings or as a shadow opportunity.
+		if record.Fallback || record.Error != "" {
+			if record.Fallback {
+				agent.Rejected++
+			}
+			latencies[record.Agent] = append(latencies[record.Agent], record.PlanMS)
+			continue
 		}
 		switch {
 		case record.Live:
@@ -158,9 +168,6 @@ func readStats(path string, since time.Time, series *timeSeries) (Stats, error) 
 			agent.Priced++
 			agent.BeforeUSD += record.BeforeUSD
 			agent.AfterUSD += record.AfterUSD
-		}
-		if record.Fallback {
-			agent.Rejected++
 		}
 		agent.TokensSaved += record.Saved
 		if record.NewPrune {
@@ -208,7 +215,10 @@ func addUsage(total *pricing.Usage, usage pricing.Usage) {
 func WriteText(w io.Writer, stats Stats) error {
 	var b strings.Builder
 	p := func(format string, args ...any) { fmt.Fprintf(&b, format+"\n", args...) }
-	p("TokenDefrag · measurements · mode: %s", stats.Mode)
+	p("TokenDefrag · measurements · global default: %s", stats.Mode)
+	if stats.OpenCodeMode != "" && stats.OpenCodeMode != stats.Mode {
+		p("OpenCode mode: %s", stats.OpenCodeMode)
+	}
 	if h := stats.ClaudeHook; h != nil {
 		p("")
 		p("Claude native hook · Bash outputs (separate from requests and pricing)")
@@ -221,8 +231,7 @@ func WriteText(w io.Writer, stats Stats) error {
 	}
 	if len(stats.Agents) == 0 && stats.ClaudeHook == nil {
 		p("")
-		p("No shadow measurements yet. Start a session with `tokendefrag claude`, or install the")
-		p("OpenCode plugin with `tokendefrag opencode install`. Requests are forwarded unchanged.")
+		p("No measurements in this period. Run `tokendefrag doctor` to check your integrations.")
 		_, err := io.WriteString(w, b.String())
 		return err
 	}

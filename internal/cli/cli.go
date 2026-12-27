@@ -72,7 +72,7 @@ Usage:
   tokendefrag opencode uninstall        remove it
   tokendefrag stats [--since 7d] [--json]
   tokendefrag live on | off             condense requests (experimental), or only measure
-  tokendefrag off | on                  bypass TokenDefrag at once, or resume shadow mode
+  tokendefrag off | on                  pause all processing, or resume configured integrations
   tokendefrag eval run --mock           paired benchmark, offline against a mock model
   tokendefrag eval run --budget 5 --yes paired benchmark with Claude Code (TOKENDEFRAG_EVAL_API_KEY)
   tokendefrag doctor [--root PATH]
@@ -201,7 +201,7 @@ func Main(args []string, stdout, stderr io.Writer) int {
 		if mode == shadow.ModeOff {
 			fmt.Fprintln(stdout, "TokenDefrag is off: proxies pass requests straight through and the plugin stops measuring.")
 		} else {
-			fmt.Fprintln(stdout, "TokenDefrag is on in shadow mode. Explicit --live hooks resume live processing.")
+			fmt.Fprintf(stdout, "Processing resumed. Global default: shadow. OpenCode: %s. Explicit live sessions and hooks can resume optimization.\n", shadow.OpenCodeMode())
 		}
 		return 0
 	case "live", "shadow":
@@ -389,26 +389,41 @@ func runDoctor(args []string, stdout io.Writer) error {
 	}
 	info, err := os.Stat(*root)
 	fmt.Fprintf(stdout, "TokenDefrag %s\n", Version)
-	switch mode := shadow.ReadMode(); mode {
-	case shadow.ModeLive:
-		fmt.Fprintln(stdout, "Mode: live (experimental): Claude Code and the OpenCode plugin can condense requests")
-	case shadow.ModeOff:
-		fmt.Fprintln(stdout, "Mode: off (TokenDefrag is bypassed)")
-	default:
-		fmt.Fprintln(stdout, "Mode: shadow (requests are never rewritten; `tokendefrag live on` to condense them)")
+	state := integrations.Inspect()
+	fmt.Fprintln(stdout, "Global default:", state.Mode)
+	if state.Mode == shadow.ModeOff {
+		fmt.Fprintln(stdout, "Processing paused for all integrations.")
+	}
+	fmt.Fprintln(stdout, "Claude Code managed Bash hook (configured):", state.Claude.Mode)
+	if state.Claude.Disabled {
+		fmt.Fprintln(stdout, "Claude user settings disable hooks.")
+	}
+	if state.Claude.Manual {
+		fmt.Fprintln(stdout, "Manual Claude hook detected; verify its mode in Claude Code.")
+	}
+	if state.Claude.DifferentBinary {
+		fmt.Fprintln(stdout, "Claude hook is configured for another executable.")
 	}
 	fmt.Fprintln(stdout, "Network access during estimate: none")
-	if _, err := os.Stat(filepath.Join(integrations.OpenCodePluginDir(), "index.ts")); err == nil {
-		fmt.Fprintln(stdout, "OpenCode plugin: installed")
-	} else {
+	switch state.OpenCode {
+	case "installed":
+		fmt.Fprintln(stdout, "OpenCode plugin: installed · mode:", state.OpenCodeMode)
+	case "upgrade":
+		fmt.Fprintln(stdout, "OpenCode plugin: update available (tokendefrag opencode refresh)")
+	case "absent":
 		fmt.Fprintln(stdout, "OpenCode plugin: not installed (tokendefrag opencode install)")
+	default:
+		fmt.Fprintln(stdout, "OpenCode plugin: unknown; inspect the existing configuration")
 	}
 	if stats, err := shadow.ReadStats(filepath.Join(shadow.Home(), "stats", "ledger.jsonl"), time.Time{}); err == nil {
 		requests := 0
 		for _, agent := range stats.Agents {
 			requests += agent.Requests
 		}
-		fmt.Fprintf(stdout, "Shadow measurements recorded: %d requests\n", requests)
+		fmt.Fprintf(stdout, "Request and context observations: %d\n", requests)
+		if h := stats.ClaudeHook; h != nil {
+			fmt.Fprintf(stdout, "Claude Bash outputs observed: %d\n", h.Shadow.Outputs+h.Live.Outputs)
+		}
 	}
 	if err != nil {
 		fmt.Fprintln(stdout, "Claude Code transcripts: not found (use --root to select one)")

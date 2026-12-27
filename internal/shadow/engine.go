@@ -197,6 +197,8 @@ type conversation struct {
 	// lastModel is the previous request's model. Prompt caches are per model,
 	// so a switch starts the original request's cache cold as well.
 	lastModel string
+	// Revision of the frozen state read by a one-shot native request helper.
+	loadedRevision [sha256.Size]byte
 	// savedSeq and savedAt track what has been written to disk.
 	savedSeq uint64
 	savedAt  time.Time
@@ -557,6 +559,14 @@ func (p *Pending) recordRecall() {
 		p.record.Recall = &struct{ Hits, Misses int }{hits - conv.reportedHits, misses - conv.reportedMisses}
 		conv.reportedHits, conv.reportedMisses = hits, misses
 	}
+}
+
+// LoadedRevision binds native completion to the state used at planning time.
+func (p *Pending) LoadedRevision() [sha256.Size]byte {
+	if !p.locked || p.conv == nil {
+		return [sha256.Size]byte{}
+	}
+	return p.conv.loadedRevision
 }
 
 // Discard releases a speculative live plan without recording a request.

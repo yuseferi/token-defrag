@@ -56,6 +56,42 @@ func TestIncrementalIndex(t *testing.T) {
 	check(0)
 }
 
+func TestHookStatsSkipIncompleteAndOversizedRecords(t *testing.T) {
+	home := t.TempDir()
+	dir := filepath.Join(home, "stats")
+	if err := os.Mkdir(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	bad := `{"v":1,"t":"2025-01-01T00:00:00Z","live":true,"estimated_before":9000}` + "\n" + strings.Repeat("x", 70000) + "\n"
+	if err := os.WriteFile(filepath.Join(dir, hookLedger), []byte(bad), 0600); err != nil {
+		t.Fatal(err)
+	}
+	RecordHook(home, HookEvent{Time: time.Now().UTC(), Live: true, Before: 1000, After: 400})
+	stats, err := ReadStats(filepath.Join(dir, "ledger.jsonl"), time.Time{})
+	if err != nil || stats.ClaudeHook == nil || stats.ClaudeHook.Live.Tokens != 600 || stats.ClaudeHook.Live.Outputs != 1 {
+		t.Fatal(stats.ClaudeHook, err)
+	}
+	var index ActivityIndex
+	a, err := index.Snapshot(home, time.Time{})
+	if err != nil || len(a.Recent) != 1 || a.Recent[0].Tokens != 600 {
+		t.Fatal(a, err)
+	}
+}
+
+func TestLateCompletionKeepsNewestEvents(t *testing.T) {
+	home := t.TempDir()
+	now := time.Now().Add(-time.Minute)
+	for i := range 50 {
+		RecordHook(home, HookEvent{Time: now.Add(-time.Duration(i) * time.Minute)})
+	}
+	RecordHook(home, HookEvent{Time: now.Add(-24 * time.Hour)})
+	var index ActivityIndex
+	a, err := index.Snapshot(home, time.Time{})
+	if err != nil || len(a.Recent) != 50 || !a.Recent[0].Time.Equal(now) || !a.Recent[49].Time.Equal(now.Add(-49*time.Minute)) {
+		t.Fatal("late completion displaced a newer event", err)
+	}
+}
+
 func BenchmarkActivity(b *testing.B) {
 	home := b.TempDir()
 	dir := filepath.Join(home, "stats")

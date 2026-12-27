@@ -58,6 +58,9 @@ func TestNativeReceiptAndFallback(t *testing.T) {
 		if run(event, body) != "ok" {
 			t.Fatal("could not finalize step")
 		}
+		if run(event, body) != "" {
+			t.Fatal("stale completion recorded twice")
+		}
 		stats, err := shadow.ReadStats(filepath.Join(home, "stats", "ledger.jsonl"), time.Time{})
 		if err != nil {
 			t.Fatal(err)
@@ -72,6 +75,16 @@ func TestNativeReceiptAndFallback(t *testing.T) {
 		if reject && again != "" || !reject && again != replacement {
 			t.Fatal("incorrect replay or backoff")
 		}
+	}
+}
+
+func TestNativePreservesUnknownMessageMetadata(t *testing.T) {
+	_, run := nativeFixture(t)
+	const metadata = `"extra":{"n":9007199254740993,"opaque":"keep me"},`
+	body := strings.Replace(liveBody(t), `{"content":[{"content":`, `{`+metadata+`"content":[{"content":`, 1)
+	_, edit, ok := strings.Cut(run(nativeEvent{Session: "one", Live: true}, body), "\n")
+	if !ok || !strings.Contains(edit, metadata) || !strings.Contains(edit, "TokenDefrag") {
+		t.Fatal("tool-result edit lost host metadata")
 	}
 }
 

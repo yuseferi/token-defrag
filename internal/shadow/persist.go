@@ -53,6 +53,7 @@ func (e *Engine) load(conv *conversation) {
 		return
 	}
 	conv.state, conv.level, conv.lastOriginal = session, saved.Level, saved.LastOriginal
+	conv.loadedRevision = sha256.Sum256(data)
 	conv.lastModel = saved.LastModel
 	conv.savedSeq = uint64(len(session.Rewrites)) + uint64(len(session.Prunes))
 	conv.savedAt = time.Now()
@@ -132,20 +133,6 @@ func writeFileAtomic(path string, data []byte) error {
 // returns how many files it removed. Prompt caches expire within an hour, so
 // old state can no longer keep anything warm.
 func Retain(home string, maxAge time.Duration) int {
-	removed := 0
-	cutoff := time.Now().Add(-maxAge)
-	for _, dir := range []string{stateDir, "condensed", "history"} {
-		_ = filepath.WalkDir(filepath.Join(home, dir), func(path string, entry os.DirEntry, err error) error {
-			if err != nil || entry.IsDir() {
-				return nil
-			}
-			if info, err := entry.Info(); err == nil && info.ModTime().Before(cutoff) {
-				if os.Remove(path) == nil {
-					removed++
-				}
-			}
-			return nil
-		})
-	}
-	return removed
+	info, _ := ManagedStorage(home, maxAge, true)
+	return info.Removed
 }

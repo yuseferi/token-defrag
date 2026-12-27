@@ -59,7 +59,9 @@ func Native(engine *shadow.Engine, in io.Reader, out io.Writer) {
 			return
 		}
 		defer f.Close()
-		if syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB) != nil {
+		// The host bounds each process lifetime. Queue concurrent completions
+		// rather than losing another session's usage while a save is in flight.
+		if syscall.Flock(int(f.Fd()), syscall.LOCK_EX) != nil {
 			return
 		}
 	}
@@ -68,6 +70,14 @@ func Native(engine *shadow.Engine, in io.Reader, out io.Writer) {
 		return
 	}
 	defer p.Discard()
+	// The body alone is not sufficient: two outstanding calls can produce
+	// identical rewrites from different points in a resumed conversation.
+	hash := sha256.New()
+	revision := p.LoadedRevision()
+	hash.Write(revision[:])
+	fmt.Fprintf(hash, "%s:%t:%d:%d:", event.Session, event.Live, event.Window, event.Previous)
+	hash.Write(body)
+	hash.Write([]byte{0})
 	var replacement []byte
 	if event.Live {
 		if messages, ok := p.Rewritten(); ok {
@@ -78,9 +88,6 @@ func Native(engine *shadow.Engine, in io.Reader, out io.Writer) {
 			}
 		}
 	}
-	hash := sha256.New()
-	hash.Write(body)
-	hash.Write([]byte{0})
 	hash.Write(replacement)
 	receipt := hex.EncodeToString(hash.Sum(nil))
 	if event.Receipt == "" {

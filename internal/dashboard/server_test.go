@@ -2,11 +2,49 @@ package dashboard
 
 import (
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/yuseferi/token-defrag/internal/shadow"
 )
+
+func TestStorageRequiresExplicitAuthorizedCleanup(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("TOKENDEFRAG_HOME", home)
+	const host = "127.0.0.1:38473"
+	h := handler(host, "secret", "test")
+	if err := os.Mkdir(filepath.Join(home, "stats"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(home, "stats", "ledger.jsonl"), []byte("private text"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		method, path, body, token string
+		code                      int
+	}{
+		{"GET", "/api/v1/overview", "", "", 401},
+		{"GET", "/api/v1/storage", "", "", 401},
+		{"GET", "/api/v1/storage", "", "secret", 200},
+		{"POST", "/api/v1/storage/cleanup", `{"expiredOnly":true}`, "", 401},
+		{"POST", "/api/v1/storage/cleanup", `{"expiredOnly":false}`, "secret", 400},
+		{"POST", "/api/v1/storage/cleanup", `{"expiredOnly":true,"path":"other"}`, "secret", 400},
+		{"POST", "/api/v1/storage/cleanup", `{"expiredOnly":true}`, "secret", 200},
+	} {
+		r := httptest.NewRequest(tc.method, tc.path, strings.NewReader(tc.body))
+		r.Host = host
+		r.Header.Set("Origin", "http://"+host)
+		r.Header.Set("Content-Type", "application/json")
+		r.Header.Set("Authorization", "Bearer "+tc.token)
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, r)
+		if w.Code != tc.code || strings.Contains(w.Body.String(), "private text") || strings.Contains(w.Body.String(), home) {
+			t.Fatalf("%s %s: %d", tc.method, tc.path, w.Code)
+		}
+	}
+}
 
 func TestSessionBoundary(t *testing.T) {
 	for _, k := range []string{"TOKENDEFRAG_HOME", "CLAUDE_CONFIG_DIR", "XDG_CONFIG_HOME"} {

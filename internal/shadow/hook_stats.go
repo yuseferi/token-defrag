@@ -3,6 +3,7 @@ package shadow
 import (
 	"bufio"
 	"encoding/json"
+	"io"
 	"os"
 	"path/filepath"
 	"time"
@@ -69,6 +70,16 @@ func RecordHook(home string, event HookEvent) {
 	_ = f.Close()
 }
 
+// Require both counts. Treating an absent after count as zero reports the
+// entire result as a saving. Keep CLI and dashboard validation identical.
+func decodeHook(data []byte) (HookEvent, bool) {
+	event := HookEvent{Before: -1, After: -1}
+	if json.Unmarshal(data, &event) != nil || event.Version != 1 || event.Time.IsZero() || event.Before < event.After || event.After < 0 || event.Micros < 0 {
+		return HookEvent{}, false
+	}
+	return event, true
+}
+
 func readHooks(dir string, since time.Time, visit func(HookEvent)) error {
 	f, err := os.Open(filepath.Join(dir, hookLedger))
 	if os.IsNotExist(err) {
@@ -78,14 +89,20 @@ func readHooks(dir string, since time.Time, visit func(HookEvent)) error {
 		return err
 	}
 	defer f.Close()
-	scanner := bufio.NewScanner(f)
-	for scanner.Scan() {
-		var event HookEvent
-		if json.Unmarshal(scanner.Bytes(), &event) != nil || event.Version != 1 || event.Time.IsZero() ||
-			event.Time.Before(since) || event.Before < event.After || event.After < 0 || event.Micros < 0 {
+	reader := bufio.NewReader(f)
+	for {
+		line, tooLong, err := readLine(reader, 64<<10)
+		if err == io.EOF {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		if tooLong {
 			continue
 		}
-		visit(event)
+		if event, ok := decodeHook(line); ok && !event.Time.Before(since) {
+			visit(event)
+		}
 	}
-	return scanner.Err()
 }

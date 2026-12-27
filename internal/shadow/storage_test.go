@@ -1,4 +1,4 @@
-package dashboard
+package shadow
 
 import (
 	"os"
@@ -35,10 +35,14 @@ func TestCleanupOnlyExpiredManagedFiles(t *testing.T) {
 	if err := os.Symlink("notes.txt", filepath.Join(home, "condensed/1234567812345670.txt")); err != nil {
 		t.Fatal(err)
 	}
-	if got, err := storage(home, false); err != nil || got != (storageInfo{Stats: 4, Recovery: 8, Expired: 1}) {
+	if got, err := ManagedStorage(home, 30*24*time.Hour, false); err != nil || got != (StorageInfo{Stats: 4, Recovery: 8, Expired: 1}) {
 		t.Fatal(got, err)
 	}
-	if got, err := storage(home, true); err != nil || got != (storageInfo{Stats: 4, Recovery: 4, Removed: 1}) {
+	if n := Retain(home, 30*24*time.Hour); n != 1 {
+		t.Fatalf("automatic retention removed %d files, want one managed file", n)
+	}
+	write("condensed/1234567812345678.txt", true)
+	if got, err := ManagedStorage(home, 30*24*time.Hour, true); err != nil || got != (StorageInfo{Stats: 4, Recovery: 4, Removed: 1}) {
 		t.Fatal(got, err)
 	}
 	for _, name := range []string{"stats/ledger.jsonl", "condensed/notes.txt", "condensed/1234567812345670.txt", "condensed/1234567812345679.txt", "other/1234567812345678.jsonl"} {

@@ -49,8 +49,8 @@ type Activity struct {
 func (c *cursor) accept(data []byte, hook bool, now time.Time) {
 	var o Observation
 	if hook {
-		var e HookEvent
-		if json.Unmarshal(data, &e) != nil || e.Version != 1 || e.Time.IsZero() || e.Time.After(now) || e.Before < e.After || e.After < 0 || e.Micros < 0 {
+		e, ok := decodeHook(data)
+		if !ok || e.Time.After(now) {
 			return
 		}
 		c.series.bucket(e.Time).ClaudeHook.add(e)
@@ -66,7 +66,7 @@ func (c *cursor) accept(data []byte, hook bool, now time.Time) {
 		}
 	} else {
 		var r Record
-		if json.Unmarshal(data, &r) != nil || r.Version != 1 || r.Time.IsZero() || r.Time.After(now) || r.PlanMS < 0 || r.Saved < 0 {
+		if json.Unmarshal(data, &r) != nil || r.Version < 0 || r.Version > 1 || r.Time.IsZero() || r.Time.After(now) || r.PlanMS < 0 || r.Saved < 0 {
 			return
 		}
 		switch r.Agent {
@@ -102,11 +102,16 @@ func (c *cursor) accept(data []byte, hook bool, now time.Time) {
 	if o.Time.After(c.last[o.Integration]) {
 		c.last[o.Integration] = o.Time
 	}
-	if len(c.recent) == 50 {
-		copy(c.recent, c.recent[1:])
-		c.recent = c.recent[:49]
+	// Records are stamped before the provider call, but written after it.
+	// A slower call must not displace a more recent observation.
+	if len(c.recent) == 50 && o.Time.Before(c.recent[0].Time) {
+		return
 	}
-	c.recent = append(c.recent, o)
+	i := sort.Search(len(c.recent), func(i int) bool { return c.recent[i].Time.After(o.Time) })
+	c.recent = slices.Insert(c.recent, i, o)
+	if len(c.recent) > 50 {
+		c.recent = c.recent[1:]
+	}
 }
 
 // A file truncated and refilled between refreshes may still have the same
