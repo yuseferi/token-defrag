@@ -9,7 +9,7 @@ try {
   execFileSync('npm', ['--prefix', 'web', 'run', 'e2e'], {
     env: { ...process.env, TD_SCREENSHOTS: dir }, stdio: 'inherit',
   });
-  const scenes = ['overview', 'activity', 'insights', 'controls'];
+  const scenes = ['overview', 'activity', 'insights', 'controls', 'settings'];
   for (const [i, name] of scenes.entries()) {
     const caption = `<svg width="1280" height="56" xmlns="http://www.w3.org/2000/svg">
       <rect width="1280" height="56" fill="#14312e"/>

@@ -8,6 +8,10 @@ shortens eligible plain-text tool results and failed shell logs before dispatch.
 
 ## Install
 
+In the [dashboard](../../docs/dashboard.md), select **Integrations → Install for OpenCode**.
+Use **Optimize** to change only OpenCode. The CLI `live on` and `live off` commands below
+replace this preference and also set the default for the optional Claude CLI launcher.
+
 ```sh
 tokendefrag opencode install     # writes ~/.config/opencode/plugins/tokendefrag/index.ts
 tokendefrag live on              # optional; also sets the Claude CLI proxy default

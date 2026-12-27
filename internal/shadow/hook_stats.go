@@ -25,6 +25,7 @@ type HookEvent struct {
 }
 
 type HookCounts struct {
+	Before  int64 `json:"estimated_before"`
 	Outputs int   `json:"outputs"`
 	Shorter int   `json:"shorter"`
 	Tokens  int64 `json:"estimated_token_reduction"`
@@ -42,6 +43,7 @@ func (s *HookStats) add(e HookEvent) {
 		c = &s.Live
 	}
 	c.Outputs++
+	c.Before += e.Before
 	if e.Failed {
 		c.Failed++
 	} else if e.Before > e.After {

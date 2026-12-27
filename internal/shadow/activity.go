@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"encoding/json"
 	"errors"
+	"hash/crc32"
 	"io"
 	"os"
 	"path/filepath"
@@ -23,11 +24,12 @@ type ActivityIndex struct {
 }
 
 type cursor struct {
-	info   os.FileInfo
-	offset int64
-	series timeSeries
-	recent []Observation
-	last   map[string]time.Time
+	info     os.FileInfo
+	offset   int64
+	boundary uint32
+	series   timeSeries
+	recent   []Observation
+	last     map[string]time.Time
 }
 
 type Observation struct {
@@ -107,6 +109,17 @@ func (c *cursor) accept(data []byte, hook bool, now time.Time) {
 	c.recent = append(c.recent, o)
 }
 
+// A file truncated and refilled between refreshes may still have the same
+// inode and a larger size. Sample the previous read boundary before appending.
+func boundary(f *os.File, offset int64) (uint32, error) {
+	var buf [4096]byte
+	n := min(offset, int64(len(buf)))
+	if _, err := f.ReadAt(buf[:n], offset-n); err != nil {
+		return 0, err
+	}
+	return crc32.ChecksumIEEE(buf[:n]), nil
+}
+
 func (c *cursor) refresh(path string, hook bool, now time.Time) error {
 	info, err := os.Lstat(path)
 	if os.IsNotExist(err) {
@@ -131,6 +144,15 @@ func (c *cursor) refresh(path string, hook bool, now time.Time) error {
 		return err
 	}
 	defer f.Close()
+	if c.offset > 0 {
+		checksum, err := boundary(f, c.offset)
+		if err != nil {
+			return err
+		}
+		if checksum != c.boundary {
+			*c = cursor{info: info, series: timeSeries{buckets: map[time.Time]*ActivityBucket{}}, last: map[string]time.Time{}}
+		}
+	}
 	// Stop at the snapshot boundary. Retry a partially appended line next time.
 	reader := bufio.NewReaderSize(io.NewSectionReader(f, c.offset, info.Size()-c.offset), 64<<10)
 	var line []byte
@@ -145,7 +167,8 @@ func (c *cursor) refresh(path string, hook bool, now time.Time) error {
 			continue
 		}
 		if errors.Is(err, io.EOF) {
-			return nil
+			c.boundary, err = boundary(f, c.offset)
+			return err
 		}
 		if err != nil {
 			return err

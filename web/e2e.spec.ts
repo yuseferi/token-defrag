@@ -37,10 +37,13 @@ test("embedded dashboard works offline and uses the same settings as CLI", async
   });
   page.on("dialog", (d) => d.accept());
   const shot = async (name: string) => {
-    if (process.env.TD_SCREENSHOTS)
+    if (process.env.TD_SCREENSHOTS) {
+      await page.mouse.move(0, 0);
+      await page.evaluate(() => window.scrollTo(0, 0));
       await page.screenshot({
         path: join(process.env.TD_SCREENSHOTS, name + ".png"),
       });
+    }
   };
   const click = async (name: string) =>
     page.getByRole("button", { name, exact: true }).click();
@@ -67,34 +70,42 @@ test("embedded dashboard works offline and uses the same settings as CLI", async
     expect(new URL(page.url()).hash).toBe("");
     await page.reload();
     await click("Integrations");
-    await click("Install in shadow mode");
-    await expect(page.getByRole("status")).toContainText("shadow");
+    await expect(page.getByText(/proxy/i)).not.toBeVisible();
+    await click("Install for Claude Code");
+    await expect(page.getByRole("status")).toContainText("measure only");
     expect(cli("claude", "doctor")).toContain("hook: shadow");
-    await page
-      .getByRole("group", { name: "Hook mode" })
-      .getByText("Live")
-      .click();
-    await expect(page.getByRole("status")).toContainText("live");
+    await page.getByRole("switch", { name: "Optimize Claude Code" }).click();
+    await expect(page.getByRole("status")).toContainText(
+      "optimization enabled",
+    );
     expect(cli("claude", "doctor")).toContain("hook: live");
-    await click("Install plugin");
+    await click("Install for OpenCode");
     await expect(page.getByRole("status")).toContainText("installed");
-    await page
-      .getByRole("group", { name: "Shared mode" })
-      .getByText("Live")
-      .click();
-    await expect(page.getByText("Shared default · live")).toBeVisible();
+    await page.getByRole("switch", { name: "Optimize OpenCode" }).click();
+    await expect(
+      page.getByRole("switch", { name: "Optimize OpenCode" }),
+    ).toBeChecked();
+    expect(JSON.parse(cli("stats", "--json")).mode).toBe("shadow");
+    await expect(page.getByText(/optional proxy/)).not.toBeVisible();
     await click("Pause all");
     await expect(page.getByText("Processing paused globally")).toBeVisible();
     await expect(
-      page.getByRole("group", { name: "Shared mode" }).getByText("Live"),
+      page.getByRole("switch", { name: "Optimize OpenCode" }),
     ).toBeDisabled();
     await click("Resume");
-    await expect(page.getByText("Shared default · shadow")).toBeVisible();
+    await expect(
+      page.getByRole("switch", { name: "Optimize OpenCode" }),
+    ).toBeChecked();
+    await page.getByRole("switch", { name: "Optimize OpenCode" }).click();
+    await expect(
+      page.getByRole("switch", { name: "Optimize OpenCode" }),
+    ).not.toBeChecked();
+    expect(cli("claude", "doctor")).toContain("hook: live");
     await shot("controls");
-    await click("Remove plugin");
-    await expect(page.getByRole("status")).toContainText("absent");
-    await click("Remove hook");
-    await expect(page.getByText("Install in shadow mode")).toBeVisible();
+    await click("Remove from OpenCode");
+    await expect(page.getByRole("status")).toContainText("removed");
+    await click("Remove from Claude Code");
+    await expect(page.getByText("Install for Claude Code")).toBeVisible();
     expect(cli("claude", "doctor")).toContain("hook: absent");
     cli("off");
     await click("Check settings");
@@ -102,17 +113,41 @@ test("embedded dashboard works offline and uses the same settings as CLI", async
     cli("on");
     const stats = join(env.TOKENDEFRAG_HOME, "stats");
     mkdirSync(stats, { recursive: true });
+    // A user with only OpenCode should see no unrelated charts or counters.
+    writeFileSync(
+      join(stats, "ledger.jsonl"),
+      JSON.stringify({
+        v: 1,
+        t: new Date().toISOString(),
+        agent: "opencode",
+        live: true,
+        approx_tokens_saved: 84,
+      }) + "\n",
+    );
+    await click("Overview");
+    await click("Refresh");
+    await expect(page.locator(".meter")).toHaveCount(1);
+    await expect(page.locator(".meter")).toContainText("OpenCode");
+    await expect(page.locator("main")).not.toContainText(
+      /Claude|Pi context|proxy/,
+    );
     const requests = [],
       hooks = [];
-    const now = process.env.TD_SCREENSHOTS
-      ? new Date().setUTCHours(0, 0, 0, 0)
-      : Date.now() - 5000;
-    for (let i = 0; i < 7; i++) {
-      const t = new Date(now - (6 - i) * 86400000).toISOString();
-      for (let j = 0; j < [22, 39, 15, 49, 25, 42, 30][i]; j++) {
+    const now = Date.now();
+    for (let i = 0; i < 14; i++) {
+      for (
+        let j = 0;
+        j < [14, 33, 19, 28, 25, 29, 20, 22, 39, 15, 49, 25, 42, 30][i];
+        j++
+      ) {
+        const t = new Date(
+          now -
+            (13 - i) * 86400000 -
+            Math.min((50 - j) * 19000, now % 86400000),
+        ).toISOString();
         const agent = ["claude", "opencode", "pi", "opencode"][j % 4],
           live = j % 4 !== 1,
-          n = (i + 2) * 76 + j * 5;
+          n = ((i % 7) + 2) * 76 + j * 5;
         requests.push(
           JSON.stringify({
             v: 1,
@@ -128,7 +163,15 @@ test("embedded dashboard works offline and uses the same settings as CLI", async
             baseline: { input_tokens: 811 + n },
             before_usd: 0.02,
             after_usd: 0.01,
-            rules: { [j % 3 ? "noise_strip" : "large_output_trim"]: n },
+            rules: {
+              [j % 7 === 0
+                ? "json_minify"
+                : j % 5 === 0
+                  ? "duplicate_result"
+                  : j % 3
+                    ? "noise_strip"
+                    : "large_output_trim"]: n,
+            },
           }),
         );
         hooks.push(
@@ -137,7 +180,7 @@ test("embedded dashboard works offline and uses the same settings as CLI", async
             t,
             live: j % 2 === 0,
             estimated_before: 4920,
-            estimated_after: 3210 + i * 37,
+            estimated_after: 3210 + (i % 7) * 37,
             duration_us: 1520,
           }),
         );
@@ -150,6 +193,10 @@ test("embedded dashboard works offline and uses the same settings as CLI", async
     await expect(page.locator(".bar")).toHaveCount(7);
     await expect(page.getByText("259,324")).toBeVisible();
     await shot("overview");
+    await page.locator(".bar").first().focus();
+    await expect(page.getByRole("tooltip")).toContainText("OpenCode");
+    await click("Collapse sidebar");
+    await click("Expand sidebar");
     await click("Insights");
     await shot("insights");
     await click("Overview");
@@ -159,6 +206,26 @@ test("embedded dashboard works offline and uses the same settings as CLI", async
     await expect(page.locator("tbody tr").first()).toBeVisible();
     expect(await page.content()).not.toContain("private-session");
     await shot("activity");
+    await click("Next page");
+    await expect(page.getByText(/11–20 of/)).toBeVisible();
+    await page.getByLabel("Search activity").fill("OpenCode");
+    await expect(page.locator("tbody tr").first()).toContainText("OpenCode");
+    await page.getByLabel("Filter outcome").selectOption("failed");
+    await expect(page.getByText("No matching activity")).toBeVisible();
+    await click("Settings");
+    await page.getByLabel("Refresh interval").selectOption("0");
+    await expect(page.getByText(/Manual refresh/)).toBeVisible();
+    const trim = page.getByRole("switch", {
+      name: "Allow middle-line trimming",
+    });
+    await trim.click();
+    await expect(trim).not.toBeChecked();
+    await expect(page.getByText("Numeric ledgers")).toBeVisible();
+    await shot("settings");
+    await page.reload();
+    await click("Settings");
+    await expect(trim).not.toBeChecked();
+    await expect(page.getByLabel("Refresh interval")).toHaveValue("0");
     await click("Insights");
     await expect(page.getByText("noise strip")).toBeVisible();
     await page.setViewportSize({ width: 375, height: 812 });
@@ -166,7 +233,13 @@ test("embedded dashboard works offline and uses the same settings as CLI", async
     await page.getByRole("button", { name: /Theme:/ }).click();
     await page.getByRole("button", { name: /Theme:/ }).click();
     await expect(page.locator("html")).toHaveAttribute("data-theme", "light");
-    for (const tab of ["Overview", "Integrations", "Activity", "Insights"]) {
+    for (const tab of [
+      "Overview",
+      "Integrations",
+      "Activity",
+      "Insights",
+      "Settings",
+    ]) {
       await click(tab);
       expect(
         await page.evaluate(() => document.documentElement.scrollWidth),

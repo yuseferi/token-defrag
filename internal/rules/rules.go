@@ -919,7 +919,7 @@ func trimDigest(text string) string {
 
 // TrimStandalone cleans and trims a single large output. A hook cannot verify
 // references into earlier messages. Store the original before using the result.
-func TrimStandalone(original, id, command, home string) (string, RecoveryFile) {
+func TrimStandalone(original, id, command, home string, allowTrim bool) (string, RecoveryFile) {
 	if command == "" || protectedPath.MatchString(command) || strings.Contains(original, "[TokenDefrag:") {
 		return "", RecoveryFile{}
 	}
@@ -932,7 +932,7 @@ func TrimStandalone(original, id, command, home string) (string, RecoveryFile) {
 	digest := trimDigest(original)
 	cleaned, _ := losslessRewrite(original, cfg.LosslessMinTokens, int64(cfg.LargeOutputTokens))
 	trimmed := cleaned + "\n" + outputRecoveryNote(cfg, id, digest)
-	if size := tokens(cleaned); size > int64(cfg.LargeOutputTokens) {
+	if size := tokens(cleaned); allowTrim && size > int64(cfg.LargeOutputTokens) {
 		if candidate := trimOutput(cleaned, cfg, id, digest); tokens(candidate)*4 <= size*3 {
 			trimmed = candidate
 		}

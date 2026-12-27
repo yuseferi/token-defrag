@@ -74,7 +74,7 @@ func runClaudeHook(args []string, in io.Reader, out, diagnostics io.Writer) int 
 		metric.Micros = time.Since(start).Microseconds()
 		shadow.RecordHook(home, metric)
 	}()
-	shorter, file := rules.TrimStandalone(text, event.ID, event.Input.Command, home)
+	shorter, file := rules.TrimStandalone(text, event.ID, event.Input.Command, home, !shadow.CleanupOnly())
 	if shorter == "" {
 		return 0
 	}

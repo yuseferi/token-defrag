@@ -1,5 +1,12 @@
 import { expect, test } from "vitest";
-import { points, summarize, rate, type Bucket, type Overview } from "./data";
+import {
+  changes,
+  points,
+  summarize,
+  rate,
+  type Bucket,
+  type Overview,
+} from "./data";
 const counts = {
   observed: 10,
   rewritten: 3,
@@ -40,4 +47,24 @@ test("keeps gaps and UTC days across month boundaries", () => {
     activity: { buckets: [fixture] },
   } as Overview;
   expect(points(data, "7d").map((x) => x.total)).toEqual([0, 304, 0]);
+});
+test("trends exclude partial hours and undefined or negative baselines", () => {
+  const data = {
+    now: "2026-12-01T22:15:00Z",
+    previous: [fixture],
+    activity: {
+      buckets: [
+        fixture,
+        fixture,
+        { ...fixture, start: "2026-12-01T22:00:00Z" },
+      ],
+    },
+  } as Overview;
+  expect(changes(data)).toEqual([100, null, 100, 100]);
+  expect(changes({ ...data, previous: null })).toEqual([
+    null,
+    null,
+    null,
+    null,
+  ]);
 });

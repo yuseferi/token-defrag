@@ -327,7 +327,7 @@ i {
   background: var(--color);
   margin-right: 7px;
 }
-rect {
+.bar rect {
   fill: var(--color);
 }
 .meter {

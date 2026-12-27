@@ -187,7 +187,7 @@ func Main(args []string, stdout, stderr io.Writer) int {
 		off := (args[0] == "live" && len(args) == 2 && args[1] == "off") || (args[0] == "shadow" && len(args) == 2 && args[1] == "on")
 		switch {
 		case on:
-			if err := integrations.SetMode(shadow.ModeLive); err != nil {
+			if err := integrations.SetSharedMode(shadow.ModeLive); err != nil {
 				fmt.Fprintln(stderr, "tokendefrag:", err)
 				return 1
 			}
@@ -197,7 +197,7 @@ func Main(args []string, stdout, stderr io.Writer) int {
 			fmt.Fprintln(stdout, "`tokendefrag live off` restores shadow mode except for explicit --live hooks; `tokendefrag off` bypasses everything.")
 			return 0
 		case off:
-			if err := integrations.SetMode(shadow.ModeShadow); err != nil {
+			if err := integrations.SetSharedMode(shadow.ModeShadow); err != nil {
 				fmt.Fprintln(stderr, "tokendefrag:", err)
 				return 1
 			}

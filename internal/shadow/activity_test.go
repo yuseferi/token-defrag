@@ -46,6 +46,10 @@ func TestIncrementalIndex(t *testing.T) {
 	check(1)
 	appendLine(line + "\n")
 	check(2)
+	if err := os.WriteFile(path, []byte(strings.Repeat(line+"\n", 3)), 0600); err != nil {
+		t.Fatal(err)
+	}
+	check(3)
 	if err := os.Remove(path); err != nil {
 		t.Fatal(err)
 	}

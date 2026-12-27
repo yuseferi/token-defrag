@@ -6,12 +6,13 @@ export const integrations = [
 ] as const;
 export type ID = (typeof integrations)[number];
 export const names: Record<ID, string> = {
-  "claude-hook": "Claude hook",
+  "claude-hook": "Claude Code",
   opencode: "OpenCode",
-  claude: "Claude proxy",
+  claude: "Claude launcher",
   pi: "Pi",
 };
 export type Config = {
+  cleanupOnly: boolean;
   mode: string;
   claude: {
     mode: string;
@@ -20,6 +21,7 @@ export type Config = {
     differentBinary: boolean;
   };
   opencode: string;
+  opencodeMode?: string;
 };
 type Counts = {
   observed: number;
@@ -28,6 +30,7 @@ type Counts = {
   estimated_tokens_unapplied: number;
 };
 type Hook = {
+  estimated_before?: number;
   outputs: number;
   shorter: number;
   estimated_token_reduction: number;
@@ -44,6 +47,7 @@ export type Bucket = {
   pi: Counts;
 };
 export type Overview = {
+  previous?: Bucket[] | null;
   config: Config;
   version: string;
   since: string;
@@ -69,6 +73,16 @@ export const ranges = {
 };
 export type Range = keyof typeof ranges;
 export const fmt = (n: number) => n.toLocaleString("en-US");
+// A fresh install should not look like a dashboard full of inactive products.
+export function observed(buckets: Bucket[]) {
+  return integrations.filter((id) =>
+    buckets.some((b) =>
+      id === "claude-hook"
+        ? b.claude_hook.live.outputs + b.claude_hook.shadow.outputs > 0
+        : (id === "claude" ? b.claude_proxy : b[id]).observed > 0,
+    ),
+  );
+}
 export const stamp = (s: string) =>
   new Date(s).toLocaleString("en-US", {
     timeZone: "UTC",
@@ -89,6 +103,7 @@ export function summarize(buckets: Bucket[]) {
     requests: 0,
     rewritten: 0,
     outputs: 0,
+    hookBefore: 0,
     returned: 0,
     shadow: 0,
     potential: 0,
@@ -104,6 +119,7 @@ export function summarize(buckets: Bucket[]) {
       totals.rules[name] = (totals.rules[name] ?? 0) + n;
     const { live, shadow } = b.claude_hook;
     totals.outputs += live.outputs;
+    totals.hookBefore += live.estimated_before ?? 0;
     totals.returned += live.shorter;
     totals.shadow += shadow.outputs;
     totals.potential += shadow.estimated_token_reduction;
@@ -125,6 +141,31 @@ export function summarize(buckets: Bucket[]) {
     ...totals,
     total: Object.values(totals.removed).reduce((a, b) => a + b, 0),
   };
+}
+
+export function changes(data: Overview) {
+  const current = summarize(
+    data.activity.buckets.filter(
+      (b) =>
+        Date.parse(b.start) <
+        Math.floor(Date.parse(data.now) / 3600000) * 3600000,
+    ),
+  );
+  const previous = summarize(data.previous ?? []);
+  return (["total", "savings", "rewritten", "returned"] as const).map((k) => {
+    if (
+      previous[k] <= 0 ||
+      (k === "savings" && !current.priced) ||
+      (k === "returned" && !current.outputs) ||
+      (k === "rewritten" && !current.requests) ||
+      (k === "total" &&
+        !current.requests &&
+        !current.outputs &&
+        !current.piObservations)
+    )
+      return null;
+    return Math.round(((current[k] - previous[k]) * 1000) / previous[k]) / 10;
+  });
 }
 
 // Fill calendar gaps rather than plotting nonconsecutive hours as neighbours.

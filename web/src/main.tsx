@@ -10,11 +10,17 @@ import {
   Sun,
   Moon,
   Settings2,
+  Plug,
+  PanelLeft,
+  TrendingDown,
+  TrendingUp,
+  Minus,
 } from "lucide-react";
 import mark from "../../docs/assets/mark.svg";
+import { Feed, Insights, Settings } from "./views";
 import { Controls } from "./controls";
 import {
-  integrations,
+  observed,
   names,
   ranges,
   fmt,
@@ -22,10 +28,12 @@ import {
   points,
   rate,
   summarize,
+  changes,
   type Range,
   type Overview,
 } from "./data";
 import "./style.css";
+import "./layout.css";
 
 // The fragment never reaches the HTTP server. Keep the key in this tab only.
 const key =
@@ -56,13 +64,14 @@ async function api(path: string, body?: unknown) {
 }
 
 function Trend({ data, range }: { data: Overview; range: Range }) {
+  const integrations = observed(data.activity.buckets);
   const bins = points(data, range),
     max = Math.max(1, ...bins.map((b) => b.total)),
     [selected, select] = useState<number | null>(null);
   const active = bins[selected ?? -1];
   return (
     <article className="trend">
-      <h2>Live reductions</h2>
+      <h2>Tokens removed over time</h2>
       <p>Estimated tokens removed · UTC {max > 1 && `· Peak ${fmt(max)}`}</p>
       <div className="plot">
         {bins.map((b, i) => {
@@ -77,6 +86,21 @@ function Trend({ data, range }: { data: Overview; range: Range }) {
               onBlur={() => select(null)}
               aria-label={`${b.label}: ${fmt(b.total)} estimated tokens removed`}
             >
+              {active === b && (
+                <span
+                  role="tooltip"
+                  className={`tip ${i < bins.length / 3 ? "left" : i >= (bins.length * 2) / 3 ? "right" : ""}`}
+                >
+                  <strong>{b.label} UTC</strong>
+                  {integrations.map((id) => (
+                    <span key={id}>
+                      <i className={id} />
+                      {names[id]}
+                      <strong>{fmt(b.removed[id])}</strong>
+                    </span>
+                  ))}
+                </span>
+              )}
               <svg
                 viewBox="0 0 40 100"
                 preserveAspectRatio="none"
@@ -123,9 +147,11 @@ function Trend({ data, range }: { data: Overview; range: Range }) {
   );
 }
 function Metrics({ data, range }: { data: Overview; range: Range }) {
+  const integrations = observed(data.activity.buckets);
   const s = summarize(data.activity.buckets);
+  const delta = changes(data);
   const cards = [
-    ["Est. tokens removed", fmt(s.total), "Live edits across integrations"],
+    ["Est. tokens removed", fmt(s.total), "From applied changes only"],
     [
       "Est. API savings",
       s.priced
@@ -142,25 +168,57 @@ function Metrics({ data, range }: { data: Overview; range: Range }) {
     [
       "Requests rewritten",
       fmt(s.rewritten),
-      `${rate(s.rewritten, s.requests)} of ${fmt(s.requests)} observed · proxy + OpenCode`,
+      `${rate(s.rewritten, s.requests)} of ${fmt(s.requests)} observed requests`,
     ],
     [
-      "Bash replacements",
+      "Claude Code outputs shortened",
       fmt(s.returned),
-      `${fmt(s.outputs)} live hook observations`,
+      `${fmt(s.outputs)} Bash results in optimize mode`,
     ],
   ];
   return (
     <>
       <div className="cards">
-        {cards.map(([label, value, detail]) => (
-          <article key={label}>
-            <h3>{label}</h3>
-            <b>{value}</b>
-            <small>{detail}</small>
-          </article>
-        ))}
+        {cards.map(([label, value, detail], i) =>
+          (i === 3 && !integrations.includes("claude-hook")) ||
+          (i === 2 && !s.requests) ||
+          (i === 1 && !s.priced) ? null : (
+            <article key={label}>
+              <h3>{label}</h3>
+              <b>{value}</b>
+              <div className="delta">
+                {delta[i] != null ? (
+                  <span
+                    className={
+                      delta[i] > 0 ? "positive" : delta[i] < 0 ? "negative" : ""
+                    }
+                  >
+                    {delta[i] > 0 ? (
+                      <TrendingUp size={15} />
+                    ) : delta[i] < 0 ? (
+                      <TrendingDown size={15} />
+                    ) : (
+                      <Minus size={15} />
+                    )}
+                    {Math.abs(delta[i])}% vs prior period
+                  </span>
+                ) : range === "all" ? (
+                  "All time"
+                ) : (
+                  "No comparable baseline"
+                )}
+              </div>
+              <small>{detail}</small>
+            </article>
+          ),
+        )}
       </div>
+      {delta.some((d) => d !== null) && (
+        <small className="comparison">
+          Trends compare matching completed UTC hours against the previous
+          period.
+        </small>
+      )}
       {data.activity.buckets.length === 0 ? (
         <article className="empty">
           <Layers />
@@ -194,131 +252,66 @@ function Metrics({ data, range }: { data: Overview; range: Range }) {
           </article>
         </div>
       )}
-      <div className="split">
-        <article>
-          <h2>Potential reductions</h2>
-          <p>Excluded from live totals</p>
-          <div className="row">
-            Claude hook · {fmt(s.shadow)} shadow outputs
-            <strong>{fmt(s.potential)} tokens</strong>
-          </div>
-          <div className="row">
-            Unapplied plans · proxy, OpenCode and Pi
-            <strong>{fmt(s.unapplied)} tokens</strong>
-          </div>
-          <small>
-            Older records don’t distinguish shadow mode from skipped live edits.
-          </small>
-        </article>
-        <article>
-          <h2>Pi context</h2>
-          <p>Separate from requests and Bash outputs</p>
-          <div className="row">
-            Observations<strong>{fmt(s.piObservations)}</strong>
-          </div>
-          <div className="row">
-            Returned edits<strong>{fmt(s.piEdits)}</strong>
-          </div>
-        </article>
-      </div>
-    </>
-  );
-}
-function Feed({ data }: { data: Overview }) {
-  const [filter, set] = useState("all");
-  const rows = data.activity.recent.filter(
-    (r) => filter === "all" || filter === r.integration,
-  );
-  return (
-    <article>
-      <div className="line">
-        <h2>Recent activity</h2>
-        <select
-          aria-label="Filter integration"
-          value={filter}
-          onChange={(e) => set(e.target.value)}
-        >
-          <option value="all">All integrations</option>
-          {integrations.map((id) => (
-            <option key={id} value={id}>
-              {names[id]}
-            </option>
-          ))}
-        </select>
-      </div>
-      <p>Latest 50 observations · UTC · Token differences are estimates.</p>
-      {!rows.length ? (
-        <p>No matching observations.</p>
-      ) : (
-        <div className="scroll">
-          <table>
-            <thead>
-              <tr>
-                {[
-                  "Time",
-                  "Integration",
-                  "Outcome",
-                  "Est. tokens",
-                  "Time (ms)",
-                ].map((h) => (
-                  <th key={h}>{h}</th>
-                ))}
-              </tr>
-            </thead>
-            <tbody>
-              {rows.map((r, i) => (
-                <tr key={i}>
-                  <td>{stamp(r.time)}</td>
-                  <td>
-                    <i className={r.integration} />
-                    {names[r.integration]}
-                  </td>
-                  <td>{r.outcome}</td>
-                  <td>{fmt(r.tokens)}</td>
-                  <td>{r.ms.toFixed(2)}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
+      {!!(s.shadow || s.unapplied || s.piObservations) && (
+        <div className="split secondary">
+          {!!(s.shadow || s.unapplied) && (
+            <article>
+              <h2>Potential reductions</h2>
+              <p>Excluded from live totals</p>
+              {!!s.shadow && (
+                <div className="row">
+                  Claude Code · {fmt(s.shadow)} outputs measured only
+                  <strong>{fmt(s.potential)} tokens</strong>
+                </div>
+              )}
+              {!!s.unapplied && (
+                <>
+                  <div className="row">
+                    Changes suggested but not applied
+                    <strong>{fmt(s.unapplied)} tokens</strong>
+                  </div>
+                  <small>
+                    Includes measure-only results and skipped edits.
+                  </small>
+                </>
+              )}
+            </article>
+          )}
+          {!!s.piObservations && (
+            <article>
+              <h2>Pi context</h2>
+              <p>Separate from requests and Bash outputs</p>
+              <div className="row">
+                Observations<strong>{fmt(s.piObservations)}</strong>
+              </div>
+              <div className="row">
+                Returned edits<strong>{fmt(s.piEdits)}</strong>
+              </div>
+            </article>
+          )}
         </div>
       )}
-    </article>
-  );
-}
-function Insights({ data }: { data: Overview }) {
-  const stats = summarize(data.activity.buckets),
-    rows = Object.entries(stats.rules).sort((a, b) => b[1] - a[1]);
-  return (
-    <article>
-      <h2>Live reductions by rule</h2>
-      <p>
-        Estimates for proxy, OpenCode and Pi edits with rule attribution. Native
-        Bash results are not attributed.
-      </p>
-      {rows.length ? (
-        rows.map(([rule, n]) => (
-          <div className="meter" key={rule}>
-            <span>{rule.replaceAll("_", " ")}</span>
-            <strong>{fmt(n)}</strong>
-            <progress value={n} max={rows[0][1]} aria-label={rule} />
-          </div>
-        ))
-      ) : (
-        <p>No attributed edits in this period.</p>
-      )}
-    </article>
+    </>
   );
 }
 const pages = {
   Overview: ChartNoAxesColumn,
   Activity,
   Insights: Layers,
-  Integrations: Settings2,
+  Integrations: Plug,
+  Settings: Settings2,
 };
 function App() {
   const [page, setPage] = useState<keyof typeof pages>("Overview"),
     [range, setRange] = useState<Range>("7d");
   const [theme, setTheme] = useState(localStorage.getItem("theme") || "system");
+  const [collapsed, collapse] = useState(
+    localStorage.getItem("collapsed") === "true",
+  );
+  const [interval, changeInterval] = useState(() => {
+    const n = Number(localStorage.getItem("refresh") ?? 10);
+    return [0, 5, 10, 30, 60].includes(n) ? n : 10;
+  });
   const [data, setData] = useState<Overview>(),
     [error, setError] = useState(""),
     serial = useRef(0);
@@ -346,14 +339,18 @@ function App() {
   useEffect(() => {
     setData(undefined);
     refresh();
+  }, [range]);
+  useEffect(() => {
+    localStorage.setItem("refresh", String(interval));
+    if (!interval) return;
     const timer = setInterval(() => {
       if (!document.hidden) refresh();
-    }, 10000);
+    }, interval * 1000);
     return () => clearInterval(timer);
-  }, [range]);
+  }, [range, interval]);
   const Theme = theme === "system" ? Monitor : theme === "dark" ? Moon : Sun;
   return (
-    <>
+    <div className={collapsed ? "shell collapsed" : "shell"}>
       <header>
         <div className="wrap line">
           <div className="brand">
@@ -386,23 +383,42 @@ function App() {
           </div>
         </div>
       </header>
-      <main className="wrap">
-        <nav>
+      <aside>
+        <nav aria-label="Dashboard">
           {Object.entries(pages).map(([name, Icon]) => (
             <button
               key={name}
+              aria-label={name}
+              title={name}
               aria-current={page === name ? "page" : undefined}
-              onClick={() => setPage(name as keyof typeof pages)}
+              onClick={() => {
+                setPage(name as keyof typeof pages);
+                window.scrollTo(0, 0);
+              }}
             >
               <Icon size={17} />
-              {name}
+              <span>{name}</span>
             </button>
           ))}
         </nav>
+        <button
+          className="collapse"
+          aria-label={collapsed ? "Expand sidebar" : "Collapse sidebar"}
+          aria-expanded={!collapsed}
+          onClick={() => {
+            localStorage.setItem("collapsed", String(!collapsed));
+            collapse(!collapsed);
+          }}
+        >
+          <PanelLeft size={17} />
+          <span>Collapse sidebar</span>
+        </button>
+      </aside>
+      <main className="wrap">
         <div className="line heading">
           <h1>{page}</h1>
           <div className="actions">
-            {page !== "Integrations" && (
+            {page !== "Integrations" && page !== "Settings" && (
               <select
                 aria-label="Date range"
                 value={range}
@@ -429,6 +445,18 @@ function App() {
             {page === "Overview" && <Metrics data={data} range={range} />}
             {page === "Activity" && <Feed data={data} />}
             {page === "Insights" && <Insights data={data} />}
+            {page === "Settings" && (
+              <Settings
+                config={data.config}
+                theme={theme}
+                setTheme={setTheme}
+                interval={interval}
+                setInterval={changeInterval}
+                api={api}
+                refresh={refresh}
+                disabled={!!error}
+              />
+            )}
             {page === "Integrations" && (
               <Controls
                 data={data}
@@ -438,15 +466,18 @@ function App() {
               />
             )}
             <footer>
-              Updated {stamp(data.now)} UTC · Refreshes every 10 seconds ·
-              Estimates are not billing or plan usage.
+              Updated {stamp(data.now)} UTC ·{" "}
+              {interval
+                ? `Refreshes every ${interval} seconds`
+                : "Manual refresh"}{" "}
+              · Estimates are not billing or plan usage.
             </footer>
           </>
         ) : (
           !error && <p>Reading local measurements…</p>
         )}
       </main>
-    </>
+    </div>
   );
 }
 createRoot(document.getElementById("root")!).render(<App />);

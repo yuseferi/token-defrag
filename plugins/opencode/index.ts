@@ -145,7 +145,9 @@ export default {
     let failures = 0
     let next = 1
     let waiting: { id: number; resolve: (reply?: Reply) => void } | undefined
-    const modePath = join(process.env.TOKENDEFRAG_HOME || join(homedir(), ".tokendefrag"), "mode")
+    const home = process.env.TOKENDEFRAG_HOME || join(homedir(), ".tokendefrag")
+    const modePath = join(home, "mode")
+    const preference = join(home, "opencode-mode")
     let mode = "shadow"
     let checkedAt = -Infinity
     const readMode = () => {
@@ -155,6 +157,14 @@ export default {
         mode = readFileSync(modePath, "utf8").trim()
       } catch {
         mode = "shadow"
+      }
+      if (mode !== "off") {
+        try {
+          mode = readFileSync(preference, "utf8").trim() === "live" ? "live" : "shadow"
+        } catch (err) {
+          // Installations predating the dashboard use the global default.
+          if ((err as NodeJS.ErrnoException).code !== "ENOENT") mode = "shadow"
+        }
       }
       return mode
     }

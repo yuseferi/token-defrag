@@ -66,7 +66,7 @@ func openCode(args []string, stdout io.Writer) error {
 		if err != nil {
 			return err
 		}
-		if !knownPlugin(original) {
+		if pluginStatus(original) == "unknown" {
 			return fmt.Errorf("unrecognized OpenCode plugin; inspect index.ts before replacing it")
 		}
 	}

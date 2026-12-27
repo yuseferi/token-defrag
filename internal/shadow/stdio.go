@@ -116,7 +116,7 @@ func (p *Pending) setThread(session string) {
 func (e *Engine) serveRequest(request stdioRequest, encoder *json.Encoder) *Pending {
 	switch request.Op {
 	case "ping":
-		_ = encoder.Encode(stdioResponse{ID: request.ID, OK: true, Mode: ReadMode()})
+		_ = encoder.Encode(stdioResponse{ID: request.ID, OK: true, Mode: OpenCodeMode()})
 	case "context":
 		if ReadMode() == ModeOff {
 			_ = encoder.Encode(stdioResponse{ID: request.ID, OK: true, Mode: ModeOff})
@@ -129,7 +129,7 @@ func (e *Engine) serveRequest(request stdioRequest, encoder *json.Encoder) *Pend
 		_ = encoder.Encode(stdioResponse{ID: request.ID, OK: pending.record.Error == "", Mode: ModeShadow,
 			Saved: pending.record.Saved, Rules: pending.record.Rules, NewPrune: pending.record.NewPrune, Error: pending.record.Error})
 	case "live_context":
-		mode := ReadMode()
+		mode := OpenCodeMode()
 		if mode != ModeLive || !e.live || request.Session == "" {
 			_ = encoder.Encode(stdioResponse{ID: request.ID, OK: true, Mode: mode})
 			return nil

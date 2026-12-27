@@ -108,6 +108,15 @@ func TestClaudeHookUniqueLog(t *testing.T) {
 	if !strings.Contains(out, "omitted") || !strings.Contains(out, "TD-4821") || !strings.Contains(out, "module 899") {
 		t.Fatal("expected trimming with diagnostic and tail preserved")
 	}
+	if err := shadow.SetCleanupOnly(true); err != nil {
+		t.Fatal(err)
+	}
+	if out, _ := invokeHook(t, strings.Join(parts, ""), "--live"); out != "" {
+		t.Fatal("cleanup-only mode omitted unique lines")
+	}
+	if out, _ := invokeHook(t, input, "--live"); !strings.Contains(out, "previous line repeated") {
+		t.Fatal("cleanup-only mode disabled repeat compression")
+	}
 }
 
 func TestClaudeHookBypass(t *testing.T) {

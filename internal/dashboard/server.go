@@ -91,13 +91,36 @@ func handler(host, secret, version string) http.Handler {
 			http.Error(w, "invalid range", 400)
 			return
 		}
-		activity, err := index.Snapshot(shadow.Home(), since)
+		// Use one snapshot so comparisons and the current view observe the
+		// same ledger. Compare only complete UTC hours in both windows.
+		var prior time.Time
+		if !since.IsZero() {
+			span := map[string]int{"today": 1, "24h": 1, "7d": 7, "": 7, "30d": 30}[r.URL.Query().Get("range")]
+			prior = since.AddDate(0, 0, -span)
+		}
+		activity, err := index.Snapshot(shadow.Home(), prior)
 		if err != nil {
 			http.Error(w, "unable to read activity", 500)
 			return
 		}
-		_ = json.NewEncoder(w).Encode(map[string]any{"activity": activity, "config": integrations.Inspect(), "version": version, "since": since, "now": now})
+		var previous []shadow.ActivityBucket
+		if !since.IsZero() {
+			cutoff := prior.Add(now.Truncate(time.Hour).Sub(since))
+			for len(activity.Buckets) > 0 && activity.Buckets[0].Start.Before(since) {
+				b := activity.Buckets[0]
+				activity.Buckets = activity.Buckets[1:]
+				if b.Start.Before(cutoff) {
+					previous = append(previous, b)
+				}
+			}
+			for n := len(activity.Recent); n > 0 && activity.Recent[n-1].Time.Before(since); n-- {
+				activity.Recent = activity.Recent[:n-1]
+			}
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{"activity": activity, "previous": previous, "config": integrations.Inspect(), "version": version, "since": since, "now": now})
 	})
+	api.HandleFunc("GET /api/v1/storage", storageHandler)
+	api.HandleFunc("POST /api/v1/storage/cleanup", storageHandler)
 	api.HandleFunc("POST /api/v1/settings", func(w http.ResponseWriter, r *http.Request) {
 		if r.Header.Get("Content-Type") != "application/json" {
 			http.Error(w, "JSON required", 415)

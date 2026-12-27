@@ -82,7 +82,9 @@ modify Pi's transcript or make network calls. See the [Pi extension guide](../pl
 `tokendefrag dashboard` listens on `127.0.0.1` only while the command runs. The private
 link contains a random session key in its URL fragment. Keep the link private. The page
 removes the fragment and keeps the key in tab session storage. Stopping the process
-invalidates it. The selected theme is kept in local storage for that browser origin.
+invalidates it. The theme, refresh interval and sidebar preference are kept in local storage
+for that browser origin. The dashboard reports managed storage sizes and can remove expired
+recovery and replay files after confirmation.
 
 The dashboard reads local numeric ledgers and inspects integration settings. It returns
 aggregates, a recent activity list with fixed categories and timing, and configuration
@@ -106,6 +108,8 @@ owner-only permissions:
 | Path | Contents |
 |---|---|
 | `mode` | `shadow`, `live`, or `off` |
+| `opencode-mode` | Optional OpenCode-only preference set by the dashboard. Global pause takes precedence. |
+| `hook-trim` | Native hook middle-line trimming preference (`enabled` by default, or `disabled`) |
 | `stats/claude-hook.jsonl` | One line per supported Bash output: schema version, timestamp, live flag, estimated before/after tokens, processing duration and failure flag. No commands, paths, tool IDs, session IDs or output text. |
 | `stats/ledger.jsonl` | One line per measured request: time, agent, pseudonymous session, model ID, message count, token usage when visible, would-be usage and cost, approximate tokens per rule, summary-recall counts, planning time, and error codes. When local validation rejects a rewrite, the `validation` field records structural reason codes for the original and proposed requests (`ok` means the original passed). Never content, paths, or credentials. |
 | `condensed/`, `history/` | Live mode only: original text for recovery pointers, including opt-in JSON tables, grouped grep results, overlapping reads and summarized turns. Exact duplicate references reuse a complete result in context without saving another copy. This is **content**. |

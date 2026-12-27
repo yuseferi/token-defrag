@@ -75,7 +75,8 @@ to avoid processing output twice. Check `tokendefrag stats --since 1d` afterward
 The V2 plugin shortens fresh text results and failed shell logs while keeping the exit status.
 Run `tokendefrag stats --since 1d` after a session to see activity.
 
-`tokendefrag live on` and `tokendefrag live off` control the OpenCode plugin and the Claude
+In the dashboard, use **Integrations → OpenCode → Optimize** to change only OpenCode.
+The CLI commands `tokendefrag live on` and `tokendefrag live off` reset this preference and control the OpenCode plugin and the Claude
 CLI proxy's default mode. They don't change the native Claude hook. To remove the plugin,
 run `tokendefrag opencode uninstall`.
 

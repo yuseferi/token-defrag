@@ -3,7 +3,9 @@
 package integrations
 
 import (
+	"crypto/sha256"
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
@@ -23,9 +25,11 @@ type Hook struct {
 
 // State reports configuration, not proof that an agent has loaded it.
 type State struct {
-	Mode     string `json:"mode"`
-	Claude   Hook   `json:"claude"`
-	OpenCode string `json:"opencode"`
+	CleanupOnly  bool   `json:"cleanupOnly"`
+	Mode         string `json:"mode"`
+	Claude       Hook   `json:"claude"`
+	OpenCode     string `json:"opencode"`
+	OpenCodeMode string `json:"opencodeMode,omitempty"`
 }
 
 type Change struct {
@@ -36,14 +40,21 @@ type Change struct {
 
 var binaryLine = regexp.MustCompile(`(?m)^const defaultBinary = "(?:[^"\\\n]|\\.)*"$`)
 
-func knownPlugin(data []byte) bool {
+func pluginStatus(data []byte) string {
 	// The original installer only substituted the executable path.
 	normalized := binaryLine.ReplaceAllString(string(data), `const defaultBinary = "tokendefrag"`)
-	return normalized == plugin.Source
+	if normalized == plugin.Source {
+		return "installed"
+	}
+	// Recognize only the exact pre-dashboard plugin for a safe upgrade.
+	if fmt.Sprintf("%x", sha256.Sum256([]byte(normalized))) == "45b14bac50ec1e6039c02fabf6e7c2162c2273dbb16f60a7bf6e591f86918040" {
+		return "upgrade"
+	}
+	return "unknown"
 }
 
 func Inspect() State {
-	s := State{Mode: shadow.ReadMode(), OpenCode: "absent"}
+	s := State{Mode: shadow.ReadMode(), OpenCode: "absent", CleanupOnly: shadow.CleanupOnly()}
 	if err := claudeSettings([]string{"doctor"}, io.Discard, &s.Claude); err != nil {
 		s.Claude.Mode = "unknown"
 	}
@@ -51,8 +62,11 @@ func Inspect() State {
 	if info, err := os.Lstat(path); !os.IsNotExist(err) {
 		s.OpenCode = "unknown"
 		if err == nil && info.Mode().IsRegular() {
-			if data, err := os.ReadFile(path); err == nil && knownPlugin(data) {
-				s.OpenCode = "installed"
+			if data, err := os.ReadFile(path); err == nil {
+				s.OpenCode = pluginStatus(data)
+				if s.OpenCode == "installed" {
+					s.OpenCodeMode = shadow.OpenCodeMode()
+				}
 			}
 		}
 	}
@@ -82,6 +96,20 @@ func locked(change func() error) error {
 
 func SetMode(mode string) error { return locked(func() error { return shadow.WriteMode(mode) }) }
 
+// The explicit CLI live on/off commands continue to target both integrations.
+func SetSharedMode(mode string) error {
+	return locked(func() error {
+		if err := shadow.WriteMode(mode); err != nil {
+			return err
+		}
+		err := os.Remove(filepath.Join(shadow.Home(), "opencode-mode"))
+		if os.IsNotExist(err) {
+			return nil
+		}
+		return err
+	})
+}
+
 var ErrConflict = errors.New("settings changed; refresh and try again")
 
 func Apply(c Change) error {
@@ -91,15 +119,16 @@ func Apply(c Change) error {
 			return ErrConflict
 		}
 		switch c.Target {
+		case "trim":
+			if c.Action == "enabled" || c.Action == "disabled" {
+				return shadow.SetCleanupOnly(c.Action == "disabled")
+			}
 		case "global":
 			if c.Action == "pause" {
 				return shadow.WriteMode(shadow.ModeOff)
 			}
 			if c.Action == "resume" && state.Mode == shadow.ModeOff {
 				return shadow.WriteMode(shadow.ModeShadow)
-			}
-			if state.Mode != shadow.ModeOff && (c.Action == shadow.ModeLive || c.Action == shadow.ModeShadow) {
-				return shadow.WriteMode(c.Action)
 			}
 		case "claude":
 			if state.Claude.Mode == "unknown" || state.Claude.Manual {
@@ -120,6 +149,16 @@ func Apply(c Change) error {
 			}
 			return claudeSettings(args, io.Discard, &Hook{})
 		case "opencode":
+			if c.Action == "install" && state.OpenCode == "absent" {
+				// A new dashboard install always starts in measure-only mode,
+				// even when live rewriting was enabled for another integration.
+				if err := shadow.SetOpenCodeMode(shadow.ModeShadow); err != nil {
+					return err
+				}
+			}
+			if state.OpenCode == "installed" && state.Mode != shadow.ModeOff && (c.Action == shadow.ModeShadow || c.Action == shadow.ModeLive) {
+				return shadow.SetOpenCodeMode(c.Action)
+			}
 			if c.Action == "install" || c.Action == "uninstall" {
 				return openCode([]string{c.Action}, io.Discard)
 			}
