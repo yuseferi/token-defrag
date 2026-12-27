@@ -23,12 +23,17 @@ import (
 // retentionDays is how long saved state and stored originals are kept.
 const retentionDays = 30
 
-// runClaude starts Claude Code with ANTHROPIC_BASE_URL pointing at a local
-// proxy that lives as long as the child. A leading --live or --shadow chooses
-// the mode for this session; every other argument passes through to Claude Code.
+// runClaude selects a session-scoped native mod or the original proxy launcher.
+// Only the latter sets ANTHROPIC_BASE_URL.
 func runClaude(args []string, stderr io.Writer) int {
 	override := ""
-	for len(args) > 0 && (args[0] == "--live" || args[0] == "--shadow") {
+	native := false
+	for len(args) > 0 && (args[0] == "--live" || args[0] == "--shadow" || args[0] == "--native") {
+		if args[0] == "--native" {
+			native = true
+			args = args[1:]
+			continue
+		}
 		override, args = strings.TrimPrefix(args[0], "--"), args[1:]
 	}
 	binary := os.Getenv("TOKENDEFRAG_CLAUDE")
@@ -48,7 +53,26 @@ func runClaude(args []string, stderr io.Writer) int {
 	switch {
 	case shadow.ReadMode() == shadow.ModeOff:
 	case os.Getenv("CLAUDE_CODE_USE_BEDROCK") != "" || os.Getenv("CLAUDE_CODE_USE_VERTEX") != "":
-		fmt.Fprintln(stderr, "tokendefrag: Bedrock and Vertex sessions are not supported by the proxy yet; starting Claude Code unchanged.")
+		fmt.Fprintln(stderr, "tokendefrag: Bedrock and Vertex sessions are not supported by this launcher; starting Claude Code unchanged.")
+	case native:
+		if override == "live" {
+			shadow.Retain(shadow.Home(), retentionDays*24*time.Hour)
+		}
+		dir, err := os.MkdirTemp("", "td-native-")
+		if err != nil {
+			return 1
+		}
+		defer os.RemoveAll(dir)
+		if err := writeNativePlugin(dir, override == "live", true); err != nil {
+			fmt.Fprintln(stderr, "tokendefrag: cannot prepare native plugin")
+			return 1
+		}
+		command.Args = append([]string{path, "--plugin-dir=" + dir}, args...)
+		command.Env = append(command.Env, "TOKENDEFRAG_CLAUDE_NATIVE=1")
+		if override == "" {
+			override = "shadow"
+		}
+		fmt.Fprintf(stderr, "tokendefrag: experimental native request mode (%s); verify plugin activity in stats.\n", override)
 	default:
 		table, err := loadPrices("")
 		if err != nil {

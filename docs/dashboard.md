@@ -40,7 +40,8 @@ No Node runtime, separate database, account or external web resources are requir
   for live records with both measurements and pricing.
   The dashboard reads the ledger only; unlike `stats`, it doesn't join OpenCode database
   usage later. The native hook has no price information.
-- **Requests rewritten** counts Claude proxy and OpenCode rewrites over observed requests.
+- **Requests rewritten** counts Claude request-level edits (native full-context mode or
+  proxy) and OpenCode rewrites over observed requests.
   **Bash replacements** count native hook replies, not provider confirmations.
   Pi edits and context observations have their own counters.
 - **Potential reductions** show native shadow estimates separately. Older request records
@@ -80,6 +81,10 @@ This can break older recovery references. It leaves statistics and preferences i
 | Claude Code | Claude Code CLI and Desktop local Code. Start a new session after changing the installation. |
 | OpenCode | OpenCode V2 CLI and Desktop. Changes here affect only OpenCode, not Claude. |
 | Pi and Codex | Pi uses launch flags. Codex is offline estimate-only. |
+
+**Long conversations:** The Claude Code switch controls the standalone Bash integration.
+For historical edits and summaries, see [native full-context mode](commands.md#native-full-context-mode).
+It is enabled separately. Check `tokendefrag stats` for its completed step count.
 
 **Advanced:** The optional `tokendefrag claude` launcher routes a CLI session through a
 local proxy for history optimization. Neither desktop app requires it. The CLI commands

@@ -28,7 +28,7 @@ func runClaudeHook(args []string, in io.Reader, out, diagnostics io.Writer) int 
 		return 1
 	}
 	home := shadow.Home()
-	if os.Getenv("TOKENDEFRAG_CLAUDE_PROXY") != "" || !filepath.IsAbs(home) || shadow.ReadMode() == shadow.ModeOff {
+	if os.Getenv("TOKENDEFRAG_CLAUDE_PROXY") != "" || os.Getenv("TOKENDEFRAG_CLAUDE_NATIVE") != "" || !filepath.IsAbs(home) || shadow.ReadMode() == shadow.ModeOff {
 		return 0
 	}
 	data, err := io.ReadAll(io.LimitReader(in, maxHookBytes+1))

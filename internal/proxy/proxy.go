@@ -20,6 +20,7 @@ import (
 	"time"
 
 	"github.com/yuseferi/token-defrag/internal/pricing"
+	"github.com/yuseferi/token-defrag/internal/rules"
 	"github.com/yuseferi/token-defrag/internal/shadow"
 	"github.com/yuseferi/token-defrag/internal/transcript"
 )
@@ -302,6 +303,10 @@ func decodeBlocks(raw json.RawMessage) ([]transcript.Block, error) {
 // plan; the request itself is unaffected. It also returns each message's
 // original bytes, which live mode re-sends for every message it did not edit.
 func planRequest(engine *shadow.Engine, body []byte, live bool) (pending *shadow.Pending, originals []json.RawMessage) {
+	return planMessages(engine, body, live, nil)
+}
+
+func planMessages(engine *shadow.Engine, body []byte, live bool, native *nativeEvent) (pending *shadow.Pending, originals []json.RawMessage) {
 	defer func() {
 		if recover() != nil {
 			pending, originals = nil, nil
@@ -329,8 +334,16 @@ func planRequest(engine *shadow.Engine, body []byte, live bool) (pending *shadow
 		messages = append(messages, transcript.Message{Role: message.Role, Content: blocks,
 			ClearAt: message.ClearAt, OutputConfig: message.OutputConfig, Origin: index + 1})
 	}
-	return engine.PlanRequest(shadow.PlanRequest{Agent: "claude", Hint: sessionHint(request.Metadata.UserID),
-		Model: request.Model, Messages: messages, Live: live}), request.Messages
+	plan := shadow.PlanRequest{Agent: "claude", Hint: sessionHint(request.Metadata.UserID), Model: request.Model, Messages: messages, Live: live}
+	if native != nil {
+		plan.Native = true
+		if request.Model == "" || rules.Validate(messages) != nil {
+			return nil, nil
+		}
+		plan.Hint = "native:" + native.Session
+		plan.NativeWindow, plan.NativePrevious = native.Window, native.Previous
+	}
+	return engine.PlanRequest(plan), request.Messages
 }
 
 // sessionHint extracts Claude Code's session UUID from metadata.user_id, so

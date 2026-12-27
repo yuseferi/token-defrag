@@ -77,6 +77,18 @@ metrics, not provider usage. Explicit Pi live mode can keep replaced tool text
 and rewrite state locally for recovery and replay. The extension does not
 modify Pi's transcript or make network calls. See the [Pi extension guide](../plugins/pi/README.md).
 
+## Native full-context mode
+
+The experimental Claude mod uses `http.fetch` and `turn.step`. Unlike the standalone
+Bash hook it can see the full Messages body, including system instructions, conversation
+history, tool inputs and results. It sends the body, session identifier and numeric
+planning metadata to the local Go executable through stdin. The bridge does not forward
+request headers or open a listening port. Claude handles the network request and response.
+The plugin runs with your local user's permissions. The same usage ledger, live recovery
+files and replay state as the request planner apply. Live recovery files may be written
+before a send even if Claude later rejects it. An empty `native.lock` coordinates commits.
+Exported plugins contain the executable path and mode. Keep their directory private.
+
 ## Local dashboard
 
 `tokendefrag dashboard` listens on `127.0.0.1` only while the command runs. The private

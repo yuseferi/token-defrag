@@ -21,6 +21,41 @@ tokendefrag eval run --budget 5 --yes             # real model calls, hard-cappe
 tokendefrag eval report                           # re-render eval-results/REPORT.md
 ```
 
+## Native full-context comparison
+
+The Bash hook can't condense older turns. To isolate that difference we used real Claude
+Code CLI 2.1.352 with a scripted loopback provider and no tools. Each turn resumed the
+conversation in a new process. The mock emitted long, repetitive assistant replies and
+reported simulated usage (serialized message bytes divided by four). The table sums the
+UTF-8 byte lengths of the compact JSON `messages` arrays from the last matching request
+per turn. These are **not measured provider tokens**, network transfer sizes or cost savings.
+
+| Fixture | Baseline | Bash hook | Native full context | CLI proxy |
+|---|---:|---:|---:|---:|
+| 10 turns, 1M model option, auto-compact set to 900k | 6,734,810 | 6,734,810 | 4,536,200 (−32.6%) | 4,536,200 (−32.6%) |
+| 21 turns, default 200k window | 6,696,900 | Not run | 6,302,495 (−5.9%) | 6,696,900 |
+
+The first fixture deliberately raises the built-in compaction threshold to compare
+history planners. Both full-context paths first summarized on turn 8. The Desktop-bundled
+2.1.337 executable, invoked from a terminal, produced the same baseline and native totals.
+The second fixture uses shorter replies. The native planner's window-aware trigger and
+cache checks deferred summarization until turn 21; through turn 20 it saved nothing.
+An earlier default-window trial with much longer replies hit Claude's own compaction first.
+The native test checks for the first and three recent prompt markers and the first reply in
+local recovery. The mock does not test factual recall, tool choices or real-model task quality.
+
+```sh
+task build
+python3 scripts/eval-claude-native.py bin/tokendefrag
+python3 scripts/eval-claude-native.py bin/tokendefrag --standard baseline native proxy
+```
+
+The [short-output fixture](#native-bash-hook) also runs the session-scoped mod and an
+exported plugin installed into a temporary Claude configuration. Both reduced the repeated
+log to 471 characters. Native shadow and a forced HTTP 400 fallback delivered the original
+20,311 characters. The test checks the rejection ledger and standalone hook bypass.
+This is separate from the earlier in-app Desktop Bash test.
+
 ## Native Bash hook
 
 Run `task build` and `python3 scripts/eval-claude-hook.py bin/tokendefrag` with Python 3

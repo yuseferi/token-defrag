@@ -1,3 +1,12 @@
+.full-context {
+  margin-top: 16px;
+  padding-top: 14px;
+  border-top: 1px solid var(--edge);
+}
+.full-context code {
+  overflow-wrap: anywhere;
+  color: var(--mint);
+}
 .cards {
   grid-template-columns: repeat(auto-fit, minmax(min(212px, 100%), 1fr));
 }

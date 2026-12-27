@@ -69,20 +69,32 @@ it. The plugin edits messages before signing. OpenCode's `compaction` hook can
 also take an extractive summary as its result and skip the summarization model
 call; that is a Phase 1b item.
 
-**Why keep the proxy.** `PostToolUse` can change a fresh tool result, but it cannot
-rewrite the full outgoing message list. The proxy handles conversation summaries,
-historical edits and response usage. The earlier mod review below concerns `session.compact`.
+**Native full-context experiment.** Claude's [mod API](https://code.claude.com/docs/en/plugins/mods/reference#fields-on-claude-codes-own-httpfetch-requests)
+exposes the outbound body at `http.fetch`, while `turn.step` provides final usage.
+The mod passes the body to a one-shot Go process. The engine plans edits, validates
+tool pairing and stores recovery data before returning a candidate. The mod changes only
+the body. On HTTP 400 or 422 after a rewrite it retries with the original and backs off.
+It does not retry transport errors. A completed step invokes Go again to reconstruct the
+plan and check its receipt before recording usage and persisting state. If the plan has
+changed, the bridge skips the commit. This trades a second local process for no persistent
+listener. A timeout or a failed commit can leave the request uncounted.
+
+For supported window sizes, the native summary trigger is capped at 60% of the reported
+model window and the target retained suffix at 30%. Minimum gain, protected prompts and
+cache break-even checks still apply. Shadow mode estimates single steps from the previous
+usage without persisting hypothetical edits. Live mode restores accepted edits across
+steps. See [validation and limitations](eval.md#native-full-context-comparison).
+
+**Why keep the proxy.** Some Claude builds, gateways and organization policies don't
+expose engine requests to a mod. The standalone `PostToolUse` hook is limited to Bash.
 
 ## Language choice
 
 **Go** is used for the CLI and estimator. It provides a single static binary,
 straightforward macOS/Linux distribution, strong JSON/HTTP support for later
 phases, property/race testing, and low operational overhead. It also matches the
-project's preferred team language. A future Claude Code mod needs a thin
-TypeScript registration module; deterministic policy should remain shared with
-the Go engine through a carefully specified local interface rather than duplicate
-untested rewrite implementations. That interface is a Phase 1a review item, not
-an implemented plugin.
+project's preferred team language. The experimental mod keeps deterministic policy in Go
+and uses a small JavaScript registration module for host events.
 
 The only runtime library dependency is `gopkg.in/yaml.v3` for strict local price
 table parsing. The estimator imports no HTTP client.
@@ -141,7 +153,10 @@ and subtracted from those actual counts.
 
 See [estimate-method.md](estimate-method.md) for formulas and limitations.
 
-## In-process mod versus proxy: Phase 1a decision
+## In-process mod versus proxy: historical Phase 1a decision
+
+This earlier assessment predates the tested `http.fetch` bridge above. It describes
+the `session.compact` approach, not the current native request implementation.
 
 Research source: Claude Code's public early-access mod type declarations,
 retrieved 2026-11-26 from

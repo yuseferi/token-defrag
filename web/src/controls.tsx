@@ -182,7 +182,7 @@ export function Controls({ data, disabled, apply, refresh }: Props) {
           <div className="line">
             <h2>
               <Terminal />
-              Claude Code
+              Claude Code · Bash output
             </h2>
             <span
               className="badge"
@@ -244,6 +244,20 @@ export function Controls({ data, disabled, apply, refresh }: Props) {
             </>
           )}
           <small>{seen("claude-hook")}</small>
+          <details className="full-context">
+            <summary>Optimize long conversations (experimental)</summary>
+            <p>
+              To shorten older turns and other tool results, start a separate
+              Claude Code session from your terminal. The switch above controls
+              Bash output only.
+            </p>
+            <code>tokendefrag claude --native --live</code>
+            <small>
+              This session can summarize history and save originals locally.
+              Check Claude requests in Activity. For Desktop, see the native
+              plugin setup in the command reference.
+            </small>
+          </details>
         </article>
         <article>
           <div className="line">

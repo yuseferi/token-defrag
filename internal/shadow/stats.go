@@ -17,23 +17,24 @@ import (
 
 // AgentStats aggregates one agent's ledger records.
 type AgentStats struct {
-	Requests     int              `json:"requests"`
-	Sessions     int              `json:"sessions"`
-	Priced       int              `json:"priced_requests"`
-	BeforeUSD    float64          `json:"measured_usd"`
-	AfterUSD     float64          `json:"would_be_usd"`
-	SavingsPct   float64          `json:"savings_percent"`
-	TokensSaved  int64            `json:"approx_tokens_saved"`
-	Prunes       int              `json:"old_turn_summaries"`
-	HistoryEdits int              `json:"history_edits"`
-	Errors       int              `json:"errors"`
-	ErrorCodes   map[string]int   `json:"error_codes,omitempty"`
-	Skipped      map[string]int   `json:"skipped,omitempty"`
-	PlanP50MS    float64          `json:"plan_p50_ms"`
-	PlanP95MS    float64          `json:"plan_p95_ms"`
-	Rules        map[string]int64 `json:"rule_tokens"`
-	RecallHits   int              `json:"recall_hits"`
-	RecallMisses int              `json:"recall_misses"`
+	NativeRequests int              `json:"native_requests,omitempty"`
+	Requests       int              `json:"requests"`
+	Sessions       int              `json:"sessions"`
+	Priced         int              `json:"priced_requests"`
+	BeforeUSD      float64          `json:"measured_usd"`
+	AfterUSD       float64          `json:"would_be_usd"`
+	SavingsPct     float64          `json:"savings_percent"`
+	TokensSaved    int64            `json:"approx_tokens_saved"`
+	Prunes         int              `json:"old_turn_summaries"`
+	HistoryEdits   int              `json:"history_edits"`
+	Errors         int              `json:"errors"`
+	ErrorCodes     map[string]int   `json:"error_codes,omitempty"`
+	Skipped        map[string]int   `json:"skipped,omitempty"`
+	PlanP50MS      float64          `json:"plan_p50_ms"`
+	PlanP95MS      float64          `json:"plan_p95_ms"`
+	Rules          map[string]int64 `json:"rule_tokens"`
+	RecallHits     int              `json:"recall_hits"`
+	RecallMisses   int              `json:"recall_misses"`
 
 	// Live counts describe the adapter boundary: sent requests for Claude Code,
 	// edits before dispatch for OpenCode, and returned edits for Pi.
@@ -117,6 +118,9 @@ func readStats(path string, since time.Time, series *timeSeries) (Stats, error) 
 			sessions[record.Agent] = map[string]bool{}
 		}
 		agent.Requests++
+		if record.Native {
+			agent.NativeRequests++
+		}
 		sessions[record.Agent][record.Session] = true
 		if record.Error != "" {
 			agent.Errors++
@@ -250,6 +254,9 @@ func WriteText(w io.Writer, stats Stats) error {
 			continue
 		}
 		p("%s · %d sessions · %d requests", label(name), a.Sessions, a.Requests)
+		if a.NativeRequests > 0 {
+			p("  Native full-context mode: %d completed steps", a.NativeRequests)
+		}
 		if a.LiveRequests > 0 {
 			if name == "opencode" {
 				p("  Live: %d requests condensed before dispatch", a.LiveRequests)

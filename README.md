@@ -52,6 +52,20 @@ Live rewriting is experimental and can omit useful lines.
 
 ### Save tokens in Claude Code
 
+**Choose the scope first.** The standard hook below only shortens Bash output. For long
+conversations, this branch also has an experimental **full-context mode** that can shorten
+other tool results and summarize older turns. With a build of this checkout, run:
+
+```sh
+bin/tokendefrag claude --native --live
+```
+
+Claude still makes its own API requests. This mode processes the full request body locally
+and may omit details. [Setup, Desktop plugin and limitations](docs/commands.md#native-full-context-mode)
+· [Long-session comparison](docs/eval.md#native-full-context-comparison)
+
+#### Standard Bash hook
+
 With **v0.12.0 or later**, install the native Bash hook once. Launch `claude` as usual
 or start a new **Claude Desktop → Code → Local** session. No alias or extra API key is needed.
 Desktop Chat and Cowork aren't covered.

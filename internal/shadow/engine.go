@@ -10,8 +10,10 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -106,6 +108,7 @@ func WriteMode(mode string) error {
 
 // Record is one ledger line. It holds counts, costs, and pseudonyms only.
 type Record struct {
+	Native  bool      `json:"native,omitempty"`
 	Version int       `json:"v"`
 	Time    time.Time `json:"t"`
 	Agent   string    `json:"agent"`
@@ -409,6 +412,10 @@ type Pending struct {
 
 // PlanRequest is one request to plan.
 type PlanRequest struct {
+	Native bool
+	// Claude Code's native status line reports the model window and the
+	// previous prompt. Neither is inferred from an offline transcript.
+	NativeWindow, NativePrevious int64
 	// Agent, Hint (a session ID when the agent sends one), and the first
 	// message identify the conversation.
 	Agent, Hint, Model string
@@ -438,7 +445,7 @@ func (e *Engine) Plan(agent, hint, model string, messages []transcript.Message, 
 func (e *Engine) PlanRequest(r PlanRequest) (pending *Pending) {
 	start := time.Now()
 	messages := r.Messages
-	record := Record{Version: 1, Time: start.UTC(), Agent: r.Agent, Model: r.Model, Messages: len(messages)}
+	record := Record{Version: 1, Time: start.UTC(), Agent: r.Agent, Model: r.Model, Messages: len(messages), Native: r.Native}
 	pending = &Pending{engine: e, model: r.Model, live: r.Live && e.live, freshOnly: r.FreshOnly, record: record}
 	if pending.live {
 		pending.original = messages
@@ -500,6 +507,19 @@ func (e *Engine) PlanRequest(r PlanRequest) (pending *Pending) {
 		_, writeMultiplier = e.prices.WriteMultipliers(price)
 	}
 	context := state.PreviousPrompt
+	cfg := e.config
+	if r.Native && r.NativeWindow >= 100000 && r.NativeWindow <= 2000000 {
+		// A fixed 200k trigger cannot fire before a 200k model compacts.
+		// Leave room for the next reply, without reducing the minimum gain
+		// or the number of recent prompts that must be retained.
+		cfg.ThresholdTokens = min(cfg.ThresholdTokens, r.NativeWindow*3/5)
+		cfg.ColdTriggerTokens = min(cfg.ColdTriggerTokens, cfg.ThresholdTokens)
+		cfg.KeepRecentTokens = min(cfg.KeepRecentTokens, r.NativeWindow*3/10)
+		if !pending.live && r.NativePrevious > 0 && r.NativePrevious <= r.NativeWindow {
+			context = r.NativePrevious
+			state.LastRequest = start
+		}
+	}
 	if r.Approximate {
 		context = max(rules.MessagesTokens(messages)-conv.lastSaved, 0)
 		if state.LastRequest.IsZero() {
@@ -511,7 +531,7 @@ func (e *Engine) PlanRequest(r PlanRequest) (pending *Pending) {
 	pending.state = state
 	pending.plan = rules.ApplyRequest(state, rules.Request{Messages: messages, ContextTokens: context,
 		At: start, CacheTTL: time.Hour, WriteMultiplier: writeMultiplier, ReadMultiplier: readMultiplier, Enforced: true,
-		StripThinking: pending.live && !r.FreshOnly, ReplayOnly: r.ReplayOnly || pending.live && conv.level >= 1, FreshOnly: r.FreshOnly}, e.config)
+		StripThinking: pending.live && !r.FreshOnly, ReplayOnly: r.ReplayOnly || pending.live && conv.level >= 1, FreshOnly: r.FreshOnly}, cfg)
 	pending.record.Rules = map[string]int64{}
 	for _, change := range pending.plan.Changes {
 		pending.record.Rules[change.Rule] += change.Tokens
@@ -536,6 +556,15 @@ func (p *Pending) recordRecall() {
 	if hits, misses := p.state.Recall(); hits+misses > conv.reportedHits+conv.reportedMisses {
 		p.record.Recall = &struct{ Hits, Misses int }{hits - conv.reportedHits, misses - conv.reportedMisses}
 		conv.reportedHits, conv.reportedMisses = hits, misses
+	}
+}
+
+// Discard releases a speculative live plan without recording a request.
+// Used when a native mod hands a proposal to the host before confirmation.
+func (p *Pending) Discard() {
+	if p != nil && p.locked {
+		p.Abandon()
+		p.release()
 	}
 }
 
@@ -680,6 +709,19 @@ func (e *Engine) append(record Record) {
 }
 
 func fingerprint(message transcript.Message) string {
+	// Claude moves cache breakpoints from the initial prompt to subsequent
+	// tool results. A cache annotation must not start a new conversation.
+	cloned := false
+	for i, block := range message.Content {
+		if _, ok := block["cache_control"]; ok {
+			if !cloned {
+				message.Content = slices.Clone(message.Content)
+				cloned = true
+			}
+			message.Content[i] = maps.Clone(block)
+			delete(message.Content[i], "cache_control")
+		}
+	}
 	data, _ := json.Marshal(message.Content)
 	return pseudonym(message.Role + string(data))
 }

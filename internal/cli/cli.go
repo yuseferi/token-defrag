@@ -25,6 +25,7 @@ import (
 	"github.com/yuseferi/token-defrag/internal/opencode"
 	"github.com/yuseferi/token-defrag/internal/pi"
 	"github.com/yuseferi/token-defrag/internal/pricing"
+	"github.com/yuseferi/token-defrag/internal/proxy"
 	"github.com/yuseferi/token-defrag/internal/report"
 	"github.com/yuseferi/token-defrag/internal/rules"
 	"github.com/yuseferi/token-defrag/internal/shadow"
@@ -60,6 +61,8 @@ Usage:
   tokendefrag dashboard [--port N] [--no-open]  open the local dashboard
   tokendefrag estimate [flags]          offline estimate from past sessions
   tokendefrag claude install-hooks [--live]  configure native Bash hooks for CLI and Desktop Code
+  tokendefrag claude --native [--live] [args...]  experimental native request optimization
+  tokendefrag claude export-native [--live] DIR  create a local Claude plugin marketplace
   tokendefrag claude doctor | uninstall-hooks  inspect or remove the native integration
   tokendefrag claude [--live|--shadow] [claude args...]   run Claude Code through the local proxy
   tokendefrag claude-hook [--live]      handle one Claude Code Bash PostToolUse event (experimental)
@@ -148,6 +151,13 @@ func Main(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintln(stdout, Version)
 		return 0
 	case "claude":
+		if len(args) > 1 && args[1] == "export-native" {
+			if err := exportNative(args[2:], stdout); err != nil {
+				fmt.Fprintln(stderr, "tokendefrag:", err)
+				return 1
+			}
+			return 0
+		}
 		if len(args) > 1 && (args[1] == "install-hooks" || args[1] == "uninstall-hooks" || args[1] == "doctor") {
 			if err := integrations.Claude(args[1:], stdout); err != nil {
 				fmt.Fprintln(stderr, "tokendefrag:", err)
@@ -158,6 +168,19 @@ func Main(args []string, stdout, stderr io.Writer) int {
 		return runClaude(args[1:], stderr)
 	case "claude-hook":
 		return runClaudeHook(args[1:], os.Stdin, stdout, stderr)
+	case "claude-native-stdio":
+		if os.Getenv("TOKENDEFRAG_CLAUDE_NATIVE") == "" {
+			hook := integrations.Inspect().Claude
+			if hook.Manual || hook.Mode != "absent" {
+				return 0
+			}
+		}
+		table, err := loadPrices("")
+		if err != nil {
+			return 0
+		}
+		proxy.Native(shadow.NewLive(table, rules.ConfigFromEnv()), os.Stdin, stdout)
+		return 0
 	case "pi":
 		return runPi(args[1:], stderr)
 	case "stats":

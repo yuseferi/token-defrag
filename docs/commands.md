@@ -8,6 +8,8 @@ or `task build` from the checkout.
 | Command | Purpose |
 |---|---|
 | `tokendefrag dashboard [--port N] [--no-open]` | Start the [local dashboard](dashboard.md); Ctrl+C stops it |
+| `tokendefrag claude --native [--live] [args...]` | Try native full-context optimization for one CLI session. Defaults to shadow. |
+| `tokendefrag claude export-native [--live] NEW_DIRECTORY` | Generate a local Claude plugin marketplace. Does not install or enable it. |
 | `tokendefrag estimate` | Replay past sessions offline and estimate the saving |
 | `tokendefrag claude [--live\|--shadow] [args...]` | Run Claude Code through the local proxy (shadow unless live is on); the exit code passes through |
 | `tokendefrag pi [--live\|--shadow] [args...]` | Run Pi with the bundled extension for this session; defaults to shadow |
@@ -37,6 +39,54 @@ or `task build` from the checkout.
 | `--prices PATH` | embedded | A local YAML price table |
 
 All amounts are API-equivalent list prices in USD, not invoices or subscription bills.
+
+## Native full-context mode
+
+Experimental, on the development branch. Use a recent Claude Code build that supports
+[mods](https://code.claude.com/docs/en/plugins/mods/overview). Build with `task build` and
+use `bin/tokendefrag` instead of an older installed binary in the examples below.
+
+```sh
+tokendefrag claude --native            # measure one session, no changes to messages
+tokendefrag claude --native --live     # start a separate session with optimization enabled
+tokendefrag stats --since 1d           # look for Native full-context mode
+```
+
+The launcher loads a temporary mod for the session. It bypasses the standalone Bash hook
+from this build and leaves Claude's provider URL and authentication alone. The mod uses
+the same local planner as the CLI proxy for eligible text results, repeated reads,
+historical edits, summary recovery and cache-aware decisions. It can process **the entire
+Messages API body**, including private conversation content. See [privacy](privacy.md#native-full-context-mode).
+
+Look for an increase in **Native full-context mode** completed steps. A launch message
+alone doesn't prove the mod ran. Managed policy can prevent user mods from receiving
+engine requests. The mod targets the main conversation on `https://api.anthropic.com/v1/messages`
+and loopback HTTP fixtures, not Bedrock, Vertex or arbitrary gateways. Unsupported requests,
+unavailable helpers and requests over 4 MiB pass through. No savings are guaranteed.
+The dashboard's Bash switch and `hook-trim` setting apply only to the standalone hook.
+
+### Desktop local Code sessions
+
+To try the plugin across sessions, use a stable binary location. The exported plugin
+references that binary by absolute path. Choose a **new, private directory** that you
+will keep. Don't share the generated folder: the path can identify your account.
+
+```sh
+tokendefrag claude export-native --live "$HOME/td-native-market"
+```
+
+Omit `--live` for a measurement-only export. The mode is embedded in the plugin. Review
+the generated files. Remove the standalone hook with `tokendefrag claude uninstall-hooks`
+if installed and check for project-specific duplicates. The exported mod skips processing
+when it detects a conflicting user-level Bash hook. Use the two `/plugin` commands printed
+by the exporter in Claude Code. Choose **user scope** for the CLI and local Desktop Code
+sessions that share those settings. Start a new session and check `/plugin` and `stats`.
+Disable or uninstall `tokendefrag-native@tokendefrag-local` through `/plugin` to stop using
+it. `tokendefrag off` pauses processing immediately. Enabling a live export changes what
+Claude sees on subsequent requests. Desktop Chat and Cowork are outside this integration.
+
+The plugin manifest and isolated CLI install were tested. The Desktop-bundled binary was
+tested from a terminal. Full-context mode still needs an in-app Desktop smoke test.
 
 ## Optional Claude CLI proxy
 

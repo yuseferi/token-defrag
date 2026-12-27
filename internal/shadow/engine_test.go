@@ -17,6 +17,18 @@ import (
 	"github.com/yuseferi/token-defrag/internal/transcript"
 )
 
+func TestCacheBreakpointDoesNotSplitConversation(t *testing.T) {
+	plain := transcript.Message{Role: "user", Content: []transcript.Block{{"type": "text", "text": "first task"}}}
+	marked := transcript.Message{Role: "user", Content: []transcript.Block{{"type": "text", "text": "first task", "cache_control": map[string]any{"type": "ephemeral"}}}}
+	if fingerprint(plain) != fingerprint(marked) || marked.Content[0]["cache_control"] == nil {
+		t.Fatal("cache marker changed identity or was removed from the request")
+	}
+	marked.Content[0]["text"] = "different task"
+	if fingerprint(plain) == fingerprint(marked) {
+		t.Fatal("different prompts shared a conversation")
+	}
+}
+
 func testPrices(t *testing.T) *pricing.Table {
 	t.Helper()
 	table, err := pricing.Load(strings.NewReader(`version: 1
