@@ -12,6 +12,7 @@ import {
   Settings2,
 } from "lucide-react";
 import mark from "../../docs/assets/mark.svg";
+import { Controls } from "./controls";
 import {
   integrations,
   names,
@@ -23,7 +24,6 @@ import {
   summarize,
   type Range,
   type Overview,
-  type ID,
 } from "./data";
 import "./style.css";
 
@@ -427,18 +427,12 @@ function App() {
             {page === "Activity" && <Feed data={data} />}
             {page === "Insights" && <Insights data={data} />}
             {page === "Integrations" && (
-              <article>
-                {integrations.map((id) => (
-                  <div className="row" key={id}>
-                    {names[id]}
-                    <span>
-                      {data.activity.last[id]
-                        ? stamp(data.activity.last[id]!)
-                        : "No activity recorded"}
-                    </span>
-                  </div>
-                ))}
-              </article>
+              <Controls
+                data={data}
+                disabled={!!error}
+                refresh={refresh}
+                apply={(change) => api("settings", change)}
+              />
             )}
             <footer>
               Updated {stamp(data.now)} UTC · Refreshes every 10 seconds ·

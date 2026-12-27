@@ -1,3 +1,48 @@
+fieldset {
+  border: none;
+  padding: 0;
+  margin: 18px 0;
+  min-width: 0;
+  display: grid;
+  gap: 15px;
+  grid-template-columns: minmax(0, 1fr);
+}
+fieldset small {
+  display: block;
+  margin-top: 10px;
+}
+fieldset .actions {
+  flex-wrap: wrap;
+  margin-bottom: 14px;
+}
+fieldset .actions .actions {
+  margin: 0;
+}
+fieldset .line {
+  flex-wrap: wrap;
+}
+fieldset code {
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+.badge,
+[role="status"],
+button.primary,
+button[aria-pressed="true"] {
+  background: var(--tint);
+  color: var(--mint);
+  padding: 8px 13px;
+  border-radius: 10px;
+  font-weight: 600;
+  font-size: 14px;
+  opacity: 1;
+}
+button[aria-pressed="true"] {
+  border-color: var(--mint);
+}
+[role="status"] {
+  margin-top: 18px;
+}
 :root {
   color-scheme: dark;
   --bg: #0b1118;
