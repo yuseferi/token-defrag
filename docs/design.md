@@ -1,15 +1,13 @@
 # TokenDefrag design
 
 Status: **offline estimates, shadow mode, and opt-in experimental live rewriting
-for Claude Code and OpenCode.**
+for Claude Code, OpenCode and Pi.**
 
 ## Goals and non-goals
 
 TokenDefrag aims to reduce the repeated context cost of long coding-agent
 sessions while preserving task quality and the prompt cache. The targets are
-**Claude Code** and **OpenCode**.
-Offline estimates also read Codex CLI and Pi sessions; live adapters remain
-limited to Claude Code and OpenCode.
+**Claude Code**, **OpenCode** and **Pi**. Offline estimates also read Codex CLI sessions.
 
 - `estimate` answers, offline: what would the rules have saved on the sessions
   already recorded?
@@ -17,19 +15,28 @@ limited to Claude Code and OpenCode.
   latency and summary recall, while changing nothing?
 - Live mode applies rewrites before the agent sends a request.
 
-## Architecture: one engine, two adapters
+## Architecture
 
-```text
-OpenCode plugin (context hook) --stdio--+
-                                        +--> Go engine: rules, frozen rewrites,
-Claude Code proxy (ANTHROPIC_BASE_URL) -+    cache accounting, numeric ledger
-```
+![Native Claude Bash hook, optional Claude proxy, OpenCode CLI and Desktop, and Pi](assets/architecture.png)
 
-The rules, frozen-replay state, and cache accounting are the same Go code the
-estimator uses (`internal/rules`, `internal/estimate`). Each adapter only
-converts its agent's request shape into Messages-API blocks:
+**OpenCode Desktop** uses the CLI's server-side `context` hook when its server loads
+the V2 plugin. We [verified local sessions on macOS](eval.md#desktop-smoke-tests). See the [local and remote
+setup guide](../plugins/opencode/README.md#opencode-desktop).
 
-| | Claude Code | OpenCode |
+**Native Claude Code hook.** `claude-hook` reads one `PostToolUse` JSON event from stdin.
+It accepts successful foreground Bash text responses with known metadata. Events over
+2 MiB, stdout with more than 50,000 newlines, detected instruction and recovery reads,
+and unknown result shapes pass through. Shadow reports estimates on stderr only.
+Live mode uses `internal/rules.TrimStandalone` and saves the original stdout before
+returning `updatedToolOutput`. It leaves stderr and metadata intact. It never sees the
+full prompt, earlier messages, cache usage or the provider response. See the
+[runtime comparison](eval.md#native-bash-hook) and [storage policy](privacy.md#what-tokendefrag-writes).
+
+**Conversation adapters.** The proxy and OpenCode plugin use the request planner.
+The proxy sets `TOKENDEFRAG_CLAUDE_PROXY=1` in its child environment to suppress the
+native hook, even when the proxy runs in shadow mode.
+
+| | Claude Code proxy | OpenCode |
 |---|---|---|
 | Hook point | Local reverse proxy via `ANTHROPIC_BASE_URL` | Plugin `context` hook, before the request is built for a provider |
 | Providers covered | Anthropic API, subscriptions, existing gateways | Every OpenCode provider, including Bedrock |
@@ -46,9 +53,9 @@ it. The plugin edits messages before signing. OpenCode's `compaction` hook can
 also take an extractive summary as its result and skip the summarization model
 call; that is a Phase 1b item.
 
-**Why a proxy for Claude Code.** Claude Code has no per-request message hook.
-The proxy covers every rule; the `session.compact` mod hook (below) covers only
-old-turn summaries and remains an option for a no-proxy path.
+**Why keep the proxy.** `PostToolUse` can change a fresh tool result, but it cannot
+rewrite the full outgoing message list. The proxy handles conversation summaries,
+historical edits and response usage. The earlier mod review below concerns `session.compact`.
 
 ## Language choice
 

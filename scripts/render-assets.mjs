@@ -43,7 +43,7 @@ fs.writeFileSync(path.join(out,'estimate.png'), await terminal(estimateLines, { 
 // Benchmark chart from docs/assets/benchmarks.json (written by `task bench`).
 const bench = JSON.parse(fs.readFileSync(path.join(out, 'benchmarks.json'), 'utf8'));
 const rows = [...bench.rows, { ...bench.total, name: 'all workloads' }];
-const chartWidth = 1600, rowHeight = 74, top = 150, left = 330, barMax = 1000;
+const chartWidth = 1360, rowHeight = 82, top = 150, left = 330, barMax = 870;
 const chartHeight = top + rows.length * rowHeight + 70;
 const bars = rows.map((r, i) => {
   const y = top + i * rowHeight;
@@ -51,15 +51,16 @@ const bars = rows.map((r, i) => {
   const bold = r.name === 'all workloads';
   return `<text x="60" y="${y + 24}" ${font(21, text, bold ? '700' : '500', true)}>${esc(r.name)}</text>
     <text x="60" y="${y + 50}" ${font(15, muted)}>${r.calls.toLocaleString('en-US')} calls · $${r.before_usd.toFixed(2)} before</text>
-    <rect x="${left}" y="${y + 6}" width="${Math.max(td, 3)}" height="40" rx="6" fill="${mint}"/>
+    <rect x="${left}" y="${y + 6}" width="${barMax}" height="40" rx="6" fill="${edge}"/>
+    <rect x="${left}" y="${y + 6}" width="${Math.max(td, 3)}" height="40" rx="6" fill="${bold?mint:blue}"/>
     <text x="${left + Math.max(td, 3) + 14}" y="${y + 32}" ${font(19, text, '700')}>${r.savings_percent.toFixed(1)}%</text>`;
 }).join('');
 const chart = `<svg xmlns="http://www.w3.org/2000/svg" width="${chartWidth}" height="${chartHeight}" viewBox="0 0 ${chartWidth} ${chartHeight}">
 <rect width="${chartWidth}" height="${chartHeight}" rx="24" fill="${bg}"/>
-<text x="60" y="68" ${font(29, text, '700')}>Estimated saving by workload</text>
-<text x="60" y="106" ${font(18, muted)}>Synthetic, reproducible corpus (seed ${bench.seed}) · conservative account scenario · list prices · task bench</text>
+<text x="60" y="68" ${font(34, text, '700')}>Estimated API cost savings by workload</text>
+<text x="60" y="106" ${font(21, muted)}>Offline planner · synthetic corpus (seed ${bench.seed}) · list prices · separate from the native hook test</text>
 ${bars}
-<text x="60" y="${chartHeight - 30}" ${font(16, muted)}>Offline estimates with output and agent behaviour held unchanged, not measured bills.</text>
+<text x="60" y="${chartHeight - 30}" ${font(19, muted)}>Each track represents 100% of that workload’s original estimated cost. Output and agent behaviour held fixed.</text>
 </svg>`;
 fs.writeFileSync(path.join(out,'benchmark.png'), await sharp(Buffer.from(chart)).png().toBuffer());
 

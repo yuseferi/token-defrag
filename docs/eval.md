@@ -21,6 +21,49 @@ tokendefrag eval run --budget 5 --yes             # real model calls, hard-cappe
 tokendefrag eval report                           # re-render eval-results/REPORT.md
 ```
 
+## Native Bash hook
+
+Run `task build` and `python3 scripts/eval-claude-hook.py bin/tokendefrag` with Python 3
+and Claude Code on PATH. The script uses a temporary home and settings directory for each
+case, a dummy API key and a loopback Messages API. It installs the hook through the CLI,
+asks Claude Code to run `cat fixture.log`, and inspects the **next request** at the mock.
+The mock scripts the command and final reply. Its usage fields are placeholders.
+
+![Synthetic Bash output in characters for baseline, hook shadow, hook live and proxy live](assets/hook-comparison.png)
+
+| Mode | Tool-result characters | Diagnostic TD-4821 |
+|---|---:|---|
+| Plain Claude Code | 20,311 | present |
+| Native hook, shadow | 20,311 | present |
+| Native hook, live | 471 | present |
+| Shadow proxy with live hook installed | 20,311 | present |
+| Live proxy with live hook installed | 471 | present |
+
+Claude Code CLI 2.1.352 and the macOS Desktop bundle’s Claude Code 2.1.337 produced
+the same counts when invoked from the terminal. Both shadow runs matched the original
+text. The live hook saved the fixture for recovery. The test deliberately repeats two
+progress lines 420 times each around one diagnostic. The recovery path length can change
+the measured count across machines. The result says little about unique output, full prompt
+tokens, subscription usage or task accuracy. Desktop Chat and Cowork are outside this test.
+
+## Desktop smoke tests
+
+On December 27, 2026, we opened a temporary project in each macOS app and asked a
+signed-in model to run `cat fixture.log` once. Two sets of 420 identical progress lines
+surrounded a randomly generated diagnostic. The prompt supplied neither the diagnostic
+nor the recovery filename. Both models returned the correct reference, the marker for
+419 additional repetitions and the matching recovery filename.
+
+| App | Setup | Evidence |
+|---|---|---|
+| Claude Desktop, local Code mode | Project-local `PostToolUse` wrapper calling the branch build with `claude-hook --live` | The hook received 20,203 characters of stdout and returned 408. The saved original matched Bash stdout. |
+| OpenCode Desktop | Local server 2.4.5, installed TokenDefrag 0.10.2 engine and matching V2 plugin source | The saved original matched the 20,204-byte fixture. The ledger estimated 4,963 tokens removed. We didn't capture the outgoing request. |
+
+These are single-session checks on a repetitive log. They verify diagnostic retention and
+recovery in those configurations, not general model quality or billing savings. The Claude
+test did not exercise user-level hook installation in Desktop, and the OpenCode test did
+not use the candidate release binary.
+
 ## How a run works
 
 For every task, attempt, and variant (baseline first, then TokenDefrag, so both
@@ -117,6 +160,22 @@ prefix shared with the previous request is a cache read, the rest a cache
 write), so a shorter, stable request really is cheaper. That checks the
 harness, the live rewriting path, recovery files, and the cache economics. It
 says nothing about model quality.
+
+### Five-task proxy run, December 27, 2026
+
+`bin/tokendefrag eval run --mock --attempts 2` ran `json-report`, `long-session`,
+`middle-record`, `noisy-build` and `quick-fix` twice per variant. This exercises the
+proxy separately from the [native Bash hook](#native-bash-hook).
+
+| Variant | Passed | Simulated prompt tokens | Simulated cost | Rewrites | Fallbacks |
+|---|---:|---:|---:|---:|---:|
+| Baseline | 10/10 | 50,664,847 | $7.3775 | 0 | 0 |
+| TokenDefrag | 10/10 | 31,763,475 | $6.2891 | 124 | 0 |
+
+The long-session task dominates these totals. The 14.8% simulated cost reduction depends
+on this task mix and the mock's cache assumptions.
+
+### Historical four-task run (v0.3.0)
 
 | Task | Baseline pass | TokenDefrag pass | Baseline prompt tokens | TokenDefrag prompt tokens | Fewer prompt tokens | Lower simulated cost |
 |---|---:|---:|---:|---:|---:|---:|

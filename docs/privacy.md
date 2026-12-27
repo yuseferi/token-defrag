@@ -77,9 +77,17 @@ metrics, not provider usage. Explicit Pi live mode can keep replaced tool text
 and rewrite state locally for recovery and replay. The extension does not
 modify Pi's transcript or make network calls. See the [Pi extension guide](../plugins/pi/README.md).
 
+## Claude user settings
+
+`tokendefrag claude install-hooks` adds a Bash `PostToolUse` command to the user-level
+`~/.claude/settings.json` (or `$CLAUDE_CONFIG_DIR/settings.json`). It writes an absolute
+executable path, reformats the JSON and replaces the file with owner-only permissions.
+This affects projects using those settings. `tokendefrag claude uninstall-hooks` removes
+the managed entry. Purging data leaves the hook installed; uninstall it separately.
+
 ## What TokenDefrag writes
 
-Everything lives under `~/.tokendefrag` (or `$TOKENDEFRAG_HOME`), created with
+Local measurements and recovery data live under `~/.tokendefrag` (or `$TOKENDEFRAG_HOME`), created with
 owner-only permissions:
 
 | Path | Contents |
@@ -96,6 +104,13 @@ Shadow mode changes nothing, so it writes neither directory. Live mode
 (`tokendefrag live on`) writes both, owner-only, and deletes files not touched
 for 30 days when the Claude Code proxy or a plugin engine starts. `tokendefrag purge --yes`
 removes them at once.
+
+The experimental `claude-hook` reads a Bash event locally and makes no network calls.
+Shadow writes no files. With `claude-hook --live`, it saves the full original stdout
+of each trimmed result under `condensed/`. This can include secrets. The replacement
+includes the absolute recovery path, which Claude can send to the provider. The hook
+doesn't run the 30-day cleanup itself. Hook-only users should remove unneeded originals
+manually, especially when using a custom `$TOKENDEFRAG_HOME`.
 
 `tokendefrag purge --yes` deletes `~/.tokendefrag`. It never removes an agent
 transcript, and an environment variable never decides what it deletes.
