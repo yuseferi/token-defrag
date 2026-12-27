@@ -10,11 +10,12 @@ shortens eligible plain-text tool results and failed shell logs before dispatch.
 
 ```sh
 tokendefrag opencode install     # writes ~/.config/opencode/plugins/tokendefrag/index.ts
-tokendefrag live on              # optional; enables live mode in both adapters
+tokendefrag live on              # optional; also sets the Claude CLI proxy default
 tokendefrag stats                # after some sessions
-tokendefrag live off             # back to shadow mode
-tokendefrag opencode uninstall
 ```
+
+Use `tokendefrag live off` for shadow mode or `tokendefrag opencode uninstall` to remove
+the plugin. The native Claude Bash hook has its own mode.
 
 The installed copy points at the `tokendefrag` binary that installed it, using
 the link on `PATH` (for example `/opt/homebrew/bin/tokendefrag`) when it points

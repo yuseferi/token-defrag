@@ -225,10 +225,9 @@ function hero() {
   <text x="162" y="120" ${font(40, c.text, '700')}>Token<tspan fill="${c.mint}">Defrag</tspan></text>
   <text x="66" y="236" ${font(58, c.text, '700')}>Less re-reading.</text>
   <text x="66" y="306" ${font(58, c.mint, '700')}>More building.</text>
-  <text x="66" y="368" ${font(25, c.text, '700')}>New in Claude Code: native Bash hooks</text>
-  <text x="66" y="402" ${font(23, c.muted)}>Start in shadow mode. Keep launching Claude as usual.</text>
-  <rect x="66" y="432" width="480" height="46" rx="10" fill="${c.panel}" stroke="${c.edge}"/>
-  <text x="86" y="462" ${font(20, c.mint, '400', true)}>$</text><text x="108" y="462" ${font(20, c.text, '400', true)}>tokendefrag claude install-hooks</text>
+  <text x="66" y="370" ${font(30, c.text, '700')}>Claude Desktop (local Code) + OpenCode Desktop</text>
+  <text x="66" y="412" ${font(24, c.muted)}>Tested on macOS. Also available for Claude Code CLI, OpenCode CLI and Pi.</text>
+  <text x="66" y="470" ${font(22, c.mint, '700', true)}>NEW   /   Native Bash hook for Claude Code</text>
   ${frag}
   <path d="M1251 222v46m-13-13 13 13 13-13" fill="none" stroke="${c.mint}" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/>
   <text x="1080" y="430" ${font(17, c.muted)}>fragmented context → compact, cache-stable prefix</text>
@@ -242,8 +241,8 @@ function social() {
   <rect width="${W}" height="${H}" fill="url(#sg)"/>
   ${mark(96, 120, 150, 'social')}
   <text x="286" y="222" ${font(76, c.text, '700')}>Token<tspan fill="${c.mint}">Defrag</tspan></text>
-  <text x="96" y="380" ${font(44, c.text, '700')}>Stop paying your agent to re-read itself.</text>
-  <text x="96" y="440" ${font(28, c.muted)}>Cache-aware savings for Claude Code and OpenCode</text>
+  <text x="96" y="380" ${font(44, c.text, '700')}>Shorten noisy tool output on desktop and CLI.</text>
+  <text x="96" y="440" ${font(28, c.muted)}>Claude Desktop (local Code) and OpenCode Desktop · Tested on macOS</text>
   <text x="96" y="540" ${font(26, c.mint, '400', true)}>$ tokendefrag estimate</text>
   <g opacity="0.9">
     <rect x="900" y="470" width="60" height="26" rx="8" fill="${c.edge}"/><rect x="972" y="470" width="110" height="26" rx="8" fill="${c.edge}"/><rect x="1094" y="470" width="40" height="26" rx="8" fill="${c.edge}"/><rect x="1146" y="470" width="44" height="26" rx="8" fill="${c.edge}"/>

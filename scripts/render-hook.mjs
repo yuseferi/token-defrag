@@ -29,13 +29,19 @@ const png = svg => sharp(Buffer.from(svg)).png();
 await png(chart).toFile('docs/assets/hook-comparison.png');
 
 const scenes = [
-  ['Start with the native Bash hook.', 'Install once, then launch Claude Code as usual.',
+  ['Claude Desktop and OpenCode Desktop', 'Tested on macOS with a synthetic build log and a real model in each app.',
+    ['Claude Desktop     Local Code mode','OpenCode Desktop   Local V2 server','Both models reported the hidden diagnostic.'],
+    'Claude Desktop used a project hook. OpenCode Desktop used the same plugin as the CLI.'],
+  ['Claude Desktop: local Code mode', 'Use the native Bash hook with Claude Code CLI or a local Desktop Code session.',
     ['$ tokendefrag claude install-hooks','$ tokendefrag claude doctor','Managed Bash hook: shadow'],
     'Shadow mode leaves the original result intact. Check /hooks in a new local Code session.'],
-  ['Opt in to shorter output.', 'Live mode stores original stdout locally before replacing it.',
-    ['$ tokendefrag claude install-hooks --live','$ claude','Bash  →  PostToolUse  →  Claude'],
+  ['Enable the Claude hook across projects.', 'Live mode stores original stdout locally before replacing it.',
+    ['$ tokendefrag claude install-hooks --live','Open Claude Desktop → Code → Local','Or run: claude'],
     'To remove the integration: tokendefrag claude uninstall-hooks'],
-  ['Keep the diagnostic in view.', 'Synthetic log excerpt  /  420 identical progress lines before the diagnostic',
+  ['OpenCode Desktop: local server', 'Install once for Desktop and CLI when they share the same server configuration.',
+    ['$ tokendefrag opencode install','$ tokendefrag live on','After a session: tokendefrag stats --since 1d'],
+    'Live mode is optional. It also changes the default for the Claude CLI proxy.'],
+  ['Keep the diagnostic in view.', 'Claude CLI mock test  /  Synthetic log excerpt with 420 identical progress lines',
     ['progress step abc 12345','[TokenDefrag: previous line repeated 419 more times]','settings.env:2 ROUTE_BACKUP expected quartz (reference TD-4821)'],
     `Mock provider received ${fmt(counts.live)} of ${fmt(counts.baseline)} tool-result characters. Other logs will vary.`],
 ];
@@ -46,9 +52,9 @@ try {
     for (let f=0; f<frames; f++) {
       const panel=rect(46,240,1108,264,c.panel,18)+lines.map((line,j) => {
         const n=Math.max(0,Math.floor((f-j*10)*line.length/9));
-        return label(74,309+j*72,line.slice(0,n),i===2?25:31,j===2?c.mint:c.text,true);
+        return label(74,309+j*72,line.slice(0,n),line.length>54?25:31,j===2?c.mint:c.text,true);
       }).join('')+rect(46,536,1108*(i+f/frames)/scenes.length,4,c.mint,2);
-      await png(page(title,sub,panel,footer,`NATIVE HOOK   0${i+1}/03`)).toFile(join(dir,`${i*frames+f}.png`));
+      await png(page(title,sub,panel,footer,`DESKTOP + CLI   0${i+1}/0${scenes.length}`)).toFile(join(dir,`${i*frames+f}.png`));
     }
   }
   const input=['-v','error','-y','-framerate',String(fps),'-i',join(dir,'%d.png')];

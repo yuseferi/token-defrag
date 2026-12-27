@@ -1,6 +1,6 @@
 <div align="center">
 
-![TokenDefrag: new Claude Code Bash hook. Start in shadow mode with tokendefrag claude install-hooks.](docs/assets/hero.png)
+![TokenDefrag supports Claude Code CLI, Claude Desktop local Code mode, OpenCode CLI and OpenCode Desktop.](docs/assets/hero.png)
 
 **Send less repeated context from Claude Code and OpenCode.**<br>
 TokenDefrag shortens noisy tool output, keeps diagnostics, and can summarize older turns in Claude Code.
@@ -14,50 +14,26 @@ TokenDefrag shortens noisy tool output, keeps diagnostics, and can summarize old
 
 **Claude Code:** native Bash hook or proxy · **OpenCode and Pi:** tool-output rewrites · opt-in live mode · no telemetry
 
-[Install](#quick-start) · [Claude Code](#save-tokens-in-claude-code) · [OpenCode CLI](#reduce-token-cost-in-opencode) · [OpenCode Desktop](#opencode-desktop) · [Results](#results)
+[Install](#quick-start) · [Claude Code CLI and Desktop](#save-tokens-in-claude-code) · [OpenCode CLI](#reduce-token-cost-in-opencode) · [OpenCode Desktop](#opencode-desktop) · [Results](#results)
 
 </div>
 
 ---
 
-## New: launch Claude Code as usual
+## New: desktop support on macOS
 
-The experimental **native Bash hook** shortens noisy command output before Claude reads it.
-Use it without a proxy or a new API key. From a checkout that includes this feature:
+Use your usual launcher and sign-in. [Install TokenDefrag](#quick-start), then choose the integration for your app.
 
-```sh
-go install ./cmd/tokendefrag              # Go 1.27.4+, with the Go bin directory on PATH
-tokendefrag claude install-hooks          # shadow mode: leave results unchanged
-tokendefrag claude doctor                 # check the user settings file
-```
+| App | One-time setup | Enable live rewriting |
+|---|---|---|
+| [Claude Desktop (local Code mode) or Claude Code CLI](#save-tokens-in-claude-code) | `tokendefrag claude install-hooks` | `tokendefrag claude install-hooks --live` |
+| [OpenCode Desktop or CLI](#opencode-desktop) | `tokendefrag opencode install` | `tokendefrag live on` |
 
-To enable changes, run `tokendefrag claude install-hooks --live` and start a new `claude`
-session. Live mode can omit lines and stores original stdout on disk, including any secrets.
-Run `tokendefrag claude uninstall-hooks` to remove the hook.
+Fresh installs start in shadow mode. Live mode can omit lines and stores [originals locally](docs/privacy.md#what-tokendefrag-writes), including any secrets. The OpenCode plugin shares its mode with the Claude CLI proxy. The native Claude hook has its own setting.
 
-![Native hook walkthrough: install in shadow mode, opt into live mode, then see repeated progress lines collapse around diagnostic TD-4821.](docs/assets/demo.gif)
+![Set up Claude Desktop local Code mode and OpenCode Desktop, then see a simulated CLI test preserve diagnostic TD-4821.](docs/assets/demo.gif)
 
-Tested in Claude Code CLI and **Claude Desktop’s local Code mode** on macOS. The Desktop
-test used a project-scoped hook. [Setup and limits](#native-hook-for-claude-code-cli-and-desktop-experimental) · [Desktop test results](docs/eval.md#desktop-smoke-tests)
-
-## Structured tool output (opt-in)
-
-![Three synthetic examples: 240 JSON records shrink from 5,014 to 1,698 estimated tokens, 120 grep matches from 1,803 to 846, and a second overlapping read from 1,113 to 606.](docs/assets/structured.gif)
-
-Try the experimental rules separately or together from a build of this checkout:
-
-```sh
-TOKENDEFRAG_STRUCTURED=grep,overlap tokendefrag estimate --since 7d
-TOKENDEFRAG_STRUCTURED=1 tokendefrag claude --live
-```
-
-`grep` lists repeated paths once. `overlap` references verified lines from a recent read.
-`json` packs matching objects into columns and rows. `1` enables all three. Leave the
-variable unset for the defaults. For OpenCode or Pi, set it before starting the host process.
-
-The animation shows estimated tokens for individual test results, including recovery notes.
-Keeping every JSON record can cost more than trimming away the middle. See the
-[quality checks and workload comparison](docs/eval.md#structured-output-checks).
+We [tested both desktop apps on macOS](docs/eval.md#desktop-smoke-tests) with a project-scoped Claude hook and OpenCode’s local server. Claude Chat and Cowork are outside the hook’s scope.
 
 ## Quick start
 
@@ -67,89 +43,102 @@ brew install --cask yuseferi/tap/tokendefrag        # macOS, Homebrew
 # or: go install github.com/yuseferi/token-defrag/cmd/tokendefrag@latest
 ```
 
+For an existing Homebrew installation, run `brew upgrade --cask tokendefrag`.
+Check `tokendefrag version` for **0.12.0 or newer** to use the native Claude hook.
+
 ### Save tokens in Claude Code
 
-For Bash output in the CLI or local Desktop Code sessions, try the [native hook](#native-hook-for-claude-code-cli-and-desktop-experimental).
-For conversation summaries, history rewrites and provider usage reporting, use the CLI proxy below.
+#### Native hook for Claude Code CLI and Desktop (experimental)
+
+For Bash output, install the [PostToolUse hook](https://code.claude.com/docs/en/hooks#posttooluse-decision-control).
+It needs no shell alias, proxy or additional API key. To summarize older turns or see provider usage, use the [optional CLI proxy](#cli-proxy).
+
+```sh
+tokendefrag claude install-hooks          # install or reset to shadow
+tokendefrag claude doctor                 # inspect user settings
+```
+
+Start `claude` normally or open **Claude Desktop → Code → Local**. Check `/hooks` in a new
+session. The installer writes an absolute command path into `~/.claude/settings.json`
+(or `$CLAUDE_CONFIG_DIR/settings.json`). Both clients must use the same settings directory.
+It reformats JSON and preserves other hooks. Remove any manual TokenDefrag entries from
+project settings first.
+
+| Action | Command |
+|---|---|
+| Enable rewriting across projects | `tokendefrag claude install-hooks --live` |
+| Return to shadow mode | `tokendefrag claude install-hooks` |
+| Remove the hook | `tokendefrag claude uninstall-hooks` |
+
+Start a new session after changes. `tokendefrag live on` and `live off` don't change the
+hook's mode. `tokendefrag off` bypasses it; `tokendefrag on` resumes its installed mode.
+
+Shadow leaves results unchanged and prints estimates to stderr, which Claude may hide.
+These estimates don't appear in `tokendefrag stats`. Live mode targets Bash stdout above
+4,000 estimated tokens. It collapses repeated lines, cleans terminal noise or minifies JSON
+before considering a trim. It keeps the beginning, end and detected diagnostics when trimming.
+Replacements must save at least 25% of estimated stdout tokens. The hook saves the original
+before replacing stdout and leaves stderr intact. Unknown response shapes and failed saves
+leave the result unchanged. [Reproduce the CLI comparison](docs/eval.md#native-bash-hook).
 
 #### CLI proxy
 
-Try live mode in one long debugging or refactoring session. Use **v0.5.2** or later for Claude Code
-sessions with mid-conversation system messages:
+Use the proxy for history rewrites, summaries and provider usage reporting. The proxy
+launcher disables the native hook in its child session to avoid double processing.
 
 ```sh
 tokendefrag claude --live         # run Claude Code with rewriting enabled for this session
 tokendefrag stats --since 1d     # see how many requests were sent condensed
 ```
 
-To make live mode easy to remember, add a `claudesave` shortcut. Run only the
-line for your shell:
+To resume a session through the proxy, run `tokendefrag claude --live --continue`.
 
-```sh
-echo "alias claudesave='tokendefrag claude --live'" >> ~/.zshrc   # Zsh
-echo "alias claudesave='tokendefrag claude --live'" >> ~/.bashrc  # Bash
-```
-
-Open a new terminal, then run `claudesave` to start a session or
-`claudesave --continue` to resume one.
-
-TokenDefrag can shrink bulky tool output before the model reads it and summarize older turns
-when the expected savings justify rebuilding the prompt cache. It keeps originals locally for
-recovery. If the API rejects a rewrite with a validation error, the proxy retries with the
-original request. Short sessions and requests Claude Code has already compacted may see little
-or no change.
+TokenDefrag summarizes older turns when the expected savings justify rebuilding the prompt
+cache. If the API rejects a rewrite with a validation error, the proxy retries with the
+original request. Short or recently compacted sessions may see little change.
 
 In `stats`, **Live** counts requests sent condensed and distinguishes new summaries from
 requests that replay them. The prompt breakdown compares provider-reported uncached input,
-cache reads, and cache writes with the estimated original. Skip reasons explain why individual
-rules did not apply, even when another rule rewrote the request. Dollar figures use list prices,
+cache reads, and cache writes with the estimated original. Dollar figures use list prices,
 not your bill or plan allowance.
 
-Use `tokendefrag live on` to enable rewriting for future `tokendefrag claude` launches.
-`tokendefrag live off` restores the shadow default; `tokendefrag off` also bypasses live mode
-in running sessions. Claude Code running through Bedrock or Vertex bypasses the proxy.
+`tokendefrag live on` enables rewriting for future `tokendefrag claude` launches and the
+OpenCode plugin. `tokendefrag live off` restores the shadow default. Claude Code running
+through Bedrock or Vertex bypasses the proxy.
 
-### Native hook for Claude Code CLI and Desktop (experimental)
+### Reduce token cost in OpenCode
 
-`tokendefrag claude-hook` handles Claude Code's [PostToolUse](https://code.claude.com/docs/en/hooks#posttooluse-decision-control)
-event directly. It needs no proxy, extra API key or change to your Claude sign-in. We tested
-CLI 2.1.352 and Desktop’s bundled 2.1.337 executable from a terminal with a local mock provider.
-This hook covers Bash stdout only. It doesn't handle Desktop Chat, Cowork or conversation history.
-
-Use a build that includes `claude-hook` (`go install ./cmd/tokendefrag` from this checkout
-with your Go bin directory on PATH). On macOS or Linux, run:
+Install or update the OpenCode V2 plugin to shorten large text results before the model reads them,
+including when you use a provider such as Bedrock.
 
 ```sh
-tokendefrag claude install-hooks          # install or reset to shadow
-tokendefrag claude doctor                 # inspect user settings
-claude                                    # or open a new local Desktop Code session
+tokendefrag opencode install
+tokendefrag live on                  # optional; also enables the Claude CLI proxy's live default
+# Use OpenCode normally after its plugin reloads.
+tokendefrag stats --since 1d
 ```
 
-Check `/hooks` in a new session. If your build lacks `install-hooks`, build from this checkout
-and check `command -v tokendefrag` for an older binary on PATH. The installer writes an absolute command path into
-`~/.claude/settings.json` (or `$CLAUDE_CONFIG_DIR/settings.json`). Both clients must use
-the same settings directory. It reformats JSON and preserves other hooks. Remove any manual
-TokenDefrag entries from project settings first. To change modes or uninstall:
+Live mode shortens fresh plain-text results and failed shell logs, preserving
+the exit status, and replays those edits on later requests. Old-turn summaries, the larger part of
+the estimated saving in long sessions, require the Claude CLI proxy. The plugin leaves conversation turns, reasoning,
+and attachments alone. `stats` counts applied rewrites and approximate tokens removed; the plugin
+does not see the provider's usage after dispatch.
 
-```sh
-tokendefrag claude install-hooks --live   # opt in across projects
-tokendefrag claude uninstall-hooks        # remove the managed hook
-```
+Use `tokendefrag estimate --agent opencode --since 7d` to compare recorded input and cache costs
+across similar sessions. Use `tokendefrag live off` to restore the shadow default or
+`tokendefrag opencode uninstall` to remove the plugin.
+If old context dominates in OpenCode, use its [built-in compaction](https://opencode.ai/docs/compaction)
+or start a new session with `/new` for unrelated work.
 
-By default the hook leaves results unchanged and prints estimated token counts for eligible
-results to stderr, which Claude may hide. These estimates don't appear in `tokendefrag stats`.
-Live mode targets stdout above 4,000 estimated tokens. It collapses repeated lines, cleans
-terminal noise or minifies JSON first. If still large, it can keep the beginning, end and
-detected diagnostics. A replacement must save at least 25% of estimated stdout tokens.
-It can omit useful lines. It saves [the original](docs/privacy.md#what-tokendefrag-writes)
-before replacing stdout and leaves stderr intact. Unknown response shapes and failed saves
-leave the result unchanged.
+#### OpenCode Desktop
 
-Restart sessions after settings changes. The hook ignores `tokendefrag live on/off`;
-`tokendefrag off` disables it and `tokendefrag on` resumes its installed mode. The proxy
-launcher disables the hook for its child session to avoid double processing.
-Run `python3 scripts/eval-claude-hook.py "$(command -v tokendefrag)"` to compare the two
-paths on a synthetic log with an installed Claude CLI, temporary settings and a mock API.
+**Tested in OpenCode Desktop on macOS** with the [same V2 plugin as the CLI](docs/eval.md#desktop-smoke-tests).
+The plugin runs on the OpenCode server,
+so there's no separate Desktop extension to install.
+
+If Desktop and the CLI share the same local server configuration, install once with
+`tokendefrag opencode install`. For a remote server, install TokenDefrag and the plugin
+on that host under the account running OpenCode. [Check that Desktop sessions reach the plugin](plugins/opencode/README.md#opencode-desktop).
 
 ### Try shadow or live mode in Pi
 
@@ -167,38 +156,25 @@ Anthropic provider. It can store original tool output locally for recovery.
 Launch plain `pi` to opt out. See the [Pi extension guide](plugins/pi/README.md)
 for version requirements and what the estimates cover.
 
-### Reduce token cost in OpenCode
+### Structured tool output (opt-in)
 
-Install or update the OpenCode V2 plugin to shorten large text results before the model reads them,
-including when you use a provider such as Bedrock.
+![Three synthetic examples: 240 JSON records shrink from 5,014 to 1,698 estimated tokens, 120 grep matches from 1,803 to 846, and a second overlapping read from 1,113 to 606.](docs/assets/structured.gif)
+
+Try the experimental rules separately or together from a build of this checkout:
 
 ```sh
-tokendefrag opencode install
-tokendefrag live on
-# Use OpenCode normally after its plugin reloads.
-tokendefrag stats --since 1d
+TOKENDEFRAG_STRUCTURED=grep,overlap tokendefrag estimate --since 7d
+TOKENDEFRAG_STRUCTURED=1 tokendefrag claude --live
 ```
 
-Live mode shortens fresh plain-text results and failed shell logs, preserving
-the exit status, and replays those edits on later requests. Old-turn summaries, the larger part of
-the estimated saving in long sessions, are Claude Code only for now. It leaves conversation turns, reasoning,
-and attachments alone. `stats` counts applied rewrites and approximate tokens removed; the plugin
-does not see the provider's usage after dispatch.
+`grep` lists repeated paths once. `overlap` references verified lines from a recent read.
+`json` packs matching objects into columns and rows. `1` enables all three. Leave the
+variable unset for the defaults. For OpenCode or Pi, set it before starting the host process.
+The native Bash hook does not use these optional rules.
 
-Use `tokendefrag estimate --agent opencode --since 7d` to compare recorded input and cache costs
-across similar sessions. Use `tokendefrag live off` to restore the shadow default.
-If old context dominates in OpenCode, use its [built-in compaction](https://opencode.ai/docs/compaction)
-or start a new session with `/new` for unrelated work.
-
-#### OpenCode Desktop
-
-**Tested in OpenCode Desktop on macOS** with the [same V2 plugin as the CLI](docs/eval.md#desktop-smoke-tests).
-The plugin runs on the OpenCode server,
-so there's no separate Desktop extension to install.
-
-If Desktop and the CLI share the same local server configuration, install once with
-`tokendefrag opencode install`. For a remote server, install TokenDefrag and the plugin
-on that host under the account running OpenCode. [Check that Desktop sessions reach the plugin](plugins/opencode/README.md#opencode-desktop).
+The animation shows estimated tokens for individual test results, including recovery notes.
+Keeping every JSON record can cost more than trimming away the middle. See the
+[quality checks and workload comparison](docs/eval.md#structured-output-checks).
 
 ### Estimate Codex CLI and Pi sessions
 
@@ -282,8 +258,8 @@ On the [reproducible benchmark corpus](docs/benchmarks.md), re-reading and rewri
 cache accounted for **$108.73 of $118.57** in modeled cost across 20 synthetic Claude Code sessions.
 Run `tokendefrag estimate` to see the breakdown for your own history. It reads the last 30 days of
 Claude Code transcripts and OpenCode's local database without modifying them. It also reads Codex CLI
-rollouts and Pi sessions, offline and read-only, so you can see where those agents' spend goes. Live
-rewriting is available for Claude Code and OpenCode only.
+rollouts and Pi sessions, offline and read-only. Codex is estimate-only. Pi supports
+[experimental live rewriting on the Anthropic route](#try-shadow-or-live-mode-in-pi).
 
 ## Benchmarks
 
@@ -480,7 +456,8 @@ All amounts are API-equivalent list prices in USD, not invoices or subscription 
 | Area | Available today | Next |
 |---|---|---|
 | **Offline estimates** | Claude Code, OpenCode, Codex CLI, and Pi | Keep usage parsing and price coverage current |
-| **Claude Code** | Shadow mode, live tool-output edits and summaries, and a paired eval harness | Run a hosted long-session pair that sends a summary and checks recall, task completion, and usage |
+| **Claude Code CLI** | Native Bash hook or proxy with summaries and provider usage | Evaluate summary recall in long hosted sessions |
+| **Claude Desktop** | [Local Code mode tested on macOS with a project hook](docs/eval.md#desktop-smoke-tests) | Verify user-level installation across projects |
 | **OpenCode CLI** | Shadow mode and live tool-output edits; a [hosted noisy-build test](docs/eval.md#2026-11-29-native-opencode-noisy-build-on-opencode-go) verified shorter logs | Compare more workloads before extending live edits to compaction |
 | **[OpenCode Desktop](#opencode-desktop)** | [Local server plugin and live rewriting verified on macOS](docs/eval.md#desktop-smoke-tests) | Test remote server configurations |
 | **Pi** | Experimental shadow mode and live text-tool edits on the Anthropic route | Verify dispatch and task outcomes in paired runs |
@@ -492,8 +469,8 @@ on `127.0.0.1`. The architecture is in [docs/design.md](docs/design.md).
 
 Third-party license notices are in [NOTICE](NOTICE).
 **[CodeBurn](https://github.com/getagentseal/codeburn)** informed transcript parsing and pricing.
-[docs/prior-art.md](docs/prior-art.md) lists what was adopted, what changed, and why shell-only hook
-mode was rejected. TokenDefrag is independent and not affiliated with or endorsed by Anthropic or
+[docs/prior-art.md](docs/prior-art.md) explains why conversation-level rewrites need more than
+a shell hook. TokenDefrag is independent and not affiliated with or endorsed by Anthropic or
 OpenCode.
 
 ## Documentation
