@@ -33,7 +33,7 @@ flowchart LR
   Config --> Agents
 ```
 
-![Native Claude Bash hook, optional Claude proxy, OpenCode CLI and Desktop, and Pi](assets/architecture.png)
+![Standard integrations for Claude Code, OpenCode and Pi](assets/architecture.png)
 
 **OpenCode Desktop** uses the CLI's server-side `context` hook when its server loads
 the V2 plugin. We [verified local sessions on macOS](eval.md#desktop-smoke-tests). See the [local and remote

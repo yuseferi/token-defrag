@@ -302,19 +302,8 @@ export function Controls({ data, disabled, apply, refresh }: Props) {
           <details>
             <summary>
               <LayoutGrid />
-              Advanced · Other agents and launch options
+              Other agents
             </summary>
-            <div className="row">
-              <div>
-                Claude CLI launcher (optional proxy)
-                <small>
-                  For conversation summaries and request statistics. Standard
-                  Claude Code setup doesn’t need it.
-                </small>
-                <small>{seen("claude")}</small>
-              </div>
-              <code>tokendefrag claude --live</code>
-            </div>
             <div className="row">
               <div>
                 Pi · session only<small>{seen("pi")}</small>

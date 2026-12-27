@@ -38,6 +38,17 @@ or `task build` from the checkout.
 
 All amounts are API-equivalent list prices in USD, not invoices or subscription bills.
 
+## Optional Claude CLI proxy
+
+The standard Claude Code hook, OpenCode plugin and Pi extension work without a proxy.
+For older-turn summaries, history rewrites or provider usage reporting, run
+`tokendefrag claude --live` instead. This launches Claude Code CLI through a local
+proxy and bypasses the native hook for that session. Check `tokendefrag stats --since 1d`
+afterward. The dashboard server is separate and never forwards model requests.
+
+`tokendefrag live on` and `tokendefrag live off` set the default for this launcher and
+OpenCode, resetting any OpenCode-only preference. They don't change the native Claude hook.
+
 ## Compression rules
 
 Available rules depend on the [integration](design.md). The native Bash hook applies only large-output trimming, JSON minification and terminal cleanup.

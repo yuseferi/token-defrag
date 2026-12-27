@@ -86,7 +86,7 @@ test("embedded dashboard works offline and uses the same settings as CLI", async
       page.getByRole("switch", { name: "Optimize OpenCode" }),
     ).toBeChecked();
     expect(JSON.parse(cli("stats", "--json")).mode).toBe("shadow");
-    await expect(page.getByText(/optional proxy/)).not.toBeVisible();
+    await expect(page.locator('main')).not.toContainText(/proxy|shared default|claude launcher/i);
     await click("Pause all");
     await expect(page.getByText("Processing paused globally")).toBeVisible();
     await expect(

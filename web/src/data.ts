@@ -8,7 +8,7 @@ export type ID = (typeof integrations)[number];
 export const names: Record<ID, string> = {
   "claude-hook": "Claude Code",
   opencode: "OpenCode",
-  claude: "Claude launcher",
+  claude: "Claude requests",
   pi: "Pi",
 };
 export type Config = {

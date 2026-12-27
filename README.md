@@ -30,7 +30,7 @@ Codex CLI supports estimates only.
 ### Local dashboard
 
 Run `tokendefrag dashboard` to see trends, inspect recent activity and manage integrations
-in your browser. The dashboard is embedded in the binary and runs on loopback only.
+in your browser. The dashboard runs on your computer and is optional.
 For this development branch, build with `task build` and run `bin/tokendefrag dashboard`.
 
 [![TokenDefrag dashboard with synthetic example data](docs/assets/dashboard.png)](docs/dashboard.md)
@@ -64,21 +64,14 @@ v0.12.0 reports hook estimates only on stderr, which Claude may hide.
 To return to shadow mode, run `tokendefrag claude install-hooks` without `--live`.
 To remove the hook, run `tokendefrag claude uninstall-hooks`. Start a new session after changes.
 
-#### CLI proxy
-
-For older-turn summaries, history rewrites and provider usage reporting, launch
-`tokendefrag claude --live` instead. The proxy disables the native hook for that session
-to avoid processing output twice. Check `tokendefrag stats --since 1d` afterward.
-
 ### Reduce token cost in OpenCode
 
 The V2 plugin shortens fresh text results and failed shell logs while keeping the exit status.
 Run `tokendefrag stats --since 1d` after a session to see activity.
 
 In the dashboard, use **Integrations → OpenCode → Optimize** to change only OpenCode.
-The CLI commands `tokendefrag live on` and `tokendefrag live off` reset this preference and control the OpenCode plugin and the Claude
-CLI proxy's default mode. They don't change the native Claude hook. To remove the plugin,
-run `tokendefrag opencode uninstall`.
+The [global CLI controls](docs/commands.md#optional-claude-cli-proxy) reset this preference
+but don't change the native Claude hook. To remove the plugin, run `tokendefrag opencode uninstall`.
 
 #### OpenCode Desktop
 
@@ -103,11 +96,10 @@ These are simulated workloads, not measured bills. [How estimates work](docs/est
 
 ## How it works
 
-The native Claude hook processes one Bash result at a time. The OpenCode plugin and Pi
-extension work on tool results in context. The Claude CLI proxy can also summarize older
-turns when the estimated savings justify rebuilding the prompt cache.
+TokenDefrag shortens tool output locally before your agent sends it to the model.
+Your agent keeps its existing sign-in and provider connection.
 
-![Native Claude hook, optional Claude proxy, OpenCode server plugin and Pi extension](docs/assets/architecture.png)
+![Claude Code shortens Bash output, OpenCode shortens text results and failed logs, and Pi shortens supported text results.](docs/assets/architecture.png)
 
 [Architecture](docs/design.md) · [Editable diagram](docs/assets/architecture.excalidraw) · [Evaluation methods](docs/eval.md)
 

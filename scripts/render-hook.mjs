@@ -40,7 +40,7 @@ const scenes = [
     'To remove the integration: tokendefrag claude uninstall-hooks'],
   ['OpenCode Desktop: local server', 'Install once for Desktop and CLI when they share the same server configuration.',
     ['$ tokendefrag opencode install','$ tokendefrag live on','After a session: tokendefrag stats --since 1d'],
-    'Live mode is optional. It also changes the default for the Claude CLI proxy.'],
+    'Use the dashboard’s OpenCode switch to change only OpenCode. The CLI live command is global.'],
   ['Keep the diagnostic in view.', 'Claude CLI mock test  /  Synthetic log excerpt with 420 identical progress lines',
     ['progress step abc 12345','[TokenDefrag: previous line repeated 419 more times]','settings.env:2 ROUTE_BACKUP expected quartz (reference TD-4821)'],
     `Mock provider received ${fmt(counts.live)} of ${fmt(counts.baseline)} tool-result characters. Other logs will vary.`],
