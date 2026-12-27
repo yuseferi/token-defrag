@@ -1,6 +1,6 @@
 # TokenDefrag for OpenCode CLI and Desktop
 
-**CLI tested · [Desktop compatibility](#opencode-desktop) pending verification**
+**CLI tested · [Desktop tested on macOS](../../docs/eval.md#desktop-smoke-tests)**
 
 The OpenCode V2 plugin uses a local `tokendefrag engine --stdio` process.
 By default it measures what it could shorten. In live mode it
@@ -34,8 +34,8 @@ optional binary path:
 ## OpenCode Desktop
 
 TokenDefrag uses the [OpenCode V2 server plugin](https://opencode.ai/docs/build/plugins/)
-to process tool results. We expect Desktop sessions to use it when their server loads the
-plugin. The Desktop app itself hasn't been tested yet. There is no separate GUI panel.
+to process tool results. We verified live rewriting with Desktop's local server on macOS.
+Remote servers were not part of this test. There is no separate GUI panel.
 
 1. **Find the server.** For a local server sharing your CLI configuration, the installation
    above is enough. For a remote server, run the commands on the server host as the user

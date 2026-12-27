@@ -17,10 +17,10 @@ sessions while preserving task quality and the prompt cache. The targets are
 
 ## Architecture
 
-![Native Claude Bash hook, optional Claude proxy, OpenCode CLI and Desktop (unverified), and Pi](assets/architecture.png)
+![Native Claude Bash hook, optional Claude proxy, OpenCode CLI and Desktop, and Pi](assets/architecture.png)
 
-**OpenCode Desktop** is expected to use the CLI's server-side `context` hook when its
-server loads the V2 plugin. Desktop verification is pending. See the [local and remote
+**OpenCode Desktop** uses the CLI's server-side `context` hook when its server loads
+the V2 plugin. We [verified local sessions on macOS](eval.md#desktop-smoke-tests). See the [local and remote
 setup guide](../plugins/opencode/README.md#opencode-desktop).
 
 **Native Claude Code hook.** `claude-hook` reads one `PostToolUse` JSON event from stdin.

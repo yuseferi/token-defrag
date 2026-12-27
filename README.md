@@ -14,7 +14,7 @@ TokenDefrag shortens noisy tool output, keeps diagnostics, and can summarize old
 
 **Claude Code:** native Bash hook or proxy · **OpenCode and Pi:** tool-output rewrites · opt-in live mode · no telemetry
 
-[Install](#quick-start) · [Claude Code](#save-tokens-in-claude-code) · [OpenCode CLI](#reduce-token-cost-in-opencode) · [OpenCode Desktop (unverified)](#opencode-desktop) · [Results](#results)
+[Install](#quick-start) · [Claude Code](#save-tokens-in-claude-code) · [OpenCode CLI](#reduce-token-cost-in-opencode) · [OpenCode Desktop](#opencode-desktop) · [Results](#results)
 
 </div>
 
@@ -37,8 +37,8 @@ Run `tokendefrag claude uninstall-hooks` to remove the hook.
 
 ![Native hook walkthrough: install in shadow mode, opt into live mode, then see repeated progress lines collapse around diagnostic TD-4821.](docs/assets/demo.gif)
 
-Tested with the CLI and Desktop’s bundled Claude Code executable. **Desktop’s local Code UI
-still needs verification.** [Setup and limits](#native-hook-for-claude-code-cli-and-desktop-experimental) · [How we tested](docs/eval.md#native-bash-hook)
+Tested in Claude Code CLI and **Claude Desktop’s local Code mode** on macOS. The Desktop
+test used a project-scoped hook. [Setup and limits](#native-hook-for-claude-code-cli-and-desktop-experimental) · [Desktop test results](docs/eval.md#desktop-smoke-tests)
 
 ## Structured tool output (opt-in)
 
@@ -192,8 +192,8 @@ or start a new session with `/new` for unrelated work.
 
 #### OpenCode Desktop
 
-**Expected to work with the same OpenCode V2 plugin.** We've tested the CLI. End-to-end
-verification in the Desktop app is still pending. The plugin runs on the OpenCode server,
+**Tested in OpenCode Desktop on macOS** with the [same V2 plugin as the CLI](docs/eval.md#desktop-smoke-tests).
+The plugin runs on the OpenCode server,
 so there's no separate Desktop extension to install.
 
 If Desktop and the CLI share the same local server configuration, install once with
@@ -349,7 +349,7 @@ replays it byte for byte, so the cache is rebuilt once and then stays warm on a 
 The hook shares the proxy's output cleanup rules. Only adapters that see conversation history
 can replay earlier edits or account for prompt caching.
 
-![Claude Code uses a hook or proxy. OpenCode CLI and Pi use the local engine. OpenCode Desktop is expected to use the same server plugin as the CLI, pending verification.](docs/assets/architecture.png)
+![Claude Code uses a hook or proxy. OpenCode CLI and Desktop share a server plugin. Pi uses an extension.](docs/assets/architecture.png)
 
 [Editable diagram](docs/assets/architecture.excalidraw) · [Design notes](docs/design.md)
 
@@ -482,7 +482,7 @@ All amounts are API-equivalent list prices in USD, not invoices or subscription 
 | **Offline estimates** | Claude Code, OpenCode, Codex CLI, and Pi | Keep usage parsing and price coverage current |
 | **Claude Code** | Shadow mode, live tool-output edits and summaries, and a paired eval harness | Run a hosted long-session pair that sends a summary and checks recall, task completion, and usage |
 | **OpenCode CLI** | Shadow mode and live tool-output edits; a [hosted noisy-build test](docs/eval.md#2026-11-29-native-opencode-noisy-build-on-opencode-go) verified shorter logs | Compare more workloads before extending live edits to compaction |
-| **[OpenCode Desktop](#opencode-desktop)** | Expected to use the same V2 server plugin | Verify plugin loading and tool-result rewriting in a Desktop session |
+| **[OpenCode Desktop](#opencode-desktop)** | [Local server plugin and live rewriting verified on macOS](docs/eval.md#desktop-smoke-tests) | Test remote server configurations |
 | **Pi** | Experimental shadow mode and live text-tool edits on the Anthropic route | Verify dispatch and task outcomes in paired runs |
 
 `estimate` and the OpenCode plugin add no network hop; `tokendefrag claude` adds one local hop
