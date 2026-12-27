@@ -85,8 +85,11 @@ Disable or uninstall `tokendefrag-native@tokendefrag-local` through `/plugin` to
 it. `tokendefrag off` pauses processing immediately. Enabling a live export changes what
 Claude sees on subsequent requests. Desktop Chat and Cowork are outside this integration.
 
-The plugin manifest and isolated CLI install were tested. The Desktop-bundled binary was
-tested from a terminal. Full-context mode still needs an in-app Desktop smoke test.
+**Desktop limitation:** the [in-app full-context test](eval.md#desktop-full-context-result)
+showed the plugin as installed but did not verify a rewrite. If the native step count stays
+at zero, use the standard Bash hook. [Managed sessions](https://code.claude.com/docs/en/plugins/mods/admin#know-what-happens-by-default)
+can restrict engine events. Separately, `live_unpriced_model` means the planner left
+the request unchanged because the model has no known pricing.
 
 ## Optional Claude CLI proxy
 
@@ -106,7 +109,7 @@ Available rules depend on the [integration](design.md). The native Bash hook app
 | Rule | What it does | When |
 |---|---|---|
 | **Old-turn summary** | Replaces older turns with a bounded extractive summary. Your first request and your last 3 prompts with their work stay verbatim. | At your next prompt, past 200k tokens, only if it pays for its cache rebuild |
-| **Large-output trim** | Keeps the head, the tail, and detected diagnostic lines of output over ~4k tokens. | Fresh output, before the model reads it |
+| **Large-output trim** | Keeps the head, tail, detected diagnostics and outliers in repetitive progress logs over ~4k tokens. Useful lines can still be omitted. | Fresh output, before the model reads it |
 | **JSON minify** | Removes whitespace from pretty-printed JSON. Key order, escapes, and numbers stay byte for byte. | Fresh output |
 | **Terminal noise** | Strips ANSI codes, keeps the final frame of progress bars, collapses repeated lines with a count. | Fresh output |
 | **Exact duplicates** | A repeated Read, NotebookRead, Grep or Glob with identical arguments and text points to the earlier full result. | Fresh output, within ten assistant turns |

@@ -61,7 +61,8 @@ bin/tokendefrag claude --native --live
 ```
 
 Claude still makes its own API requests. This mode processes the full request body locally
-and may omit details. [Setup, Desktop plugin and limitations](docs/commands.md#native-full-context-mode)
+and may omit details. **Use the standard Bash hook for Desktop**; the full-context plugin
+didn't produce a verified rewrite in our in-app test. [Setup and limitations](docs/commands.md#native-full-context-mode)
 · [Long-session comparison](docs/eval.md#native-full-context-comparison)
 
 #### Standard Bash hook

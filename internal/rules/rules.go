@@ -943,6 +943,65 @@ func TrimStandalone(original, id, command, home string, allowTrim bool) (string,
 	return trimmed, RecoveryFile{Path: condensedPath(digest), Data: []byte(original)}
 }
 
+// sameProgress compares line shapes without allocating normalized strings.
+// Only decimal counters may differ. This is a retention hint, never a reason
+// to delete or deduplicate a line.
+func sameProgress(a, b string) bool {
+	if a == b {
+		return true
+	}
+	digit := func(c byte) bool { return c >= '0' && c <= '9' }
+	for len(a) > 0 && len(b) > 0 {
+		if digit(a[0]) && digit(b[0]) {
+			for len(a) > 0 && digit(a[0]) {
+				a = a[1:]
+			}
+			for len(b) > 0 && digit(b[0]) {
+				b = b[1:]
+			}
+			continue
+		}
+		if a[0] != b[0] {
+			return false
+		}
+		a, b = a[1:], b[1:]
+	}
+	return len(a) == 0 && len(b) == 0
+}
+
+// A single progress template can surround the only useful fact in a log.
+// Find a majority candidate in constant space, then require an 80% match.
+func dominantProgress(lines []string) string {
+	if len(lines) < 20 {
+		return ""
+	}
+	var candidate string
+	votes := 0
+	for _, line := range lines {
+		switch {
+		case votes == 0:
+			candidate, votes = line, 1
+		case sameProgress(candidate, line):
+			votes++
+		default:
+			votes--
+		}
+	}
+	if strings.TrimSpace(candidate) == "" || votes*5 < len(lines)*3 {
+		return ""
+	}
+	count := 0
+	for _, line := range lines {
+		if sameProgress(candidate, line) {
+			count++
+		}
+	}
+	if count*5 < len(lines)*4 {
+		return ""
+	}
+	return candidate
+}
+
 func trimOutput(original string, cfg Config, id, digest string) string {
 	lines := strings.Split(original, "\n")
 	keep := make(map[int]bool)
@@ -952,8 +1011,9 @@ func trimOutput(original string, cfg Config, id, digest string) string {
 	for i := max(0, len(lines)-cfg.TailLines); i < len(lines); i++ {
 		keep[i] = true
 	}
+	progress := dominantProgress(lines)
 	for i, line := range lines {
-		if diagnosticLine(line) {
+		if diagnosticLine(line) || (progress != "" && !sameProgress(progress, line)) {
 			for j := max(0, i-cfg.ErrorContext); j <= min(len(lines)-1, i+cfg.ErrorContext); j++ {
 				keep[j] = true
 			}

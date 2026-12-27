@@ -56,6 +56,67 @@ log to 471 characters. Native shadow and a forced HTTP 400 fallback delivered th
 20,311 characters. The test checks the rejection ledger and standalone hook bypass.
 This is separate from the earlier in-app Desktop Bash test.
 
+### Desktop full-context result
+
+**Not verified in app.** A local-scope installation in an isolated project appeared in
+Claude Desktop's plugin list (Claude Code 2.1.355). The signed-in model found the hidden
+diagnostic but reported neither the repeated-line marker nor a recovery filename. There
+was no native ledger record. The same bundled executable loaded the installed plugin
+and shortened the fixture when invoked from a terminal against a loopback mock.
+
+Two limitations matter. Claude's [managed policy](https://code.claude.com/docs/en/plugins/mods/admin#know-what-happens-by-default)
+can withhold engine events from user mods. Separately, an isolated planner replay with
+the session's model ID (`claude-opus-5-6`) recorded `live_unpriced_model` and produced
+no edit. That explains a planner skip, not the missing event. The test did not establish
+the exact cause. The earlier successful Desktop test used the separate Bash hook.
+
+### Local model recall checks
+
+Run with Ollama serving `gemma4:e2b` on loopback. The script uses the Claude Sonnet 4.6
+pricing profile for planning only. Gemma receives the original and optimized text separately
+and answers an exact-match question. Token counts come from Ollama's `prompt_eval_count`.
+These are paired retrieval probes, not autonomous coding tasks or Anthropic usage.
+
+```sh
+task build
+python3 scripts/eval-native-recall.py bin/tokendefrag
+python3 scripts/eval-native-recall.py bin/tokendefrag --history
+```
+
+The first five cases exposed a regression: the baseline answered 5/5 but the native
+planner removed an unmarked identifier in one log (4/5). Trimming now also retains
+outlier lines and their neighbours when at least 80% of lines share a template ignoring
+decimal runs. This heuristic can still miss changes expressed only in numbers or facts
+in mixed logs. Two additional fixtures tested a deployment alias and a ticket.
+
+| Revised fixture | Baseline prompt tokens | Optimized prompt tokens | Exact answers |
+|---|---:|---:|---|
+| Repeated progress with an error | 8,455 | 191 | Both correct |
+| Numbered log with an error | 8,445 | 2,216 | Both correct |
+| Pending JSON record | 8,573 | 4,253 | Both correct |
+| Unmarked routing ID | 8,433 | 2,203 | Both correct |
+| Short control | 51 | 51 | Both correct |
+| Deployment alias | 11,170 | 2,604 | Both correct |
+| Approval ticket | 9,623 | 2,711 | Both correct |
+
+All seven pairs also passed on a repeat (54,750 versus 14,244 tokens in total,
+compared with 54,750 versus 14,229 above). Temporary recovery paths vary between runs.
+
+One additional 29-turn synthetic history checked recall of an initial project ID, an
+earlier rollback region and a recent ticket together. Both answers were correct (15,164
+versus 7,833 prompt tokens for the final question). We simulated previous usage to
+exercise the production summary trigger within a 32k local model. Those counts are not
+whole-session totals. No model was asked to fetch recovery files.
+
+### Upgrade smoke test
+
+We verified the published v0.12.0 macOS ARM64 archive against its release checksum,
+installed its live Claude hook and OpenCode plugin in temporary configuration directories,
+and replaced the executable at the same path with the candidate. The live preferences
+survived. Refresh upgraded the old plugin, repeated refresh was stable, a user edit was
+protected, and uninstall preserved unrelated Claude settings. This tested binary replacement,
+not a Homebrew transaction.
+
 ## Native Bash hook
 
 Run `task build` and `python3 scripts/eval-claude-hook.py bin/tokendefrag` with Python 3
