@@ -14,6 +14,16 @@ from Conventional Commit messages; each release's notes are on the
   separate Bedrock Global, US and in-region pricing and Astra's long-context tier.
 - Experimental Claude plugin fallback for hosts that expose Bash results without
   supported Messages requests. Stats count these separately from full requests.
+  Signed-in Claude Desktop tests recorded no plugin activity; use the Bash hook there.
+
+- `tokendefrag dashboard`: an optional, local-only browser view of trends, recent
+  activity, storage and integration settings. It listens on `127.0.0.1` while running.
+
+- Experimental `tokendefrag claude --native [--live]`: full-context planning for one
+  Claude Code CLI session without a proxy. `claude export-native` writes a local plugin.
+
+- `tokendefrag stats` reports Claude Bash hook activity separately from API requests.
+  The dashboard can set OpenCode's mode independently of other integrations.
 
 - Opt-in JSON tables, grep path grouping and overlapping read references via
   `TOKENDEFRAG_STRUCTURED`. `task quality` checks preservation and replay, and

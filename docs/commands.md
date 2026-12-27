@@ -42,9 +42,9 @@ All amounts are API-equivalent list prices in USD, not invoices or subscription 
 
 ## Native full-context mode
 
-Experimental, on the development branch. Use a recent Claude Code build that supports
-[mods](https://code.claude.com/docs/en/plugins/mods/overview). Build with `task build` and
-use `bin/tokendefrag` instead of an older installed binary in the examples below.
+Experimental. Requires TokenDefrag v0.13.0 or later and a recent Claude Code build that
+supports [mods](https://code.claude.com/docs/en/plugins/mods/overview). Most users only need
+the standard Bash hook; don't combine it with an exported plugin.
 
 ```sh
 tokendefrag claude --native            # measure one session, no changes to messages
@@ -63,7 +63,8 @@ alone doesn't prove the mod ran. Managed policy can prevent user mods from recei
 engine requests. The mod targets the main conversation on `https://api.anthropic.com/v1/messages`
 and loopback HTTP fixtures, not Bedrock, Vertex or arbitrary gateways. Unsupported requests,
 unavailable helpers and requests over 4 MiB pass through. No savings are guaranteed.
-The dashboard's Bash switch and `hook-trim` setting apply only to the standalone hook.
+The dashboard's Bash switch applies only to the standalone hook. The `hook-trim` setting
+also applies to the plugin's Bash-only fallback, not to full requests.
 
 ### Desktop local Code sessions
 
@@ -128,7 +129,7 @@ Available rules depend on the [integration](design.md). The native Bash hook app
 
 ![Three synthetic examples: 240 JSON records shrink from 5,014 to 1,698 estimated tokens, 120 grep matches from 1,803 to 846, and a second overlapping read from 1,113 to 606.](assets/structured.gif)
 
-Try the experimental rules separately or together from a build of this checkout:
+Try the experimental rules separately or together:
 
 ```sh
 TOKENDEFRAG_STRUCTURED=grep,overlap tokendefrag estimate --since 7d

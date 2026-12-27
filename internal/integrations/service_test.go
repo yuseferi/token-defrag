@@ -1,10 +1,41 @@
 package integrations
 
 import (
+	"io"
 	"os"
 	"path/filepath"
 	"testing"
 )
+
+func TestReleasedOpenCodePluginsUpgrade(t *testing.T) {
+	for _, version := range []string{"v0.1.0", "v0.4.0"} {
+		t.Run(version, func(t *testing.T) {
+			for _, k := range []string{"TOKENDEFRAG_HOME", "XDG_CONFIG_HOME", "CLAUDE_CONFIG_DIR"} {
+				t.Setenv(k, t.TempDir())
+			}
+			old, err := os.ReadFile(filepath.Join("testdata", "opencode-"+version+".ts.txt"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			path := filepath.Join(OpenCodePluginDir(), "index.ts")
+			if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(path, old, 0o600); err != nil {
+				t.Fatal(err)
+			}
+			if got := Inspect().OpenCode; got != "upgrade" {
+				t.Fatalf("status %q", got)
+			}
+			if err := OpenCode([]string{"refresh"}, io.Discard); err != nil {
+				t.Fatal(err)
+			}
+			if got := Inspect().OpenCode; got != "installed" {
+				t.Fatalf("status after refresh %q", got)
+			}
+		})
+	}
+}
 
 func TestSharedConfiguration(t *testing.T) {
 	for _, k := range []string{"TOKENDEFRAG_HOME", "CLAUDE_CONFIG_DIR", "XDG_CONFIG_HOME"} {

@@ -46,8 +46,11 @@ func pluginStatus(data []byte) string {
 	if normalized == plugin.Source {
 		return "installed"
 	}
-	// Recognize only the exact pre-dashboard plugin for a safe upgrade.
-	if fmt.Sprintf("%x", sha256.Sum256([]byte(normalized))) == "45b14bac50ec1e6039c02fabf6e7c2162c2273dbb16f60a7bf6e591f86918040" {
+	// Recognize only the exact plugins from earlier releases for a safe upgrade.
+	switch fmt.Sprintf("%x", sha256.Sum256([]byte(normalized))) {
+	case "9acf87b7ecc2a3817b5de71cb760318b9e976ec1c123d44fa41896ab37f97567", // v0.1.0 to v0.3.1
+		"4686114e193eae578fcdf4eb9876845e4ed77dfa76f8e09b48df797d5649575e", // v0.4.0 and v0.4.1
+		"45b14bac50ec1e6039c02fabf6e7c2162c2273dbb16f60a7bf6e591f86918040": // v0.5.0 to v0.12.0
 		return "upgrade"
 	}
 	return "unknown"

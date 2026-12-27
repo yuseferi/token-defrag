@@ -31,7 +31,7 @@ Codex CLI supports estimates only.
 
 Run `tokendefrag dashboard` to see trends, inspect recent activity and manage integrations
 in your browser. The dashboard runs on your computer and is optional.
-For this development branch, build with `task build` and run `bin/tokendefrag dashboard`.
+Requires v0.13.0 or later.
 
 [![TokenDefrag dashboard with synthetic example data](docs/assets/dashboard.png)](docs/dashboard.md)
 
@@ -52,18 +52,8 @@ Live rewriting is experimental and can omit useful lines.
 
 ### Save tokens in Claude Code
 
-**Choose the scope first.** The standard hook below only shortens Bash output. For long
-conversations, this branch also has an experimental **full-context mode** that can shorten
-other tool results and summarize older turns. With a build of this checkout, run:
-
-```sh
-bin/tokendefrag claude --native --live
-```
-
-Claude still makes its own API requests. This mode processes the full request body locally
-and may omit details. **Use the standard Bash hook for Desktop**; the full-context plugin
-didn't produce a verified rewrite in our in-app test. [Setup and limitations](docs/commands.md#native-full-context-mode)
-· [Long-session comparison](docs/eval.md#native-full-context-comparison)
+**Most people only need the standard Bash hook.** It works in the CLI and in Desktop local
+Code sessions.
 
 #### Standard Bash hook
 
@@ -72,12 +62,25 @@ or start a new **Claude Desktop → Code → Local** session. No alias or extra 
 Desktop Chat and Cowork aren't covered.
 
 Run `tokendefrag claude doctor` to inspect user settings and `/hooks` in Claude Code to
-check that the hook loaded. The hook handles Bash stdout only. On this development branch,
-`tokendefrag stats` separates potential shadow reductions from live replacements. Released
-v0.12.0 reports hook estimates only on stderr, which Claude may hide.
+check that the hook loaded. The hook handles Bash stdout only. From v0.13.0,
+`tokendefrag stats` separates potential shadow reductions from live replacements.
 
 To return to shadow mode, run `tokendefrag claude install-hooks` without `--live`.
 To remove the hook, run `tokendefrag claude uninstall-hooks`. Start a new session after changes.
+
+#### Long CLI conversations (experimental)
+
+Full-context mode can also shorten other tool results and summarize older turns. Use it
+instead of the hook for one CLI session; an installed hook steps aside automatically:
+
+```sh
+tokendefrag claude --native --live
+```
+
+Claude still makes its own API requests. This mode processes the full request body locally
+and may omit details. It requires v0.13.0 or later and isn't recommended for Desktop, where
+our in-app tests recorded no plugin activity. [Setup and limitations](docs/commands.md#native-full-context-mode)
+· [Long-session comparison](docs/eval.md#native-full-context-comparison)
 
 ### Reduce token cost in OpenCode
 

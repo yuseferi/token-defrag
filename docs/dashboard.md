@@ -1,6 +1,6 @@
 # Local dashboard
 
-From this checkout, run `task build` and `bin/tokendefrag dashboard`. A browser tab opens
+With v0.13.0 or later, run `tokendefrag dashboard`. A browser tab opens
 on a random loopback port. Closing the tab doesn't stop the server; press **Ctrl+C** in the
 terminal when you're finished. The dashboard runs independently of the coding agents.
 
