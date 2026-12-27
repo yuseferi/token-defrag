@@ -53,7 +53,10 @@ No model calls, no telemetry, nothing leaves this machine.
 
 Usage:
   tokendefrag estimate [flags]          offline estimate from past sessions
+  tokendefrag claude install-hooks [--live]  configure native Bash hooks for CLI and Desktop Code
+  tokendefrag claude doctor | uninstall-hooks  inspect or remove the native integration
   tokendefrag claude [--live|--shadow] [claude args...]   run Claude Code through the local proxy
+  tokendefrag claude-hook [--live]      handle one Claude Code Bash PostToolUse event (experimental)
   tokendefrag pi [--live|--shadow] [--] [pi args...]      run Pi with the bundled extension (Pi 1.7.0 hook required)
   tokendefrag opencode install          install or update the OpenCode V2 plugin
   tokendefrag opencode refresh          update the plugin only if installed (run on upgrade)
@@ -117,7 +120,16 @@ func Main(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintln(stdout, Version)
 		return 0
 	case "claude":
+		if len(args) > 1 && (args[1] == "install-hooks" || args[1] == "uninstall-hooks" || args[1] == "doctor") {
+			if err := manageClaudeHooks(args[1:], stdout); err != nil {
+				fmt.Fprintln(stderr, "tokendefrag:", err)
+				return 1
+			}
+			return 0
+		}
 		return runClaude(args[1:], stderr)
+	case "claude-hook":
+		return runClaudeHook(args[1:], os.Stdin, stdout, stderr)
 	case "pi":
 		return runPi(args[1:], stderr)
 	case "stats":
@@ -138,7 +150,7 @@ func Main(args []string, stdout, stderr io.Writer) int {
 		if mode == shadow.ModeOff {
 			fmt.Fprintln(stdout, "TokenDefrag is off: proxies pass requests straight through and the plugin stops measuring.")
 		} else {
-			fmt.Fprintln(stdout, "TokenDefrag is on in shadow mode: it measures and changes nothing.")
+			fmt.Fprintln(stdout, "TokenDefrag is on in shadow mode. Explicit --live hooks resume live processing.")
 		}
 		return 0
 	case "live", "shadow":
@@ -154,14 +166,14 @@ func Main(args []string, stdout, stderr io.Writer) int {
 			fmt.Fprintln(stdout, "Live mode on (experimental): `tokendefrag claude` can condense old turns and tool output.")
 			fmt.Fprintln(stdout, "The updated OpenCode plugin can shorten fresh text tool results.")
 			fmt.Fprintln(stdout, "Recovery files are kept under "+shadow.Home()+".")
-			fmt.Fprintln(stdout, "`tokendefrag live off` returns to measuring only; `tokendefrag off` bypasses everything.")
+			fmt.Fprintln(stdout, "`tokendefrag live off` restores shadow mode except for explicit --live hooks; `tokendefrag off` bypasses everything.")
 			return 0
 		case off:
 			if err := shadow.WriteMode(shadow.ModeShadow); err != nil {
 				fmt.Fprintln(stderr, "tokendefrag:", err)
 				return 1
 			}
-			fmt.Fprintln(stdout, "Shadow mode on: TokenDefrag measures and changes nothing.")
+			fmt.Fprintln(stdout, "Shadow mode on. Explicit --live hooks keep their own mode.")
 			return 0
 		}
 		fmt.Fprintln(stderr, "tokendefrag: usage: tokendefrag live on|off")

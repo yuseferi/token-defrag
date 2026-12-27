@@ -188,33 +188,18 @@ function frozenReplay() {
 </svg>`;
 }
 
-function architecture() {
-  const W = 1600, H = 640;
-  const box = (x, y, w, h, title, lines, accent = c.edge) => `<rect x="${x}" y="${y}" width="${w}" height="${h}" rx="16" fill="${c.panel}" stroke="${accent}" stroke-width="2"/>
-    <text x="${x + 24}" y="${y + 40}" ${font(21, c.text, '700')}>${esc(title)}</text>
-    ${lines.map((l, i) => `<text x="${x + 24}" y="${y + 72 + i * 26}" ${font(16, c.muted)}>${esc(l)}</text>`).join('')}`;
-  const arrow = (x1, y1, x2, y2, color = c.mint, dash = '') => `<path d="M${x1} ${y1} L${x2} ${y2}" stroke="${color}" stroke-width="3" ${dash ? `stroke-dasharray="${dash}"` : ''}/>
-    <circle cx="${x2}" cy="${y2}" r="5" fill="${color}"/>`;
-  return `<svg xmlns="http://www.w3.org/2000/svg" width="${W}" height="${H}" viewBox="0 0 ${W} ${H}">
-  <rect width="${W}" height="${H}" rx="24" fill="${c.bg}"/>
-  <text x="60" y="66" ${font(30, c.text, '700')}>One engine, two ways in</text>
-  <text x="60" y="102" ${font(18, c.muted)}>Shadow mode forwards every request unchanged and records only numbers.</text>
-  ${box(60, 150, 330, 150, 'Claude Code', ['tokendefrag claude', 'ANTHROPIC_BASE_URL → 127.0.0.1'], c.blue)}
-  ${box(60, 380, 330, 150, 'OpenCode', ['plugin on the context hook', 'any provider, Bedrock included', 'calls its provider as usual'], c.violet)}
-  ${box(500, 150, 330, 150, 'Loopback proxy', ['byte-for-byte forwarding', 'usage read from the stream'])}
-  ${box(500, 380, 330, 150, 'Plugin copy', ['fire and forget, never waits', 'media bytes dropped'])}
-  ${box(940, 250, 300, 190, 'TokenDefrag engine', ['rules + frozen rewrites', 'cache accounting', 'summary recall', 'one Go binary'], c.mint)}
-  ${box(1300, 150, 240, 120, 'Model API', ['request unchanged', 'your own upstream'])}
-  ${box(1300, 330, 240, 200, 'Local ledger', ['numbers only', 'tokendefrag stats', 'tokendefrag off'], c.orange)}
-  ${arrow(390, 225, 500, 225, c.blue)}
-  ${arrow(390, 455, 500, 455, c.violet)}
-  ${arrow(830, 200, 1300, 200, c.text)}
-  ${arrow(830, 250, 940, 310)}
-  ${arrow(830, 455, 940, 390)}
-  ${arrow(1240, 380, 1300, 420, c.orange)}
-  <text x="1010" y="186" ${font(15, c.muted)}>forwarded unchanged</text>
-  <text x="60" y="${H - 40}" ${font(16, c.muted)}>Offline, tokendefrag estimate runs the same engine over ~/.claude/projects and OpenCode's local database.</text>
-</svg>`;
+// Render the rectangles, horizontal arrows and labels of the editable diagram.
+function architecture(out) {
+  const {elements} = JSON.parse(fs.readFileSync(path.join(out, 'architecture.excalidraw'), 'utf8'));
+  const shapes = elements.filter(e => !e.isDeleted).map(e => {
+    const {x,y,width,height,strokeColor: color,fontSize: size} = e;
+    if (e.type === 'rectangle') return `<rect x="${x}" y="${y}" width="${width}" height="${height}" rx="16" fill="${e.backgroundColor}" stroke="${color}" stroke-width="2"/>`;
+    if (e.type === 'arrow' && height === 0) return `<path d="M${x} ${y}h${width}m-12 -9l12 9 -12 9" fill="none" stroke="${color}" stroke-width="3"/>`;
+    if (e.type !== 'text') throw new Error(`Unsupported shape: ${e.id}`);
+    const centered = e.textAlign === 'center';
+    return e.text.split('\n').map((line,i) => `<text x="${centered?x+width/2:x}" y="${y+size*(1+i*e.lineHeight)}" text-anchor="${centered?'middle':'start'}" ${font(size,i?c.muted:color,i===0 && (centered || size>30)?'700':'400')}>${esc(line)}</text>`).join('');
+  });
+  return `<svg xmlns="http://www.w3.org/2000/svg" width="1470" height="740"><rect width="1470" height="740" rx="24" fill="${c.bg}"/>${shapes.join('')}</svg>`;
 }
 
 function hero() {
@@ -240,10 +225,10 @@ function hero() {
   <text x="162" y="120" ${font(40, c.text, '700')}>Token<tspan fill="${c.mint}">Defrag</tspan></text>
   <text x="66" y="236" ${font(58, c.text, '700')}>Less re-reading.</text>
   <text x="66" y="306" ${font(58, c.mint, '700')}>More building.</text>
-  <text x="66" y="368" ${font(23, c.muted)}>Your coding agent re-sends the whole conversation on every call.</text>
-  <text x="66" y="400" ${font(23, c.muted)}>See what that costs, and cut it, for Claude Code and OpenCode.</text>
-  <rect x="66" y="432" width="356" height="46" rx="10" fill="${c.panel}" stroke="${c.edge}"/>
-  <text x="86" y="462" ${font(20, c.mint, '400', true)}>$</text><text x="108" y="462" ${font(20, c.text, '400', true)}>tokendefrag estimate</text>
+  <text x="66" y="368" ${font(25, c.text, '700')}>New in Claude Code: native Bash hooks</text>
+  <text x="66" y="402" ${font(23, c.muted)}>Start in shadow mode. Keep launching Claude as usual.</text>
+  <rect x="66" y="432" width="480" height="46" rx="10" fill="${c.panel}" stroke="${c.edge}"/>
+  <text x="86" y="462" ${font(20, c.mint, '400', true)}>$</text><text x="108" y="462" ${font(20, c.text, '400', true)}>tokendefrag claude install-hooks</text>
   ${frag}
   <path d="M1251 222v46m-13-13 13 13 13-13" fill="none" stroke="${c.mint}" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/>
   <text x="1080" y="430" ${font(17, c.muted)}>fragmented context → compact, cache-stable prefix</text>
@@ -279,6 +264,6 @@ export async function renderBrand(out, sharp) {
   await write('concept-rereading.png', rereadingTax());
   await write('concept-defrag.png', defragConcept());
   await write('concept-frozen.png', frozenReplay());
-  await write('architecture.png', architecture());
+  await write('architecture.png', architecture(out));
   await write('social-preview.png', social());
 }

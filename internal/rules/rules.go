@@ -892,9 +892,13 @@ func (p *Plan) recover(cfg Config, digest, original string) string {
 	if !cfg.CollectRecovery {
 		return ""
 	}
-	path := "condensed/" + digest + ".txt"
+	path := condensedPath(digest)
 	p.Recovery = append(p.Recovery, RecoveryFile{Path: path, Data: []byte(original)})
 	return path
+}
+
+func condensedPath(digest string) string {
+	return "condensed/" + digest + ".txt"
 }
 
 func historyPath(digest string) string {
@@ -911,6 +915,32 @@ func quickHash(text string) uint64 {
 func trimDigest(text string) string {
 	digest := sha256.Sum256([]byte(text))
 	return hex.EncodeToString(digest[:])[:16]
+}
+
+// TrimStandalone cleans and trims a single large output. A hook cannot verify
+// references into earlier messages. Store the original before using the result.
+func TrimStandalone(original, id, command, home string) (string, RecoveryFile) {
+	if command == "" || protectedPath.MatchString(command) || strings.Contains(original, "[TokenDefrag:") {
+		return "", RecoveryFile{}
+	}
+	cfg := DefaultConfig()
+	cfg.RecoveryDir = home
+	before := tokens(original)
+	if before <= int64(cfg.LargeOutputTokens) {
+		return "", RecoveryFile{}
+	}
+	digest := trimDigest(original)
+	cleaned, _ := losslessRewrite(original, cfg.LosslessMinTokens, int64(cfg.LargeOutputTokens))
+	trimmed := cleaned + "\n" + outputRecoveryNote(cfg, id, digest)
+	if size := tokens(cleaned); size > int64(cfg.LargeOutputTokens) {
+		if candidate := trimOutput(cleaned, cfg, id, digest); tokens(candidate)*4 <= size*3 {
+			trimmed = candidate
+		}
+	}
+	if tokens(trimmed)*4 > before*3 || len(trimmed) >= len(original) {
+		return "", RecoveryFile{}
+	}
+	return trimmed, RecoveryFile{Path: condensedPath(digest), Data: []byte(original)}
 }
 
 func trimOutput(original string, cfg Config, id, digest string) string {
@@ -951,7 +981,7 @@ func trimOutput(original string, cfg Config, id, digest string) string {
 }
 
 func outputRecoveryNote(cfg Config, id, digest string) string {
-	return fmt.Sprintf("[TokenDefrag: full output in live mode: %s/condensed/%s.txt (tool result %s).]", cfg.recoveryDir(), digest, id)
+	return fmt.Sprintf("[TokenDefrag: full output in live mode: %s/%s (tool result %s).]", cfg.recoveryDir(), condensedPath(digest), id)
 }
 
 var sourceLocation = regexp.MustCompile(`(?:^|[\s("'])(?:[A-Za-z]:)?[\w./\\-]+\.[\w+-]+:[0-9]+(?::[0-9]+)?(?:\W|$)`)

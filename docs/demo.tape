@@ -1,7 +1,7 @@
 # Demo GIF for the README. Regenerate with `task demo` (needs vhs).
 # The isolated home contains synthetic measurements from both adapters.
 
-Output docs/assets/demo.gif
+Output docs/assets/proxy-demo.gif
 
 Require tokendefrag
 

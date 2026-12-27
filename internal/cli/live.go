@@ -70,7 +70,7 @@ func runClaude(args []string, stderr io.Writer) int {
 			fmt.Fprintln(stderr, "tokendefrag: could not start the local proxy; starting Claude Code unchanged.")
 			engine = nil
 		} else {
-			command.Env = append(command.Env, "ANTHROPIC_BASE_URL="+server.URL)
+			command.Env = append(command.Env, "ANTHROPIC_BASE_URL="+server.URL, "TOKENDEFRAG_CLAUDE_PROXY=1")
 			if sessionMode(override)() == shadow.ModeLive {
 				fmt.Fprintln(stderr, "tokendefrag: LIVE mode (experimental): old turns and bulky output are condensed before they are sent. Originals are kept in "+shadow.Home()+"; `tokendefrag off` bypasses at once, `tokendefrag stats` shows the effect.")
 			} else {

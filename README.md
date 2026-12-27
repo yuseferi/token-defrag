@@ -1,24 +1,44 @@
 <div align="center">
 
-![TokenDefrag: less re-reading, more building](docs/assets/hero.png)
+![TokenDefrag: new Claude Code Bash hook. Start in shadow mode with tokendefrag claude install-hooks.](docs/assets/hero.png)
 
 **Send less repeated context from Claude Code and OpenCode.**<br>
 TokenDefrag shortens noisy tool output, keeps diagnostics, and can summarize older turns in Claude Code.
 
-**The Claude Code proxy runs on your machine.** Requests go to your configured provider or gateway, not to a TokenDefrag server. TokenDefrag forwards credentials unchanged and doesn't log or store them. [What stays local](docs/privacy.md)
+**Runs locally.** Claude keeps its own sign-in with the native hook. The optional proxy forwards requests to your configured provider or gateway. [What stays local](docs/privacy.md)
 
 [![CI](https://github.com/yuseferi/token-defrag/actions/workflows/ci.yml/badge.svg)](https://github.com/yuseferi/token-defrag/actions/workflows/ci.yml)
 [![Release](https://img.shields.io/github/v/release/yuseferi/token-defrag?color=69e5bd)](https://github.com/yuseferi/token-defrag/releases)
 [![License: MIT](https://img.shields.io/badge/license-MIT-69e5bd)](LICENSE)
 [![Claude Code live mode](https://img.shields.io/badge/Claude_Code-live_mode-6bb5ff)](#save-tokens-in-claude-code)
 
-**Claude Code:** summaries and tool-output rewrites · **OpenCode:** tool-output rewrites · opt-in live mode · no telemetry
+**Claude Code:** native Bash hook or proxy · **OpenCode and Pi:** tool-output rewrites · opt-in live mode · no telemetry
 
-[Install](#quick-start) · [Save in Claude Code](#save-tokens-in-claude-code) · [Save in OpenCode](#reduce-token-cost-in-opencode) · [Results](#results)
+[Install](#quick-start) · [Claude Code](#save-tokens-in-claude-code) · [OpenCode CLI](#reduce-token-cost-in-opencode) · [OpenCode Desktop (unverified)](#opencode-desktop) · [Results](#results)
 
 </div>
 
 ---
+
+## New: launch Claude Code as usual
+
+The experimental **native Bash hook** shortens noisy command output before Claude reads it.
+Use it without a proxy or a new API key. From a checkout that includes this feature:
+
+```sh
+go install ./cmd/tokendefrag              # Go 1.27.4+, with the Go bin directory on PATH
+tokendefrag claude install-hooks          # shadow mode: leave results unchanged
+tokendefrag claude doctor                 # check the user settings file
+```
+
+To enable changes, run `tokendefrag claude install-hooks --live` and start a new `claude`
+session. Live mode can omit lines and stores original stdout on disk, including any secrets.
+Run `tokendefrag claude uninstall-hooks` to remove the hook.
+
+![Native hook walkthrough: install in shadow mode, opt into live mode, then see repeated progress lines collapse around diagnostic TD-4821.](docs/assets/demo.gif)
+
+Tested with the CLI and Desktop’s bundled Claude Code executable. **Desktop’s local Code UI
+still needs verification.** [Setup and limits](#native-hook-for-claude-code-cli-and-desktop-experimental) · [How we tested](docs/eval.md#native-bash-hook)
 
 ## Structured tool output (opt-in)
 
@@ -48,6 +68,11 @@ brew install --cask yuseferi/tap/tokendefrag        # macOS, Homebrew
 ```
 
 ### Save tokens in Claude Code
+
+For Bash output in the CLI or local Desktop Code sessions, try the [native hook](#native-hook-for-claude-code-cli-and-desktop-experimental).
+For conversation summaries, history rewrites and provider usage reporting, use the CLI proxy below.
+
+#### CLI proxy
 
 Try live mode in one long debugging or refactoring session. Use **v0.5.2** or later for Claude Code
 sessions with mid-conversation system messages:
@@ -83,6 +108,48 @@ not your bill or plan allowance.
 Use `tokendefrag live on` to enable rewriting for future `tokendefrag claude` launches.
 `tokendefrag live off` restores the shadow default; `tokendefrag off` also bypasses live mode
 in running sessions. Claude Code running through Bedrock or Vertex bypasses the proxy.
+
+### Native hook for Claude Code CLI and Desktop (experimental)
+
+`tokendefrag claude-hook` handles Claude Code's [PostToolUse](https://code.claude.com/docs/en/hooks#posttooluse-decision-control)
+event directly. It needs no proxy, extra API key or change to your Claude sign-in. We tested
+CLI 2.1.352 and Desktop’s bundled 2.1.337 executable from a terminal with a local mock provider.
+This hook covers Bash stdout only. It doesn't handle Desktop Chat, Cowork or conversation history.
+
+Use a build that includes `claude-hook` (`go install ./cmd/tokendefrag` from this checkout
+with your Go bin directory on PATH). On macOS or Linux, run:
+
+```sh
+tokendefrag claude install-hooks          # install or reset to shadow
+tokendefrag claude doctor                 # inspect user settings
+claude                                    # or open a new local Desktop Code session
+```
+
+Check `/hooks` in a new session. If your build lacks `install-hooks`, build from this checkout
+and check `command -v tokendefrag` for an older binary on PATH. The installer writes an absolute command path into
+`~/.claude/settings.json` (or `$CLAUDE_CONFIG_DIR/settings.json`). Both clients must use
+the same settings directory. It reformats JSON and preserves other hooks. Remove any manual
+TokenDefrag entries from project settings first. To change modes or uninstall:
+
+```sh
+tokendefrag claude install-hooks --live   # opt in across projects
+tokendefrag claude uninstall-hooks        # remove the managed hook
+```
+
+By default the hook leaves results unchanged and prints estimated token counts for eligible
+results to stderr, which Claude may hide. These estimates don't appear in `tokendefrag stats`.
+Live mode targets stdout above 4,000 estimated tokens. It collapses repeated lines, cleans
+terminal noise or minifies JSON first. If still large, it can keep the beginning, end and
+detected diagnostics. A replacement must save at least 25% of estimated stdout tokens.
+It can omit useful lines. It saves [the original](docs/privacy.md#what-tokendefrag-writes)
+before replacing stdout and leaves stderr intact. Unknown response shapes and failed saves
+leave the result unchanged.
+
+Restart sessions after settings changes. The hook ignores `tokendefrag live on/off`;
+`tokendefrag off` disables it and `tokendefrag on` resumes its installed mode. The proxy
+launcher disables the hook for its child session to avoid double processing.
+Run `python3 scripts/eval-claude-hook.py "$(command -v tokendefrag)"` to compare the two
+paths on a synthetic log with an installed Claude CLI, temporary settings and a mock API.
 
 ### Try shadow or live mode in Pi
 
@@ -123,6 +190,16 @@ across similar sessions. Use `tokendefrag live off` to restore the shadow defaul
 If old context dominates in OpenCode, use its [built-in compaction](https://opencode.ai/docs/compaction)
 or start a new session with `/new` for unrelated work.
 
+#### OpenCode Desktop
+
+**Expected to work with the same OpenCode V2 plugin.** We've tested the CLI. End-to-end
+verification in the Desktop app is still pending. The plugin runs on the OpenCode server,
+so there's no separate Desktop extension to install.
+
+If Desktop and the CLI share the same local server configuration, install once with
+`tokendefrag opencode install`. For a remote server, install TokenDefrag and the plugin
+on that host under the account running OpenCode. [Check that Desktop sessions reach the plugin](plugins/opencode/README.md#opencode-desktop).
+
 ### Estimate Codex CLI and Pi sessions
 
 Codex CLI and Pi get the same offline estimate, with no setup. Use **v0.8.0** or later for current
@@ -140,6 +217,15 @@ counted as unpriced and left out of the dollar totals. Codex support is estimate
 support, see [Try shadow or live mode in Pi](#try-shadow-or-live-mode-in-pi).
 
 ## Results
+
+### Native Claude Code hook: one synthetic Bash log
+
+![The mock provider received 20,311 tool-result characters at baseline and in shadow mode, and 471 through either the live hook or the live proxy.](docs/assets/hook-comparison.png)
+
+We put a diagnostic between two runs of 420 repeated lines. Both live paths kept the diagnostic.
+The hook also saved the original stdout for recovery. This measures characters in **one tool
+result**. It doesn't establish prompt-token savings, subscription impact or model quality.
+[Reproduce the comparison](docs/eval.md#native-bash-hook).
 
 The numbers come from three different kinds of test. They answer different questions, so they are
 kept apart here.
@@ -225,7 +311,7 @@ Full tables, per-rule breakdowns, and reproduction steps: **[docs/benchmarks.md]
 ### Paired eval: with and without, same tasks
 
 <div align="center">
-<img src="docs/assets/demo.gif" alt="Claude Code and OpenCode live sessions followed by TokenDefrag stats for condensed tool output" width="760">
+<img src="docs/assets/proxy-demo.gif" alt="Claude Code proxy and OpenCode live sessions followed by TokenDefrag stats for condensed tool output" width="760">
 <br>
 <sub>Watch live mode shorten noisy build output and report the rewrites in <code>tokendefrag stats</code>. This demo uses a <a href="docs/eval.md#offline-results">scripted Claude Code eval</a> and an OpenCode session against a local mock model.</sub>
 </div>
@@ -240,16 +326,17 @@ tokendefrag eval run --mock                     # free: the whole pipeline again
 TOKENDEFRAG_EVAL_API_KEY=sk-ant-... tokendefrag eval run --budget 5 --yes   # real Claude Code, hard-capped
 ```
 
-Against the scripted mock, prompt tokens went from **50.6M to 31.7M**, with **14.7% lower simulated
-cost** and all 8 runs per variant passing. The smaller cost reduction reflects prompt-cache pricing:
+In the [five-task scripted proxy evaluation](docs/eval.md#offline-results), simulated prompt tokens
+went from **50.7M to 31.8M**, with **14.8% lower simulated cost** and all 10 runs per variant
+passing. The smaller cost reduction reflects prompt-cache pricing:
 cached tokens are already cheaper, and rewriting old turns can require a cache rebuild.
 See [the real-agent results](docs/eval.md#real-agent-results) for the hosted OpenCode pair and
 earlier Claude Code runs, including when the proxy sent requests unchanged.
 
 ## How it works
 
-TokenDefrag "defragments" the conversation: old turns collapse into one summary, bulky output
-shrinks, and your recent work stays exactly as it was.
+The native hook sees a single Bash result. The Claude Code proxy sees the conversation,
+so it can also summarize older turns and preserve recent work.
 
 ![Defragmenting a conversation: old turns become one summary, bulky output shrinks, recent work is kept](docs/assets/concept-defrag.png)
 
@@ -259,13 +346,14 @@ replays it byte for byte, so the cache is rebuilt once and then stays warm on a 
 
 ![Rewrite once, replay forever: naive compression misses the cache every call; frozen rewrites hit it](docs/assets/concept-frozen.png)
 
-One engine holds the rules, the frozen rewrites, and the cache accounting. Each agent gets a
-thin adapter:
+The hook shares the proxy's output cleanup rules. Only adapters that see conversation history
+can replay earlier edits or account for prompt caching.
 
-![One engine, two ways in: a loopback proxy for Claude Code, a plugin for OpenCode, a numbers-only ledger](docs/assets/architecture.png)
+![Claude Code uses a hook or proxy. OpenCode CLI and Pi use the local engine. OpenCode Desktop is expected to use the same server plugin as the CLI, pending verification.](docs/assets/architecture.png)
 
+[Editable diagram](docs/assets/architecture.excalidraw) · [Design notes](docs/design.md)
 
-| | Claude Code | OpenCode |
+| | Claude Code proxy | OpenCode |
 |---|---|---|
 | How TokenDefrag sees requests | A loopback proxy via `ANTHROPIC_BASE_URL`, started by `tokendefrag claude` | A plugin on OpenCode's `context` hook |
 | Providers | Anthropic API, Pro/Max logins, an existing gateway | Every OpenCode provider, including Bedrock, which a proxy cannot rewrite |
@@ -339,8 +427,8 @@ provider-reported usage for each run. The full method is in
 
 - **No telemetry or extra model calls.** The proxy uses the agent's configured upstream.
   Shadow mode forwards requests unchanged; live mode can condense them before forwarding.
-- **No credentials touched.** They pass through the proxy unchanged and are never read, stored, or
-  logged. OpenCode's database is read only from its session and message tables.
+- **Authentication stays with your agent.** The proxy forwards provider credentials unchanged.
+  Bash output can contain secrets; review [local recovery storage](docs/privacy.md#what-tokendefrag-writes) before enabling live mode.
 - **No content in reports or the ledger.** Sessions and projects get short SHA-256 pseudonyms.
   Live mode stores rewrites and recovery files locally with owner-only permissions.
 - **Read-only.** Transcripts and databases are never modified.
@@ -360,11 +448,13 @@ or `task build` from the checkout.
 | `tokendefrag estimate` | Replay past sessions offline and estimate the saving |
 | `tokendefrag claude [--live\|--shadow] [args...]` | Run Claude Code through the local proxy (shadow unless live is on); the exit code passes through |
 | `tokendefrag pi [--live\|--shadow] [args...]` | Run Pi with the bundled extension for this session; defaults to shadow |
-| `tokendefrag live on \| off` | Enable rewriting for Claude Code and the OpenCode plugin, or return to shadow |
+| `tokendefrag claude install-hooks [--live]` | Add or update the native Bash hook for local Claude Code sessions |
+| `tokendefrag claude doctor` / `uninstall-hooks` | Inspect or remove the managed hook |
+| `tokendefrag live on \| off` | Enable rewriting for the Claude Code proxy and the OpenCode plugin, or return to shadow |
 | `tokendefrag opencode install \| uninstall` | Add, update, or remove the OpenCode V2 plugin |
 | `tokendefrag opencode refresh` | Update the plugin only if it is installed; the Homebrew cask runs this on upgrade |
 | `tokendefrag stats [--since 7d] [--json]` | Shadow estimates and live rewrite counts, usage-based costs, and estimated savings |
-| `tokendefrag off` / `on` | Bypass TokenDefrag immediately, or resume shadow mode |
+| `tokendefrag off` / `on` | Bypass TokenDefrag, or restore global shadow mode and the hook's installed mode |
 | `tokendefrag doctor` | Check transcript and database access and the price table |
 | `tokendefrag purge --yes` | Remove `~/.tokendefrag` |
 | `tokendefrag eval run \| report` | Paired benchmark with and without TokenDefrag ([docs/eval.md](docs/eval.md)) |
@@ -391,7 +481,8 @@ All amounts are API-equivalent list prices in USD, not invoices or subscription 
 |---|---|---|
 | **Offline estimates** | Claude Code, OpenCode, Codex CLI, and Pi | Keep usage parsing and price coverage current |
 | **Claude Code** | Shadow mode, live tool-output edits and summaries, and a paired eval harness | Run a hosted long-session pair that sends a summary and checks recall, task completion, and usage |
-| **OpenCode** | Shadow mode and live tool-output edits; a [hosted noisy-build test](docs/eval.md#2026-11-29-native-opencode-noisy-build-on-opencode-go) verified shorter logs | Compare more workloads before extending live edits to compaction |
+| **OpenCode CLI** | Shadow mode and live tool-output edits; a [hosted noisy-build test](docs/eval.md#2026-11-29-native-opencode-noisy-build-on-opencode-go) verified shorter logs | Compare more workloads before extending live edits to compaction |
+| **[OpenCode Desktop](#opencode-desktop)** | Expected to use the same V2 server plugin | Verify plugin loading and tool-result rewriting in a Desktop session |
 | **Pi** | Experimental shadow mode and live text-tool edits on the Anthropic route | Verify dispatch and task outcomes in paired runs |
 
 `estimate` and the OpenCode plugin add no network hop; `tokendefrag claude` adds one local hop

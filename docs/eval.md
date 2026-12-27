@@ -21,6 +21,32 @@ tokendefrag eval run --budget 5 --yes             # real model calls, hard-cappe
 tokendefrag eval report                           # re-render eval-results/REPORT.md
 ```
 
+## Native Bash hook
+
+Run `task build` and `python3 scripts/eval-claude-hook.py bin/tokendefrag` with Python 3
+and Claude Code on PATH. The script uses a temporary home and settings directory for each
+case, a dummy API key and a loopback Messages API. It installs the hook through the CLI,
+asks Claude Code to run `cat fixture.log`, and inspects the **next request** at the mock.
+The mock scripts the command and final reply. Its usage fields are placeholders.
+
+![Synthetic Bash output in characters for baseline, hook shadow, hook live and proxy live](assets/hook-comparison.png)
+
+| Mode | Tool-result characters | Diagnostic TD-4821 |
+|---|---:|---|
+| Plain Claude Code | 20,311 | present |
+| Native hook, shadow | 20,311 | present |
+| Native hook, live | 471 | present |
+| Shadow proxy with live hook installed | 20,311 | present |
+| Live proxy with live hook installed | 471 | present |
+
+Claude Code CLI 2.1.352 and the macOS Desktop bundle’s Claude Code 2.1.337 produced
+the same counts when invoked from the terminal. Both shadow runs matched the original
+text. The live hook saved the fixture for recovery. The test deliberately repeats two
+progress lines 420 times each around one diagnostic. The recovery path length can change
+the measured count across machines. The result says little about unique output, full prompt
+tokens, subscription usage or task accuracy. The Desktop UI and real-model task quality
+remain unverified. Desktop Chat and Cowork are outside this test.
+
 ## How a run works
 
 For every task, attempt, and variant (baseline first, then TokenDefrag, so both
@@ -117,6 +143,22 @@ prefix shared with the previous request is a cache read, the rest a cache
 write), so a shorter, stable request really is cheaper. That checks the
 harness, the live rewriting path, recovery files, and the cache economics. It
 says nothing about model quality.
+
+### Five-task proxy run, December 27, 2026
+
+`bin/tokendefrag eval run --mock --attempts 2` ran `json-report`, `long-session`,
+`middle-record`, `noisy-build` and `quick-fix` twice per variant. This exercises the
+proxy separately from the [native Bash hook](#native-bash-hook).
+
+| Variant | Passed | Simulated prompt tokens | Simulated cost | Rewrites | Fallbacks |
+|---|---:|---:|---:|---:|---:|
+| Baseline | 10/10 | 50,664,847 | $7.3775 | 0 | 0 |
+| TokenDefrag | 10/10 | 31,763,475 | $6.2891 | 124 | 0 |
+
+The long-session task dominates these totals. The 14.8% simulated cost reduction depends
+on this task mix and the mock's cache assumptions.
+
+### Historical four-task run (v0.3.0)
 
 | Task | Baseline pass | TokenDefrag pass | Baseline prompt tokens | TokenDefrag prompt tokens | Fewer prompt tokens | Lower simulated cost |
 |---|---:|---:|---:|---:|---:|---:|

@@ -47,7 +47,8 @@ task check       # go vet, gofmt, race-enabled tests, build
 task test-plugin # OpenCode plugin tests (needs bun)
 task perf        # Go benchmark of the estimator on the synthetic corpus
 task bench       # regenerate docs/benchmarks.md
-task demo        # re-record docs/assets/demo.gif (needs vhs)
+task demo        # re-record docs/assets/proxy-demo.gif (needs vhs)
+task demo-hook   # native Claude Code hook GIF and chart (see docs/assets/README.md)
 ```
 
 CI tests on Linux and macOS and cross-builds static binaries for amd64/arm64.

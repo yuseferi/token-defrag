@@ -30,6 +30,7 @@ func TestClaudeRunsThroughShadowProxyAndKeepsExitCode(t *testing.T) {
 	script := filepath.Join(t.TempDir(), "claude")
 	mock := "#!/bin/sh\n" +
 		"case \"$ANTHROPIC_BASE_URL\" in http://127.0.0.1:*) ;; *) exit 9;; esac\n" +
+		"[ \"$TOKENDEFRAG_CLAUDE_PROXY\" = 1 ] || exit 6\n" +
 		"curl -s -o /dev/null -X POST \"$ANTHROPIC_BASE_URL/v1/messages\" -H 'content-type: application/json' -H 'x-api-key: sk-mock' -d '" + body + "' || exit 8\n" +
 		"[ \"$1\" = \"--print\" ] || exit 7\n" +
 		"exit 3\n"

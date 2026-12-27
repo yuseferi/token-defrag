@@ -242,7 +242,7 @@ func (p *Pending) Rewritten() ([]transcript.Message, bool) {
 		return nil, false
 	}
 	for _, file := range p.plan.Recovery {
-		if err := p.engine.storeRecovery(file); err != nil {
+		if err := StoreRecovery(p.engine.home, file); err != nil {
 			p.record.Error = "recovery_write"
 			return nil, false
 		}
@@ -259,11 +259,12 @@ func (p *Pending) skip(reason string) {
 }
 
 // storeRecovery writes one original under home, owner-only.
-func (e *Engine) storeRecovery(file rules.RecoveryFile) error {
+// StoreRecovery atomically stores a new original or checks and refreshes a replay.
+func StoreRecovery(home string, file rules.RecoveryFile) error {
 	if !filepath.IsLocal(filepath.FromSlash(file.Path)) {
 		return os.ErrInvalid
 	}
-	target := filepath.Join(e.home, filepath.FromSlash(file.Path))
+	target := filepath.Join(home, filepath.FromSlash(file.Path))
 	if file.Data == nil {
 		info, err := os.Lstat(target)
 		if err != nil {
