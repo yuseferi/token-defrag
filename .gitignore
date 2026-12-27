@@ -1,5 +1,7 @@
 .research/
 scripts/node_modules/
+web/node_modules/
+web/test-results/
 bin/
 dist/
 *.test
