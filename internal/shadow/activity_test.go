@@ -51,3 +51,39 @@ func TestIncrementalIndex(t *testing.T) {
 	}
 	check(0)
 }
+
+func BenchmarkActivity(b *testing.B) {
+	home := b.TempDir()
+	dir := filepath.Join(home, "stats")
+	if err := os.Mkdir(dir, 0700); err != nil {
+		b.Fatal(err)
+	}
+	var rows strings.Builder
+	for i := range 20000 {
+		data, err := json.Marshal(Record{Time: time.Now().Add(-time.Duration(i) * time.Minute), Version: 1, Agent: "opencode", Live: true, Saved: 490})
+		if err != nil {
+			b.Fatal(err)
+		}
+		rows.Write(data)
+		rows.WriteByte('\n')
+	}
+	if err := os.WriteFile(filepath.Join(dir, "ledger.jsonl"), []byte(rows.String()), 0600); err != nil {
+		b.Fatal(err)
+	}
+	var index ActivityIndex
+	if _, err := index.Snapshot(home, time.Time{}); err != nil {
+		b.Fatal(err)
+	}
+	for b.Loop() {
+		if _, err := index.Snapshot(home, time.Time{}); err != nil {
+			b.Fatal(err)
+		}
+	}
+}
+
+func BenchmarkHookMetric(b *testing.B) {
+	home := b.TempDir()
+	for b.Loop() {
+		RecordHook(home, HookEvent{Time: time.Now().UTC(), Live: true, Before: 5000, After: 150})
+	}
+}

@@ -2,12 +2,13 @@ package integrations
 
 import (
 	"fmt"
-	opencodeplugin "github.com/yuseferi/token-defrag/plugins/opencode"
 	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
+
+	opencodeplugin "github.com/yuseferi/token-defrag/plugins/opencode"
 )
 
 // StableBinary returns the path the plugin should start. A package manager

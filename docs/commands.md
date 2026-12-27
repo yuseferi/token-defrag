@@ -7,6 +7,7 @@ or `task build` from the checkout.
 
 | Command | Purpose |
 |---|---|
+| `tokendefrag dashboard [--port N] [--no-open]` | Start the [local dashboard](dashboard.md); Ctrl+C stops it |
 | `tokendefrag estimate` | Replay past sessions offline and estimate the saving |
 | `tokendefrag claude [--live\|--shadow] [args...]` | Run Claude Code through the local proxy (shadow unless live is on); the exit code passes through |
 | `tokendefrag pi [--live\|--shadow] [args...]` | Run Pi with the bundled extension for this session; defaults to shadow |

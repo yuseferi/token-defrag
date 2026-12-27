@@ -1,10 +1,11 @@
 package dashboard
 
 import (
-	"github.com/yuseferi/token-defrag/internal/shadow"
 	"net/http/httptest"
 	"strings"
 	"testing"
+
+	"github.com/yuseferi/token-defrag/internal/shadow"
 )
 
 func TestSessionBoundary(t *testing.T) {

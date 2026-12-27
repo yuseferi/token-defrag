@@ -2,8 +2,6 @@ package cli
 
 import (
 	"bytes"
-	"github.com/yuseferi/token-defrag/internal/integrations"
-	opencodeplugin "github.com/yuseferi/token-defrag/plugins/opencode"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -12,6 +10,9 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/yuseferi/token-defrag/internal/integrations"
+	opencodeplugin "github.com/yuseferi/token-defrag/plugins/opencode"
 )
 
 func TestClaudeRunsThroughShadowProxyAndKeepsExitCode(t *testing.T) {

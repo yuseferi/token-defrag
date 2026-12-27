@@ -10,7 +10,7 @@ It runs on your machine without telemetry or extra model calls.
 [![Release](https://img.shields.io/github/v/release/yuseferi/token-defrag?color=69e5bd)](https://github.com/yuseferi/token-defrag/releases)
 [![License: MIT](https://img.shields.io/badge/license-MIT-69e5bd)](LICENSE)
 
-[Quick start](#quick-start) · [Results](#results) · [How it works](#how-it-works) · [Privacy](#private-by-design)
+[Quick start](#quick-start) · [Dashboard](#local-dashboard) · [Results](#results) · [How it works](#how-it-works) · [Privacy](#private-by-design)
 
 ## Quick start
 
@@ -26,6 +26,16 @@ or run `go install github.com/yuseferi/token-defrag/cmd/tokendefrag@latest`.
 **Want to see what you could save first?** Run `tokendefrag estimate --since 7d`.
 It reads local Claude Code, OpenCode, Codex CLI and Pi history without changing it.
 Codex CLI supports estimates only.
+
+### Local dashboard
+
+Run `tokendefrag dashboard` to see trends, inspect recent activity and manage integrations
+in your browser. The dashboard is embedded in the binary and runs on loopback only.
+For this development branch, build with `task build` and run `bin/tokendefrag dashboard`.
+
+[![TokenDefrag dashboard with synthetic example data](docs/assets/dashboard.png)](docs/dashboard.md)
+
+[Dashboard guide and walkthrough](docs/dashboard.md) · Screenshot uses synthetic data.
 
 ### Choose your agent
 

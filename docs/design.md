@@ -17,6 +17,22 @@ sessions while preserving task quality and the prompt cache. The targets are
 
 ## Architecture
 
+The optional [dashboard](dashboard.md) uses an embedded frontend. Its Go server shares
+the CLI's installation and mode-management services. It reads metrics independently of
+the agent request path; agents never need the dashboard to be running.
+
+```mermaid
+flowchart LR
+  Agents[Agent integrations] --> Ledger[(Local numeric ledgers)]
+  Ledger --> Index[Incremental hourly index]
+  Index --> Server[Loopback API]
+  Browser[Embedded dashboard] <-->|Session key| Server
+  Server --> Settings[Integration services]
+  CLI[CLI] --> Settings
+  Settings --> Config[(Modes and managed agent settings)]
+  Config --> Agents
+```
+
 ![Native Claude Bash hook, optional Claude proxy, OpenCode CLI and Desktop, and Pi](assets/architecture.png)
 
 **OpenCode Desktop** uses the CLI's server-side `context` hook when its server loads

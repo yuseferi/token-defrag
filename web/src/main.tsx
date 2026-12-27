@@ -63,7 +63,7 @@ function Trend({ data, range }: { data: Overview; range: Range }) {
   return (
     <article className="trend">
       <h2>Live reductions</h2>
-      <p>Estimated tokens removed · UTC</p>
+      <p>Estimated tokens removed · UTC {max > 1 && `· Peak ${fmt(max)}`}</p>
       <div className="plot">
         {bins.map((b, i) => {
           let y = 100;
@@ -358,7 +358,10 @@ function App() {
         <div className="wrap line">
           <div className="brand">
             <img src={mark} alt="" width="36" height="36" />
-            TokenDefrag <small>{data?.version}</small>
+            TokenDefrag{" "}
+            <small>
+              {data?.version.includes("-") ? "Development" : data?.version}
+            </small>
           </div>
           <div className="actions">
             <span className="local">

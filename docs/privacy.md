@@ -77,6 +77,19 @@ metrics, not provider usage. Explicit Pi live mode can keep replaced tool text
 and rewrite state locally for recovery and replay. The extension does not
 modify Pi's transcript or make network calls. See the [Pi extension guide](../plugins/pi/README.md).
 
+## Local dashboard
+
+`tokendefrag dashboard` listens on `127.0.0.1` only while the command runs. The private
+link contains a random session key in its URL fragment. Keep the link private. The page
+removes the fragment and keeps the key in tab session storage. Stopping the process
+invalidates it. The selected theme is kept in local storage for that browser origin.
+
+The dashboard reads local numeric ledgers and inspects integration settings. It returns
+aggregates, a recent activity list with fixed categories and timing, and configuration
+status. It doesn't serve transcripts, paths, models, recovery files or session identifiers.
+Changing an integration updates the same local files as the CLI. A local `settings.lock`
+serializes configuration changes; the file contains no user data.
+
 ## Claude user settings
 
 `tokendefrag claude install-hooks` adds a Bash `PostToolUse` command to the user-level
