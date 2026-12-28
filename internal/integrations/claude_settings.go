@@ -187,6 +187,9 @@ func claudeSettings(args []string, out io.Writer, status *Hook) error {
 		}
 	}
 	fmt.Fprintf(out, "Managed Bash hook: %s (%s). Start a new local Code session.\n", mode, path)
+	if action == "install-hooks" {
+		fmt.Fprintln(out, "Deprecated: this hook only shortens Bash output and saves very little. For long Claude Code CLI sessions use `tokendefrag claude --live`; remove the hook with `tokendefrag claude uninstall-hooks`.")
+	}
 	return nil
 }
 

@@ -417,33 +417,33 @@ export function Settings({
         </article>
       </div>
       <fieldset disabled={busy || disabled}>
-        <article>
-          <h2>
-            <SlidersHorizontal />
-            Claude Code compression
-          </h2>
-          <div className="row">
-            <div>
-              Allow middle-line trimming
-              <small>
-                For large Bash results, keep the beginning, end and detected
-                diagnostics. Turn off to use cleanup and JSON minification only.
-              </small>
+        {config.claude.mode !== "absent" && (
+          <article>
+            <h2>
+              <SlidersHorizontal />
+              Claude Code Bash hook (deprecated)
+            </h2>
+            <div className="row">
+              <div>
+                Allow middle-line trimming
+                <small>
+                  For large Bash results, keep the beginning, end and detected
+                  diagnostics. Turn off to use cleanup and JSON minification
+                  only.
+                </small>
+              </div>
+              <button
+                aria-label="Allow middle-line trimming"
+                role="switch"
+                aria-checked={!config.cleanupOnly}
+                onClick={trim}
+              >
+                <span />
+              </button>
             </div>
-            <button
-              aria-label="Allow middle-line trimming"
-              role="switch"
-              aria-checked={!config.cleanupOnly}
-              onClick={trim}
-            >
-              <span />
-            </button>
-          </div>
-          <small>
-            Applies to new Bash results in Claude Code CLI and Desktop local
-            Code mode.
-          </small>
-        </article>
+            <small>Applies only to the installed Bash hook.</small>
+          </article>
+        )}
         <article>
           <h2>
             <HardDrive />

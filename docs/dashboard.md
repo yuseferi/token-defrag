@@ -78,20 +78,16 @@ This can break older recovery references. It leaves statistics and preferences i
 |---|---|
 | Pause all | Global bypass, including explicit live sessions. Allow a moment for cached settings to refresh. |
 | Resume | Same as `tokendefrag on`: the default returns to measure only. Explicit app preferences and session flags can resume optimization. |
-| Claude Code | Claude Code CLI and Desktop local Code. Start a new session after changing the installation. |
+| Claude Code CLI | Shows the command for long sessions. If you still have the [deprecated Bash hook](commands.md#bash-hook-deprecated), you can change its mode or remove it here. |
 | OpenCode | OpenCode V2 CLI and Desktop. Changes here affect only OpenCode, not Claude. |
 | Pi and Codex | Pi uses launch flags. Codex is offline estimate-only. |
 
-**Long conversations:** The Claude Code switch controls the standalone Bash integration.
-For historical edits and summaries, see [native full-context mode](commands.md#native-full-context-mode).
-It is enabled separately. Check `tokendefrag stats` for its completed step count.
+**Long Claude Code sessions:** run `tokendefrag claude --live` in a terminal. It routes that CLI
+session through a local proxy that can summarize older turns. This isn't controlled from the
+dashboard. `tokendefrag live on` and `tokendefrag live off` change its default and OpenCode's,
+replacing the OpenCode-only preference.
 
-**Advanced:** The optional `tokendefrag claude` launcher routes a CLI session through a
-local proxy for history optimization. Neither desktop app requires it. The CLI commands
-`tokendefrag live on` and `tokendefrag live off` still change both the launcher default
-and OpenCode, replacing the OpenCode-only preference. They don't change the Claude Code hook.
-
-CLI and Desktop can share one configuration. The dashboard doesn't infer a client from
+OpenCode CLI and Desktop can share one configuration. The dashboard doesn't infer a client from
 server activity or inspect remote servers. Use it on the host that owns the settings and
 `TOKENDEFRAG_HOME`. If a plugin has been edited or settings are invalid, inspect them
 manually. The installer won't overwrite unrecognized plugin contents. When settings change

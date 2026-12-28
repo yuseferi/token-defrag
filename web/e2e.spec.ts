@@ -70,9 +70,10 @@ test("embedded dashboard works offline and uses the same settings as CLI", async
     expect(new URL(page.url()).hash).toBe("");
     await page.reload();
     await click("Integrations");
-    await expect(page.getByText(/proxy/i)).not.toBeVisible();
-    await click("Install for Claude Code");
-    await expect(page.getByRole("status")).toContainText("measure only");
+    await expect(page.getByText("tokendefrag claude --live")).toBeVisible();
+    await expect(page.getByText(/Bash hook/)).toHaveCount(0);
+    expect(cli("claude", "install-hooks")).toContain("Deprecated");
+    await click("Check settings");
     expect(cli("claude", "doctor")).toContain("hook: shadow");
     await page.getByRole("switch", { name: "Optimize Claude Code" }).click();
     await expect(page.getByRole("status")).toContainText(
@@ -86,7 +87,6 @@ test("embedded dashboard works offline and uses the same settings as CLI", async
       page.getByRole("switch", { name: "Optimize OpenCode" }),
     ).toBeChecked();
     expect(JSON.parse(cli("stats", "--json")).mode).toBe("shadow");
-    await expect(page.locator('main')).not.toContainText(/proxy|shared default|claude launcher/i);
     await click("Pause all");
     await expect(page.getByText("Processing paused globally")).toBeVisible();
     await expect(
@@ -105,12 +105,13 @@ test("embedded dashboard works offline and uses the same settings as CLI", async
     await click("Remove from OpenCode");
     await expect(page.getByRole("status")).toContainText("removed");
     await click("Remove from Claude Code");
-    await expect(page.getByText("Install for Claude Code")).toBeVisible();
+    await expect(page.getByText(/Bash hook/)).toHaveCount(0);
     expect(cli("claude", "doctor")).toContain("hook: absent");
     cli("off");
     await click("Check settings");
     await expect(page.getByText("Processing paused globally")).toBeVisible();
     cli("on");
+    cli("claude", "install-hooks");
     const stats = join(env.TOKENDEFRAG_HOME, "stats");
     mkdirSync(stats, { recursive: true });
     // A user with only OpenCode should see no unrelated charts or counters.

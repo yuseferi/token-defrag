@@ -60,9 +60,9 @@ No model calls, no telemetry, nothing leaves this machine.
 Usage:
   tokendefrag dashboard [--port N] [--no-open]  open the local dashboard
   tokendefrag estimate [flags]          offline estimate from past sessions
-  tokendefrag claude install-hooks [--live]  configure native Bash hooks for CLI and Desktop Code
+  tokendefrag claude install-hooks [--live]  deprecated: update the Bash-only hook
   tokendefrag claude --native [--live] [args...]  experimental native request optimization
-  tokendefrag claude doctor | uninstall-hooks  inspect or remove the native integration
+  tokendefrag claude doctor | uninstall-hooks  inspect or remove the deprecated Bash hook
   tokendefrag claude [--live|--shadow] [claude args...]   run Claude Code through the local proxy
   tokendefrag claude-hook [--live]      handle one Claude Code Bash PostToolUse event (experimental)
   tokendefrag pi [--live|--shadow] [--] [pi args...]      run Pi with the bundled extension (Pi 1.7.0 hook required)

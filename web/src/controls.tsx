@@ -45,7 +45,7 @@ export function Controls({ data, disabled, apply, refresh }: Props) {
           : "TokenDefrag";
     if (
       action === "uninstall" &&
-      !window.confirm(`Remove the managed ${name} for CLI and Desktop?`)
+      !window.confirm(`Remove the managed ${name} integration?`)
     )
       return;
     if (
@@ -179,25 +179,39 @@ export function Controls({ data, disabled, apply, refresh }: Props) {
           </button>
         </article>
         <article>
-          <div className="line">
-            <h2>
-              <Terminal />
-              Claude Code · Bash output
-            </h2>
-            <span
-              className="badge"
-              data-kind={
-                hookUnknown
-                  ? "failed"
-                  : paused || claude.disabled
-                    ? "off"
-                    : claude.mode
-              }
-            >
-              {hookUnknown
-                ? "Needs attention"
-                : claude.mode === "absent"
-                  ? "Not installed"
+          <h2>
+            <Terminal />
+            Claude Code CLI · long sessions
+          </h2>
+          <p>
+            Most of the saving comes from summarizing older turns. Start Claude
+            Code from your terminal with:
+          </p>
+          <code>tokendefrag claude --live</code>
+          <small>
+            Can summarize history and omit lines. Saves originals locally. Short
+            sessions change little.
+          </small>
+        </article>
+        {(hookUnknown || claude.mode !== "absent") && (
+          <article>
+            <div className="line">
+              <h2>
+                <Terminal />
+                Claude Code Bash hook (deprecated)
+              </h2>
+              <span
+                className="badge"
+                data-kind={
+                  hookUnknown
+                    ? "failed"
+                    : paused || claude.disabled
+                      ? "off"
+                      : claude.mode
+                }
+              >
+                {hookUnknown
+                  ? "Needs attention"
                   : claude.disabled
                     ? "Disabled in Claude"
                     : paused
@@ -205,60 +219,39 @@ export function Controls({ data, disabled, apply, refresh }: Props) {
                       : claude.mode === "live"
                         ? "Optimization enabled"
                         : "Measure only"}
-            </span>
-          </div>
-          <p>
-            Claude Desktop in local Code mode and Claude Code CLI. Shortens Bash
-            output. Start a new session after changes.
-          </p>
-          {hookUnknown ? (
-            <p className="notice">
-              Inspect Claude settings manually. An unmanaged hook or unreadable
-              settings file prevents changes here.
-            </p>
-          ) : (
-            <>
-              {claude.disabled && (
-                <p className="notice">Claude settings disable hooks.</p>
-              )}
-              {claude.differentBinary && (
-                <p className="notice">
-                  This hook points to a different executable. Changing modes
-                  also updates its path.
-                </p>
-              )}
-              <div className="actions">
-                {claude.mode === "absent" ? (
-                  <button onClick={() => change("claude", "shadow")}>
-                    Install for Claude Code
-                  </button>
-                ) : (
-                  <>
-                    {modes("claude", claude.mode)}
-                    <button onClick={() => change("claude", "uninstall")}>
-                      Remove from Claude Code
-                    </button>
-                  </>
-                )}
-              </div>
-            </>
-          )}
-          <small>{seen("claude-hook")}</small>
-          <details className="full-context">
-            <summary>Optimize long conversations (experimental)</summary>
+              </span>
+            </div>
             <p>
-              To shorten older turns and other tool results, start a separate
-              Claude Code session from your terminal. The switch above controls
-              Bash output only.
+              This hook only shortens Bash output and saves very little. We
+              recommend removing it. Start a new session after changes.
             </p>
-            <code>tokendefrag claude --native --live</code>
-            <small>
-              This session can summarize history and save originals locally.
-              Check Claude requests in Activity. For Desktop, see the native
-              plugin setup in the command reference.
-            </small>
-          </details>
-        </article>
+            {hookUnknown ? (
+              <p className="notice">
+                Inspect Claude settings manually. An unmanaged hook or
+                unreadable settings file prevents changes here.
+              </p>
+            ) : (
+              <>
+                {claude.disabled && (
+                  <p className="notice">Claude settings disable hooks.</p>
+                )}
+                {claude.differentBinary && (
+                  <p className="notice">
+                    This hook points to a different executable. Changing modes
+                    also updates its path.
+                  </p>
+                )}
+                <div className="actions">
+                  {modes("claude", claude.mode)}
+                  <button onClick={() => change("claude", "uninstall")}>
+                    Remove from Claude Code
+                  </button>
+                </div>
+              </>
+            )}
+            <small>{seen("claude-hook")}</small>
+          </article>
+        )}
         <article>
           <div className="line">
             <h2>

@@ -8,6 +8,13 @@ from Conventional Commit messages; each release's notes are on the
 
 ## Unreleased
 
+### Deprecated
+
+- The Claude Code Bash hook (`tokendefrag claude install-hooks`), including its use in Claude
+  Desktop. It can't summarize older turns, so it saves very little. Existing hooks keep working;
+  remove yours with `tokendefrag claude uninstall-hooks`. For long Claude Code CLI sessions, use
+  `tokendefrag claude --live`.
+
 ### Added
 
 - Offline rates for Claude Opus 5.6, Sonnet 5.6 and GPT-6.3 Astra, including

@@ -33,13 +33,13 @@ flowchart LR
   Config --> Agents
 ```
 
-![Standard integrations for Claude Code, OpenCode and Pi](assets/architecture.png)
+![Integrations for Claude Code CLI, OpenCode and Pi](assets/architecture.png)
 
 **OpenCode Desktop** uses the CLI's server-side `context` hook when its server loads
 the V2 plugin. We [verified local sessions on macOS](eval.md#desktop-smoke-tests). See the [local and remote
 setup guide](../plugins/opencode/README.md#opencode-desktop).
 
-**Native Claude Code hook.** `claude-hook` reads one `PostToolUse` JSON event from stdin.
+**Claude Code Bash hook ([deprecated](commands.md#bash-hook-deprecated)).** `claude-hook` reads one `PostToolUse` JSON event from stdin.
 It accepts successful foreground Bash text responses with known metadata. Events over
 2 MiB, stdout with more than 50,000 newlines, detected instruction and recovery reads,
 and unknown result shapes pass through. Shadow reports estimates on stderr only.
@@ -210,14 +210,10 @@ model call is measured rather than double-counted.
 
 ## Desktop support
 
-The official gateway documentation describes `ANTHROPIC_BASE_URL` and managed
-provider policies, but does not justify a blanket claim that every desktop
-session honors a developer-set local proxy environment variable. Desktop proxy
-support is therefore **unverified** and is not promised.
-
-The mod path is the preferred investigation for desktop because it is a plugin
-surface rather than a network route. Actual CLI and desktop compatibility still
-requires a version-pinned smoke test before support is documented as working.
+**Claude Desktop is not supported.** The Bash hook runs there but can't see older turns, where
+most of the estimated saving is. An installed mod [received no requests](eval.md#desktop-full-context-result)
+in signed-in tests, and a proxy for Desktop is unverified. OpenCode Desktop uses the same server
+plugin as the CLI.
 
 ## Shadow pipeline (implemented)
 

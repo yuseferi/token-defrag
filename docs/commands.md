@@ -12,7 +12,7 @@ or `task build` from the checkout.
 | `tokendefrag estimate` | Replay past sessions offline and estimate the saving |
 | `tokendefrag claude [--live\|--shadow] [args...]` | Run Claude Code through the local proxy (shadow unless live is on); the exit code passes through |
 | `tokendefrag pi [--live\|--shadow] [args...]` | Run Pi with the bundled extension for this session; defaults to shadow |
-| `tokendefrag claude install-hooks [--live]` | Add or update the native Bash hook for local Claude Code sessions |
+| `tokendefrag claude install-hooks [--live]` | [Deprecated](#bash-hook-deprecated). Update the Bash hook or change its mode |
 | `tokendefrag claude doctor` / `tokendefrag claude uninstall-hooks` | Inspect or remove the managed hook |
 | `tokendefrag live on \| off` | Enable rewriting for the Claude Code proxy and the OpenCode plugin, or return to shadow |
 | `tokendefrag opencode install \| uninstall` | Add, update, or remove the OpenCode V2 plugin |
@@ -43,7 +43,7 @@ All amounts are API-equivalent list prices in USD, not invoices or subscription 
 
 Experimental. Requires TokenDefrag v0.13.0 or later and a recent Claude Code build that
 supports [mods](https://code.claude.com/docs/en/plugins/mods/overview). Most users only need
-the proxy for long CLI sessions or the Bash hook for noisy logs.
+the proxy for long CLI sessions.
 
 ```sh
 tokendefrag claude --native            # measure one session, no changes to messages
@@ -68,6 +68,23 @@ The dashboard's Bash switch applies only to the standalone hook.
 mod [recorded no activity](eval.md#desktop-full-context-result), so there is no Desktop install.
 `live_unpriced_model` in the ledger means the planner left a request unchanged because the
 model has no known price.
+
+## Bash hook (deprecated)
+
+The Bash `PostToolUse` hook from v0.12.0 shortens new Bash output only. It can't summarize older
+turns, which is where most of the estimated saving comes from, so we no longer recommend it for
+Claude Code CLI or Claude Desktop. Existing hooks keep working and will be removed in a later
+release, with notice in the changelog.
+
+| Action | Command |
+|---|---|
+| Inspect the installed hook | `tokendefrag claude doctor` |
+| Remove it (recommended) | `tokendefrag claude uninstall-hooks` |
+| Return it to shadow mode | `tokendefrag claude install-hooks` |
+
+Start a new session after changes. Remove the hook before uninstalling TokenDefrag. Otherwise
+Claude Code keeps calling a missing program. The dashboard shows hook controls only while a hook
+is installed.
 
 ## Claude CLI proxy
 

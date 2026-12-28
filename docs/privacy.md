@@ -106,7 +106,7 @@ serializes configuration changes; the file contains no user data.
 
 ## Claude user settings
 
-`tokendefrag claude install-hooks` adds a Bash `PostToolUse` command to the user-level
+The [deprecated Bash hook](commands.md#bash-hook-deprecated) installer, `tokendefrag claude install-hooks`, adds a Bash `PostToolUse` command to the user-level
 `~/.claude/settings.json` (or `$CLAUDE_CONFIG_DIR/settings.json`). It writes an absolute
 executable path, reformats the JSON and replaces the file with owner-only permissions.
 This affects projects using those settings. `tokendefrag claude uninstall-hooks` removes

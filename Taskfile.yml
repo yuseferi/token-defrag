@@ -116,7 +116,7 @@ tasks:
       - node scripts/render-assets.mjs
 
   demo-hook:
-    desc: Compare native Claude hooks against a local mock and render the chart and GIF (Claude CLI, Python 3, Node, Sharp and FFmpeg)
+    desc: Compare Claude integrations against a local mock and render the chart (Claude CLI, Python 3, Node and Sharp)
     cmds:
       - task: build
       - node scripts/render-hook.mjs
