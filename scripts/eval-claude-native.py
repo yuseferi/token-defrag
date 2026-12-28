@@ -1,6 +1,6 @@
 """Run real Claude Code against a scripted loopback Messages provider, no account.
 
-Compare unmodified CLI, the Bash hook, the native request mod and the proxy on
+Compare unmodified CLI, the native request mod and the proxy on
 the same multi-turn history. Count actual message bytes; usage is simulated.
 """
 
@@ -100,14 +100,6 @@ def run(binary, server, mode):
             "DISABLE_AUTOUPDATER": "1",
         }
         launcher = ["claude"]
-        if mode == "hook":
-            subprocess.run(
-                [binary, "claude", "install-hooks", "--live"],
-                cwd=td,
-                env=env,
-                check=True,
-                stdout=subprocess.DEVNULL,
-            )
         if mode in ("native", "proxy"):
             launcher = [binary, "claude", "--live"]
             if mode == "native":
@@ -163,7 +155,7 @@ if __name__ == "__main__":
         threading.Thread(target=server.serve_forever, daemon=True).start()
         results = {
             mode: run(str(Path(sys.argv[1]).resolve()), server, mode)
-            for mode in (modes or ["baseline", "hook", "native", "proxy"])
+            for mode in (modes or ["baseline", "native", "proxy"])
         }
         server.shutdown()
     if (

@@ -21,9 +21,98 @@ tokendefrag eval run --budget 5 --yes             # real model calls, hard-cappe
 tokendefrag eval report                           # re-render eval-results/REPORT.md
 ```
 
+## Claude Code sessions with breaks
+
+**2026-12-28, Claude Haiku 5.5, real requests.** Claude Code 2.1.352 worked through the same seven steps on
+two copies of this repository at commit `92c4775`: read seven source files, then add five functions with
+tests. Both sides ran at the same time. There was a 330-second break before steps 4 and 6, and
+`FORCE_PROMPT_CACHING_5M=1` set a five-minute cache so the breaks outlasted it.
+
+Ten checks ran afterwards: five hidden tests of the new functions, and whether each function followed a
+comment rule given in step 2, before the summary.
+
+| Pair | Side | Reported cost | Cache writes | Cache reads | Requests | Checks |
+|---|---|---:|---:|---:|---:|---:|
+| 1 | Without | $0.0566 | 257,584 | 1,693,994 | 24 | 10/10 |
+| 1 | TokenDefrag | $0.0410 | 179,574 | 1,192,459 | 25 | 10/10 |
+| 2 | Without | $0.0537 | 244,031 | 1,535,845 | 23 | 10/10 |
+| 2 | TokenDefrag | $0.0432 | 177,063 | 1,399,352 | 28 | 10/10 |
+| 3 | Without | $0.0538 | 235,568 | 1,733,832 | 26 | 10/10 |
+| 3 | TokenDefrag | $0.0395 | 164,778 | 1,191,884 | 25 | 10/10 |
+
+The total fell from $0.1640 to $0.1237, **24.6% lower**. No request passed 100,000 tokens, where Haiku's
+price rises, so that didn't affect the result. The same token counts at Sonnet 5.6 list prices also come
+out about 25% lower; that is a calculation, not a Sonnet run.
+
+After the summary, Claude reread `internal/rules/rules.go` in all three TokenDefrag runs and in none of
+the others. It never reopened a stored original.
+
+**Limits.** One task, one repository and one small model. The session was built around breaks. Without
+one that outlasts the cache, no summary runs and there is little or nothing to save.
+
+```sh
+# Real, billed requests: up to $0.25 per side.
+python3 scripts/eval-claude-breaks.py /tmp/breaks bin/tokendefrag
+```
+
+### The same seven steps on Opus 5.6
+
+**2026-12-28, one run, real requests.** Same steps, breaks and checks, with the current defaults.
+
+| Side | Reported cost | Cache writes | Cache reads | Requests | Checks |
+|---|---:|---:|---:|---:|---:|
+| Without | $1.7114 | 242,127 | 1,436,321 | 22 | 10/10 |
+| TokenDefrag | $1.1365 | 144,325 | 916,628 | 26 | 10/10 |
+
+**33.6% lower.** Before the first break the two sides had cost $0.587 and $0.570. One run can't show how much
+the result varies.
+
+### Longer session: 15 steps, four breaks
+
+**2026-12-28, Claude Haiku 5.5, real requests, three runs.** This extends the session above with more files
+to read, five more functions, a return to code written before the first summary, and a final list of
+everything added. Thirty checks ran afterwards. TokenDefrag used the current defaults: summarize past
+30,000 tokens and keep about 20,000 tokens of recent work. The seven-step runs used 40,000 for both.
+
+| Run | Side | Reported cost | Cache writes | Cache reads | Requests | Checks |
+|---|---|---:|---:|---:|---:|---:|
+| 1 | Without | $0.4730 | 594,606 | 3,811,707 | 41 | 30/30 |
+| 1 | TokenDefrag | $0.0618 | 242,638 | 1,732,596 | 51 | 30/30 |
+| 2 | Without | $0.4572 | 555,419 | 3,826,682 | 43 | 30/30 |
+| 2 | TokenDefrag | $0.0665 | 240,537 | 1,994,965 | 54 | 30/30 |
+| 3 | Without | $0.4776 | 566,047 | 3,790,680 | 41 | 30/30 |
+| 3 | TokenDefrag | $0.0588 | 228,365 | 1,573,766 | 46 | 30/30 |
+
+The total fell from $1.4078 to $0.1871, **86.7% lower**. Haiku costs five times more once a request passes
+100,000 tokens. Every run without TokenDefrag passed that and none with it did. At Sonnet 5.6 list prices,
+which have no such jump, the same token counts come out **48.2% lower**; that is a calculation.
+
+The earlier settings ran alongside in all three: 83.3% lower on Haiku, 35.4% at Sonnet prices, and 30/30 each time.
+
+TokenDefrag made 151 requests against 125 and wrote 19% more output, partly to reread files. That is
+included. On one developer's recorded history the new defaults left 53% of later-mentioned names in context,
+down from 65%.
+
+```sh
+# Real, billed requests: up to $0.90 for both sides.
+python3 scripts/eval-claude-breaks-long.py /tmp/long bin/tokendefrag
+```
+
+### Earlier versions that cost more
+
+- **Summarizing a warm cache, v0.13.0:** one pair of a 108-file reading session on Claude Sonnet 5.6 cost
+  **$3.36 with TokenDefrag and $2.86 without**, 18% more. Both answered all 108 items correctly. The
+  summary came at the ninth of eleven prompts and discarded a cache that was still in use. Without
+  TokenDefrag, Claude Code compacted the conversation itself at about 410,000 tokens.
+- **Shortening file reads:** in the first run of the session above on Sonnet 5.6, Claude opened
+  stored originals six times to get the missing text. TokenDefrag was 42% more expensive by step 3. The run then
+  stopped at an account spend limit, so it has no final result.
+
+TokenDefrag now waits for the cache to expire and never shortens a file read.
+
 ## Native full-context comparison
 
-The Bash hook can't condense older turns. To isolate that difference we used real Claude
+This compares both full-context paths with the Bash hook, which has since been removed. We used real Claude
 Code CLI 2.1.352 with a scripted loopback provider and no tools. Each turn resumed the
 conversation in a new process. The mock emitted long, repetitive assistant replies and
 reported simulated usage (serialized message bytes divided by four). The table sums the
@@ -50,10 +139,6 @@ python3 scripts/eval-claude-native.py bin/tokendefrag
 python3 scripts/eval-claude-native.py bin/tokendefrag --standard baseline native proxy
 ```
 
-The [short-output fixture](#native-bash-hook) also runs the session-scoped mod, which
-reduced the repeated log to 383 characters with the Opus 5.6 model ID. Native shadow and a forced HTTP 400 fallback delivered the original
-20,311 characters. The test checks the rejection ledger and standalone hook bypass.
-This is separate from the earlier in-app Desktop Bash test.
 
 ### Desktop full-context result
 
@@ -73,7 +158,7 @@ in 383 characters with either full requests or a simulated Bash-only route.
 
 The signed-in Opus 5.6 retest with plugin 0.2.0 returned the correct reference but no
 marker or recovery filename. Neither a native step nor a Bash fallback was recorded.
-The cause remains unconfirmed. The successful in-app test used the separate Bash hook.
+The cause remains unconfirmed. The successful in-app test used the separate Bash hook, since removed.
 
 ### Local model recall checks
 
@@ -121,31 +206,6 @@ and replaced the executable at the same path with the candidate. The live prefer
 survived. Refresh upgraded the old plugin, repeated refresh was stable, a user edit was
 protected, and uninstall preserved unrelated Claude settings. This tested binary replacement,
 not a Homebrew transaction.
-
-## Native Bash hook
-
-Run `task build` and `python3 scripts/eval-claude-hook.py bin/tokendefrag` with Python 3
-and Claude Code on PATH. The script uses a temporary home and settings directory for each
-case, a dummy API key and a loopback Messages API. It installs the hook through the CLI,
-asks Claude Code to run `cat fixture.log`, and inspects the **next request** at the mock.
-The mock scripts the command and final reply. Its usage fields are placeholders.
-
-![Synthetic Bash output in characters for baseline, hook shadow, hook live and proxy live](assets/hook-comparison.png)
-
-| Mode | Tool-result characters | Diagnostic TD-4821 |
-|---|---:|---|
-| Plain Claude Code | 20,311 | present |
-| Native hook, shadow | 20,311 | present |
-| Native hook, live | 471 | present |
-| Shadow proxy with live hook installed | 20,311 | present |
-| Live proxy with live hook installed | 471 | present |
-
-Claude Code CLI 2.1.352 and the macOS Desktop bundle’s Claude Code 2.1.337 produced
-the same counts when invoked from the terminal. Both shadow runs matched the original
-text. The live hook saved the fixture for recovery. The test deliberately repeats two
-progress lines 420 times each around one diagnostic. The recovery path length can change
-the measured count across machines. The result says little about unique output, full prompt
-tokens, subscription usage or task accuracy. Desktop Chat and Cowork are outside this test.
 
 ## Desktop smoke tests
 
@@ -266,7 +326,7 @@ says nothing about model quality.
 
 `bin/tokendefrag eval run --mock --attempts 2` ran `json-report`, `long-session`,
 `middle-record`, `noisy-build` and `quick-fix` twice per variant. This exercises the
-proxy separately from the [native Bash hook](#native-bash-hook).
+proxy.
 
 | Variant | Passed | Simulated prompt tokens | Simulated cost | Rewrites | Fallbacks |
 |---|---:|---:|---:|---:|---:|

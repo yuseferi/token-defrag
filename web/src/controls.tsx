@@ -11,16 +11,8 @@ import {
 import { stamp, type ID, type Overview, type Config } from "./data";
 
 export type Change = {
-  target: "global" | "opencode" | "claude" | "trim";
-  action:
-    | "pause"
-    | "resume"
-    | "shadow"
-    | "live"
-    | "install"
-    | "uninstall"
-    | "enabled"
-    | "disabled";
+  target: "global" | "opencode" | "claude";
+  action: "pause" | "resume" | "shadow" | "live" | "install" | "uninstall";
   expected: Config;
 };
 type Props = {
@@ -51,8 +43,7 @@ export function Controls({ data, disabled, apply, refresh }: Props) {
     if (
       (action === "live" ||
         (action === "install" && opencode === "upgrade" && mode === "live") ||
-        (action === "resume" &&
-          (claude.mode === "live" || opencode === "installed"))) &&
+        (action === "resume" && opencode === "installed")) &&
       !window.confirm(
         "Live mode can omit lines and store original output, including secrets, on this computer. Continue?",
       )
@@ -76,8 +67,6 @@ export function Controls({ data, disabled, apply, refresh }: Props) {
         resume: "shadow",
         install: "installed",
         uninstall: "absent",
-        enabled: "enabled",
-        disabled: "disabled",
         shadow: "shadow",
         live: "live",
       }[action];
@@ -92,8 +81,6 @@ export function Controls({ data, disabled, apply, refresh }: Props) {
         uninstall: `${name} removed.`,
         live: `${name} optimization enabled.`,
         shadow: `${name} will measure only.`,
-        enabled: "Enabled.",
-        disabled: "Disabled.",
       };
       setMessage(
         summary[action] +
@@ -113,21 +100,17 @@ export function Controls({ data, disabled, apply, refresh }: Props) {
       : `${Date.parse(data.now) - Date.parse(time) < 300000 ? "Recently observed" : "Last seen"} · ${stamp(time)} UTC`;
   }
   const hookUnknown = claude.mode === "unknown" || claude.manual;
-  const modes = (target: "opencode" | "claude", current: string) => (
-    <div
-      className="actions"
-      role="group"
-      aria-label={target === "opencode" ? "OpenCode mode" : "Claude Code mode"}
-    >
+  const modes = (current: string) => (
+    <div className="actions" role="group" aria-label="OpenCode mode">
       <span>Measure only</span>
       <button
         role="switch"
-        aria-label={
-          target === "opencode" ? "Optimize OpenCode" : "Optimize Claude Code"
-        }
+        aria-label="Optimize OpenCode"
         aria-checked={current === "live"}
-        disabled={paused || (target === "claude" && claude.disabled)}
-        onClick={() => change(target, current === "live" ? "shadow" : "live")}
+        disabled={paused}
+        onClick={() =>
+          change("opencode", current === "live" ? "shadow" : "live")
+        }
       >
         <span />
       </button>
@@ -193,63 +176,27 @@ export function Controls({ data, disabled, apply, refresh }: Props) {
             sessions change little.
           </small>
         </article>
-        {(hookUnknown || claude.mode !== "absent") && (
+        {(hookUnknown || claude.mode === "installed") && (
           <article>
-            <div className="line">
-              <h2>
-                <Terminal />
-                Claude Code Bash hook (deprecated)
-              </h2>
-              <span
-                className="badge"
-                data-kind={
-                  hookUnknown
-                    ? "failed"
-                    : paused || claude.disabled
-                      ? "off"
-                      : claude.mode
-                }
-              >
-                {hookUnknown
-                  ? "Needs attention"
-                  : claude.disabled
-                    ? "Disabled in Claude"
-                    : paused
-                      ? "Paused"
-                      : claude.mode === "live"
-                        ? "Optimization enabled"
-                        : "Measure only"}
-              </span>
-            </div>
-            <p>
-              This hook only shortens Bash output and saves very little. We
-              recommend removing it. Start a new session after changes.
-            </p>
+            <h2>
+              <Terminal />
+              Claude Code Bash hook
+            </h2>
             {hookUnknown ? (
               <p className="notice">
-                Inspect Claude settings manually. An unmanaged hook or
-                unreadable settings file prevents changes here.
+                Check your Claude settings manually. They can't be read, or they
+                contain a hook that the dashboard can't remove.
               </p>
             ) : (
               <>
-                {claude.disabled && (
-                  <p className="notice">Claude settings disable hooks.</p>
-                )}
-                {claude.differentBinary && (
-                  <p className="notice">
-                    This hook points to a different executable. Changing modes
-                    also updates its path.
-                  </p>
-                )}
-                <div className="actions">
-                  {modes("claude", claude.mode)}
-                  <button onClick={() => change("claude", "uninstall")}>
-                    Remove from Claude Code
-                  </button>
-                </div>
+                <p>
+                  This hook no longer does anything and can be removed safely.
+                </p>
+                <button onClick={() => change("claude", "uninstall")}>
+                  Remove from Claude Code
+                </button>
               </>
             )}
-            <small>{seen("claude-hook")}</small>
           </article>
         )}
         <article>
@@ -290,7 +237,7 @@ export function Controls({ data, disabled, apply, refresh }: Props) {
               <span>Check the existing plugin manually.</span>
             ) : opencode === "installed" ? (
               <>
-                {modes("opencode", data.config.opencodeMode ?? "shadow")}
+                {modes(data.config.opencodeMode ?? "shadow")}
                 <button onClick={() => change("opencode", "uninstall")}>
                   Remove from OpenCode
                 </button>

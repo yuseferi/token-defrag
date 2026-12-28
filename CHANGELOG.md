@@ -8,12 +8,27 @@ from Conventional Commit messages; each release's notes are on the
 
 ## Unreleased
 
-### Deprecated
+### Changed
 
-- The Claude Code Bash hook (`tokendefrag claude install-hooks`), including its use in Claude
-  Desktop. It can't summarize older turns, so it saves very little. Existing hooks keep working;
-  remove yours with `tokendefrag claude uninstall-hooks`. For long Claude Code CLI sessions, use
-  `tokendefrag claude --live`.
+- Older turns are summarized only after the prompt cache has expired. Summarizing a warm cache cost 18%
+  more in a real test. `--threshold N` still allows it in `estimate` and `eval run`.
+- After a break, conversations past 30,000 tokens are summarized and about 20,000 tokens of recent work stay
+  word for word.
+- File reads are never shortened, because Claude reopened the originals to get the rest.
+- Summaries can be up to twice as long, to keep more detail.
+- `estimate` charges for rereading content that a summary removed.
+
+### Fixed
+
+- Another tool's `claude-hook.sh` is no longer mistaken for TokenDefrag's own hook.
+- `stats` prices one-hour cache writes at the one-hour rate.
+
+### Removed
+
+- The Claude Code Bash hook, including its use in Claude Desktop. `tokendefrag claude install-hooks` is gone,
+  and **hooks that are already installed stop shortening output**. They do nothing and are safe to leave until
+  you remove them with `tokendefrag claude uninstall-hooks` or from the dashboard. The hook couldn't summarize
+  older turns, so it saved very little. Use `tokendefrag claude --live` instead.
 
 ### Added
 

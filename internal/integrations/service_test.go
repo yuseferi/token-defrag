@@ -51,8 +51,13 @@ func TestSharedConfiguration(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	change("claude", "shadow")
-	change("claude", "live")
+	const hook = `{"hooks":{"PostToolUse":[{"matcher":"^Bash$","hooks":[{"type":"command","command":"'/bin/tokendefrag' claude-hook # tokendefrag:managed-bash-v1","timeout":5}]}]}}`
+	if err := os.WriteFile(filepath.Join(os.Getenv("CLAUDE_CONFIG_DIR"), "settings.json"), []byte(hook), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if Apply(Change{"claude", "live", Inspect()}) == nil {
+		t.Fatal("removed hook can still be enabled")
+	}
 	if err := SetSharedMode("live"); err != nil {
 		t.Fatal(err)
 	}
@@ -64,14 +69,14 @@ func TestSharedConfiguration(t *testing.T) {
 		t.Fatal(err)
 	}
 	change("opencode", "live")
-	if s := Inspect(); s.Mode != "shadow" || s.OpenCodeMode != "live" || s.Claude.Mode != "live" {
+	if s := Inspect(); s.Mode != "shadow" || s.OpenCodeMode != "live" || s.Claude.Mode != "installed" {
 		t.Fatal("OpenCode changed other modes", s)
 	}
 	if err := SetMode("off"); err != nil {
 		t.Fatal(err)
 	}
 	paused := Inspect()
-	if paused.Claude.Mode != "live" || paused.OpenCode != "installed" || paused.Mode != "off" || paused.OpenCodeMode != "off" {
+	if paused.Claude.Mode != "installed" || paused.OpenCode != "installed" || paused.Mode != "off" || paused.OpenCodeMode != "off" {
 		t.Fatal(paused)
 	}
 	if Apply(Change{"global", "live", paused}) == nil || Apply(Change{"global", "live", initial}) != ErrConflict {

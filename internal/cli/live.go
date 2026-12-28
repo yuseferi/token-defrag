@@ -68,7 +68,6 @@ func runClaude(args []string, stderr io.Writer) int {
 			return 1
 		}
 		command.Args = append([]string{path, "--plugin-dir=" + dir}, args...)
-		command.Env = append(command.Env, "TOKENDEFRAG_CLAUDE_NATIVE=1")
 		if override == "" {
 			override = "shadow"
 		}

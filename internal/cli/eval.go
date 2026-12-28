@@ -33,7 +33,7 @@ func runEval(args []string, stdout, stderr io.Writer) error {
 	upstream := flags.String("upstream", proxy.DefaultUpstream, "model API base URL")
 	yes := flags.Bool("yes", false, "confirm that a real run spends API credit")
 	simulate := flags.String("simulate-as", "", "use this model's prices for planning and simulated cost (local backends, flat-rate plans)")
-	threshold := flags.Int64("threshold", 0, "context size that triggers an old-turn summary (default 200000)")
+	threshold := flags.Int64("threshold", 0, "context size that also triggers a warm-cache summary (default 0: only after the cache expires)")
 	if err := flags.Parse(args[1:]); err != nil {
 		return err
 	}

@@ -79,14 +79,14 @@
       "sessions": 4,
       "calls": 322,
       "before_usd": 13.6411504,
-      "after_usd": 11.805051200000001,
-      "savings_percent": 13.460002610923485,
-      "permissive_savings_percent": 13.460002610923485,
+      "after_usd": 11.8326344,
+      "savings_percent": 13.257796791097624,
+      "permissive_savings_percent": 13.257796791097624,
       "rules": {
         "duplicate_result": {
           "firings": 43,
-          "avoided_cost_usd": 0.8078895999999998,
-          "net_savings_usd": 1.444728365291368,
+          "avoided_cost_usd": 0.8078895999999999,
+          "net_savings_usd": 1.454169499916407,
           "approx_tokens_removed": 3892846
         },
         "grep_paths": {
@@ -108,10 +108,10 @@
           "approx_tokens_removed": 0
         },
         "large_output_trim": {
-          "firings": 8,
-          "avoided_cost_usd": 0.16447940000000003,
-          "net_savings_usd": 0.39137083470862993,
-          "approx_tokens_removed": 1056813
+          "firings": 7,
+          "avoided_cost_usd": 0.1533968,
+          "net_savings_usd": 0.35434650008358914,
+          "approx_tokens_removed": 968700
         },
         "noise_strip": {
           "firings": 0,
@@ -295,15 +295,15 @@
       "sessions": 2,
       "calls": 527,
       "before_usd": 69.33386379999999,
-      "after_usd": 33.4563094,
-      "savings_percent": 51.74607678506443,
-      "permissive_savings_percent": 51.74607678506443,
+      "after_usd": 32.90159679999999,
+      "savings_percent": 52.54613691383518,
+      "permissive_savings_percent": 52.54613691383518,
       "rules": {
         "duplicate_result": {
           "firings": 27,
-          "avoided_cost_usd": 0.32812140000000006,
-          "net_savings_usd": 0.6174060668941616,
-          "approx_tokens_removed": 1967715
+          "avoided_cost_usd": 0.3290466,
+          "net_savings_usd": 0.4237423595010482,
+          "approx_tokens_removed": 1577157
         },
         "grep_paths": {
           "firings": 0,
@@ -324,22 +324,22 @@
           "approx_tokens_removed": 0
         },
         "large_output_trim": {
-          "firings": 91,
-          "avoided_cost_usd": 1.5978403999999995,
-          "net_savings_usd": 2.6613940387759762,
-          "approx_tokens_removed": 9278674
+          "firings": 41,
+          "avoided_cost_usd": 0.7942644000000002,
+          "net_savings_usd": 1.7025642704345043,
+          "approx_tokens_removed": 6196431
         },
         "noise_strip": {
           "firings": 30,
-          "avoided_cost_usd": 0.7380752,
-          "net_savings_usd": 1.3628974632410882,
-          "approx_tokens_removed": 4550866
+          "avoided_cost_usd": 0.7488201999999997,
+          "net_savings_usd": 1.6306976316913033,
+          "approx_tokens_removed": 5877636
         },
         "old_turn_summary": {
-          "firings": 6,
-          "avoided_cost_usd": 6.4102234,
-          "net_savings_usd": 31.235856831088743,
-          "approx_tokens_removed": 105317770
+          "firings": 4,
+          "avoided_cost_usd": 13.263192,
+          "net_savings_usd": 32.67526273837293,
+          "approx_tokens_removed": 94461942
         },
         "read_overlap": {
           "firings": 0,
@@ -368,15 +368,15 @@
     "sessions": 20,
     "calls": 1392,
     "before_usd": 118.57018830000004,
-    "after_usd": 63.44606149999997,
-    "savings_percent": 46.49071372015359,
-    "permissive_savings_percent": 46.49071372015359,
+    "after_usd": 62.91893209999995,
+    "savings_percent": 46.93528533428168,
+    "permissive_savings_percent": 46.93528533428168,
     "rules": {
       "duplicate_result": {
         "firings": 121,
-        "avoided_cost_usd": 1.8580543999999997,
-        "net_savings_usd": 3.33330958298941,
-        "approx_tokens_removed": 9207568
+        "avoided_cost_usd": 1.8589795999999992,
+        "net_savings_usd": 3.149087010221354,
+        "approx_tokens_removed": 8817010
       },
       "grep_paths": {
         "firings": 0,
@@ -397,22 +397,22 @@
         "approx_tokens_removed": 0
       },
       "large_output_trim": {
-        "firings": 215,
-        "avoided_cost_usd": 10.292323200000004,
-        "net_savings_usd": 15.93576259119865,
-        "approx_tokens_removed": 42010508
+        "firings": 164,
+        "avoided_cost_usd": 9.477664600000004,
+        "net_savings_usd": 14.939908488231943,
+        "approx_tokens_removed": 38840152
       },
       "noise_strip": {
         "firings": 85,
-        "avoided_cost_usd": 2.2338235999999996,
-        "net_savings_usd": 3.8473628492941363,
-        "approx_tokens_removed": 11179699
+        "avoided_cost_usd": 2.2445686000000005,
+        "net_savings_usd": 4.115163017744401,
+        "approx_tokens_removed": 12506469
       },
       "old_turn_summary": {
-        "firings": 6,
-        "avoided_cost_usd": 6.4102234,
-        "net_savings_usd": 31.235856831088743,
-        "approx_tokens_removed": 105317770
+        "firings": 4,
+        "avoided_cost_usd": 13.263192,
+        "net_savings_usd": 32.67526273837293,
+        "approx_tokens_removed": 94461942
       },
       "read_overlap": {
         "firings": 0,
@@ -438,10 +438,10 @@
     "files": 20,
     "megabytes": 18.174118,
     "calls": 1392,
-    "median_ms": 1263.184,
-    "calls_per_second": 1101.976499111433,
-    "allocated_mb_per_run": 598.494616,
-    "cli_seconds": 1.777315,
+    "median_ms": 1128.798,
+    "calls_per_second": 1233.1694222314313,
+    "allocated_mb_per_run": 558.158104,
+    "cli_seconds": 1.7465306250000001,
     "go_version": "go1.27.4",
     "platform": "darwin/arm64"
   }

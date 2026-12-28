@@ -17,15 +17,12 @@ import (
 )
 
 type Hook struct {
-	Mode            string `json:"mode"`
-	Manual          bool   `json:"manual"`
-	Disabled        bool   `json:"disabled"`
-	DifferentBinary bool   `json:"differentBinary"`
+	Mode   string `json:"mode"`
+	Manual bool   `json:"manual"`
 }
 
 // State reports configuration, not proof that an agent has loaded it.
 type State struct {
-	CleanupOnly  bool   `json:"cleanupOnly"`
 	Mode         string `json:"mode"`
 	Claude       Hook   `json:"claude"`
 	OpenCode     string `json:"opencode"`
@@ -57,7 +54,7 @@ func pluginStatus(data []byte) string {
 }
 
 func Inspect() State {
-	s := State{Mode: shadow.ReadMode(), OpenCode: "absent", CleanupOnly: shadow.CleanupOnly()}
+	s := State{Mode: shadow.ReadMode(), OpenCode: "absent"}
 	if err := claudeSettings([]string{"doctor"}, io.Discard, &s.Claude); err != nil {
 		s.Claude.Mode = "unknown"
 	}
@@ -122,10 +119,6 @@ func Apply(c Change) error {
 			return ErrConflict
 		}
 		switch c.Target {
-		case "trim":
-			if c.Action == "enabled" || c.Action == "disabled" {
-				return shadow.SetCleanupOnly(c.Action == "disabled")
-			}
 		case "global":
 			if c.Action == "pause" {
 				return shadow.WriteMode(shadow.ModeOff)
@@ -134,23 +127,9 @@ func Apply(c Change) error {
 				return shadow.WriteMode(shadow.ModeShadow)
 			}
 		case "claude":
-			if state.Claude.Mode == "unknown" || state.Claude.Manual {
-				return os.ErrInvalid
+			if state.Claude.Mode == "installed" && c.Action == "uninstall" {
+				return claudeSettings([]string{"uninstall-hooks"}, io.Discard, &Hook{})
 			}
-			args := []string{"install-hooks"}
-			switch c.Action {
-			case "uninstall":
-				args = []string{"uninstall-hooks"}
-			case "live":
-				if state.Mode == shadow.ModeOff || state.Claude.Mode == "absent" {
-					return os.ErrInvalid
-				}
-				args = append(args, "--live")
-			case "shadow":
-			default:
-				return os.ErrInvalid
-			}
-			return claudeSettings(args, io.Discard, &Hook{})
 		case "opencode":
 			if c.Action == "install" && state.OpenCode == "absent" {
 				// A new dashboard install always starts in measure-only mode,

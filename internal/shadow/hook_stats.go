@@ -9,6 +9,7 @@ import (
 	"time"
 )
 
+// The removed Bash hook wrote this file. Past totals stay in stats.
 // Keep hook observations outside the request ledger: earlier CLI versions
 // count every line of that ledger as a provider request.
 const hookLedger = "claude-hook.jsonl"
@@ -51,23 +52,6 @@ func (s *HookStats) add(e HookEvent) {
 		c.Shorter++
 		c.Tokens += e.Before - e.After
 	}
-}
-
-// RecordHook is best effort. A single append keeps concurrent local hook
-// processes from interleaving the bytes of their JSON records.
-func RecordHook(home string, event HookEvent) {
-	event.Version = 1
-	data, err := json.Marshal(event)
-	dir := filepath.Join(home, "stats")
-	if err != nil || os.MkdirAll(dir, 0o700) != nil {
-		return
-	}
-	f, err := os.OpenFile(filepath.Join(dir, hookLedger), os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
-	if err != nil {
-		return
-	}
-	_, _ = f.Write(append(data, '\n'))
-	_ = f.Close()
 }
 
 // Require both counts. Treating an absent after count as zero reports the

@@ -357,3 +357,17 @@ func TestUnchangedCallIsIdentical(t *testing.T) {
 		t.Fatalf("unchanged call differs: %#v", got)
 	}
 }
+
+func TestRereadsCostAnExtraRequestAndStayInContext(t *testing.T) {
+	base := pricing.Usage{Input: 10, CacheRead: 50000, Cache5m: 1000, Output: 100}
+	if got := withRereads(base, 0, 0); got != base {
+		t.Fatalf("no rereads changed usage: %+v", got)
+	}
+	first := withRereads(base, 0, 4000)
+	if first.Cache5m != 5000 || first.CacheRead != base.CacheRead+base.PromptTokens() || first.Output != 100+rereadOutput {
+		t.Fatalf("first reread: %+v", first)
+	}
+	if later := withRereads(base, 4000, 0); later.CacheRead != 54000 || later.Cache5m != 1000 || later.Output != 100 {
+		t.Fatalf("carried reread: %+v", later)
+	}
+}

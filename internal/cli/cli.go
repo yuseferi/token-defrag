@@ -60,11 +60,9 @@ No model calls, no telemetry, nothing leaves this machine.
 Usage:
   tokendefrag dashboard [--port N] [--no-open]  open the local dashboard
   tokendefrag estimate [flags]          offline estimate from past sessions
-  tokendefrag claude install-hooks [--live]  deprecated: update the Bash-only hook
   tokendefrag claude --native [--live] [args...]  experimental native request optimization
-  tokendefrag claude doctor | uninstall-hooks  inspect or remove the deprecated Bash hook
+  tokendefrag claude doctor | uninstall-hooks  find or remove the Bash hook from v0.12.0 or v0.13.0
   tokendefrag claude [--live|--shadow] [claude args...]   run Claude Code through the local proxy
-  tokendefrag claude-hook [--live]      handle one Claude Code Bash PostToolUse event (experimental)
   tokendefrag pi [--live|--shadow] [--] [pi args...]      run Pi with the bundled extension (Pi 1.7.0 hook required)
   tokendefrag opencode install          install or update the OpenCode V2 plugin
   tokendefrag opencode refresh          update the plugin only if installed (run on upgrade)
@@ -88,7 +86,7 @@ Estimate flags:
   --pi-dir PATH      Pi agent directory (default ~/.pi/agent)
   --since DATE       YYYY-MM-DD, 7d, 30d, or 24h (default 30d)
   --project TEXT     Filter by project directory substring (never printed)
-  --threshold N      Context trigger in tokens (default 200000)
+  --threshold N      Also summarize a warm cache past N tokens (default 0: only after it expires)
   --provider NAME    anthropic (the only Phase 0 provider)
   --prices PATH      Use a local price table (default embedded prices.yaml)
   --no-infer-prices  Do not price unknown models from recorded costs
@@ -150,7 +148,11 @@ func Main(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintln(stdout, Version)
 		return 0
 	case "claude":
-		if len(args) > 1 && (args[1] == "install-hooks" || args[1] == "uninstall-hooks" || args[1] == "doctor") {
+		if len(args) > 1 && args[1] == "install-hooks" {
+			fmt.Fprintln(stderr, "tokendefrag: the Bash hook was removed. Use `tokendefrag claude --live` instead.")
+			return 1
+		}
+		if len(args) > 1 && (args[1] == "uninstall-hooks" || args[1] == "doctor") {
 			if err := integrations.Claude(args[1:], stdout); err != nil {
 				fmt.Fprintln(stderr, "tokendefrag:", err)
 				return 1
@@ -159,7 +161,10 @@ func Main(args []string, stdout, stderr io.Writer) int {
 		}
 		return runClaude(args[1:], stderr)
 	case "claude-hook":
-		return runClaudeHook(args[1:], os.Stdin, stdout, stderr)
+		// Hooks installed by v0.12.0 and v0.13.0 still call this. Empty output
+		// leaves Claude's result unchanged.
+		_, _ = io.Copy(io.Discard, os.Stdin)
+		return 0
 	case "claude-native-stdio":
 		table, err := loadPrices("")
 		if err != nil {
@@ -264,7 +269,7 @@ func runEstimate(args []string, stdout, stderr io.Writer) error {
 	noInfer := flags.Bool("no-infer-prices", false, "leave models outside the price table unpriced")
 	sinceText := flags.String("since", "30d", "date or duration")
 	project := flags.String("project", "", "project filter")
-	threshold := flags.Int64("threshold", 200000, "context threshold")
+	threshold := flags.Int64("threshold", 0, "also summarize a warm cache past this many tokens (0: only after the cache expires)")
 	provider := flags.String("provider", "anthropic", "transcript provider")
 	pricePath := flags.String("prices", "", "local YAML table")
 	machine := flags.Bool("json", false, "JSON report")
@@ -380,15 +385,11 @@ func runDoctor(args []string, stdout io.Writer) error {
 	if state.Mode == shadow.ModeOff {
 		fmt.Fprintln(stdout, "Processing paused for all integrations.")
 	}
-	fmt.Fprintln(stdout, "Claude Code managed Bash hook (configured):", state.Claude.Mode)
-	if state.Claude.Disabled {
-		fmt.Fprintln(stdout, "Claude user settings disable hooks.")
+	if state.Claude.Mode == "installed" {
+		fmt.Fprintln(stdout, "Claude Code Bash hook: installed but no longer used; remove it with `tokendefrag claude uninstall-hooks`")
 	}
 	if state.Claude.Manual {
-		fmt.Fprintln(stdout, "Manual Claude hook detected; verify its mode in Claude Code.")
-	}
-	if state.Claude.DifferentBinary {
-		fmt.Fprintln(stdout, "Claude hook is configured for another executable.")
+		fmt.Fprintln(stdout, "Claude Code Bash hook: a hook you added calls `tokendefrag claude-hook`, which no longer does anything; remove it from your Claude settings")
 	}
 	fmt.Fprintln(stdout, "Network access during estimate: none")
 	switch state.OpenCode {

@@ -18,15 +18,13 @@ No Node runtime, separate database, account or external web resources are requir
 
 ## Get started
 
-1. Open **Integrations**. Pick **Install for Claude Code** or **Install for OpenCode**.
-   New dashboard installs start in **Measure only**. If you already use TokenDefrag,
-   your existing settings stay in effect. An older OpenCode plugin may need an update.
-2. Start a local Claude Code session or use OpenCode to read a file and send the result
-   to the model. For the Claude hook, use a foreground Bash command with text output.
+1. Open **Integrations**. For OpenCode, pick **Install for OpenCode**. New installs start in
+   **Measure only**, and an older plugin may need an update. For Claude Code, run the command shown.
+2. Use the agent to read a file or run a command, so there is activity to show.
 3. Visit **Activity**. The page refreshes every ten seconds by default while visible. **Refresh**
    reads changes immediately. Installed means configured. Recently observed means
    the ledger recorded activity in the last five minutes, not that a process is running.
-4. Turn on **Optimize** for the app you want. Each app has its own switch. Optimization
+4. For OpenCode, turn on **Optimize** when you are ready. Optimization
    can omit useful lines and save original output
    locally, including secrets. See [storage and privacy](privacy.md#local-dashboard).
 
@@ -39,16 +37,15 @@ No Node runtime, separate database, account or external web resources are requir
 - **Estimated API savings** compares estimated original and observed usage at list prices
   for live records with both measurements and pricing.
   The dashboard reads the ledger only; unlike `stats`, it doesn't join OpenCode database
-  usage later. The native hook has no price information.
+  usage later.
 - **Requests rewritten** counts Claude request-level edits (native full-context mode or
   proxy) and OpenCode rewrites over observed requests.
-  **Bash replacements** count native hook replies, not provider confirmations.
+  **Bash replacements** are past results from the removed Bash hook.
   Pi edits and context observations have their own counters.
-- **Potential reductions** show native shadow estimates separately. Older request records
+- **Potential reductions** show past Bash hook estimates separately. Older request records
   don't distinguish shadow from skipped live plans, so those totals are labeled unapplied.
 - **Insights** shows rule shares for attributed live edits, estimated tokens per edit
-  and the proportion of observed live Bash stdout tokens removed. Native hook results
-  have no per-rule breakdown. **Activity** searches and filters the latest 50 observations in range.
+  and, if you used the removed Bash hook, its past results. **Activity** searches and filters the latest 50 observations in range.
   Durations are local processing or planning time, not model latency.
 
 Dates use UTC. Today, 7 days and 30 days include the current partial day. The 24-hour
@@ -64,10 +61,6 @@ Choose system, dark or light appearance, change the refresh interval, or select 
 refresh. These preferences and the collapsed sidebar are saved for the current browser
 origin. Use a fixed `--port` to reuse preferences across runs.
 
-Turn off **Allow middle-line trimming** to limit native Bash compression to terminal
-cleanup, repeat collapsing and JSON minification. The preference affects subsequent
-calls using this build and the same data directory, without switching on live mode.
-
 **Local storage** reports numeric ledger size and managed recovery and replay storage.
 After confirmation, **Remove expired files** removes managed files older than 30 days.
 This can break older recovery references. It leaves statistics and preferences intact.
@@ -78,7 +71,7 @@ This can break older recovery references. It leaves statistics and preferences i
 |---|---|
 | Pause all | Global bypass, including explicit live sessions. Allow a moment for cached settings to refresh. |
 | Resume | Same as `tokendefrag on`: the default returns to measure only. Explicit app preferences and session flags can resume optimization. |
-| Claude Code CLI | Shows the command for long sessions. If you still have the [deprecated Bash hook](commands.md#bash-hook-deprecated), you can change its mode or remove it here. |
+| Claude Code CLI | Shows the command for long sessions. If the old Bash hook is still installed, you can remove it here. |
 | OpenCode | OpenCode V2 CLI and Desktop. Changes here affect only OpenCode, not Claude. |
 | Pi and Codex | Pi uses launch flags. Codex is offline estimate-only. |
 
@@ -91,8 +84,7 @@ OpenCode CLI and Desktop can share one configuration. The dashboard doesn't infe
 server activity or inspect remote servers. Use it on the host that owns the settings and
 `TOKENDEFRAG_HOME`. If a plugin has been edited or settings are invalid, inspect them
 manually. The installer won't overwrite unrecognized plugin contents. When settings change
-elsewhere, refresh before retrying. Existing v0.12.0 hooks don't write metrics; update the
-binary they run and check `tokendefrag claude doctor`.
+elsewhere, refresh before retrying.
 
 ## Development and checks
 

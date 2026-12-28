@@ -38,7 +38,7 @@ const heading = /^(Where the|Saving grows|Largest sessions)/;
 const estimateLines = ['$ tokendefrag estimate', '', ...captured.map(line => highlight.test(line)
   ? { text: line, color: mint, bold: true }
   : heading.test(line) ? { text: line, color: blue, bold: true } : line)];
-fs.writeFileSync(path.join(out,'estimate.png'), await terminal(estimateLines, { subtitle: 'SYNTHETIC BENCHMARK CORPUS', footer: 'No account · no model calls · no network access · read-only transcripts' }));
+fs.writeFileSync(path.join(out,'estimate.png'), await terminal(estimateLines, { subtitle: 'GENERATED BENCHMARK SESSIONS', footer: 'No account · no model calls · no network access · read-only transcripts' }));
 
 // Benchmark chart from docs/assets/benchmarks.json (written by `task bench`).
 const bench = JSON.parse(fs.readFileSync(path.join(out, 'benchmarks.json'), 'utf8'));
@@ -50,7 +50,7 @@ const bars = rows.map((r, i) => {
   const td = Math.max(0, r.savings_percent) / 100 * barMax;
   const bold = r.name === 'all workloads';
   return `<text x="60" y="${y + 24}" ${font(21, text, bold ? '700' : '500', true)}>${esc(r.name)}</text>
-    <text x="60" y="${y + 50}" ${font(15, muted)}>${r.calls.toLocaleString('en-US')} calls · $${r.before_usd.toFixed(2)} before</text>
+    <text x="60" y="${y + 50}" ${font(15, muted)}>${r.calls.toLocaleString('en-US')} calls</text>
     <rect x="${left}" y="${y + 6}" width="${barMax}" height="40" rx="6" fill="${edge}"/>
     <rect x="${left}" y="${y + 6}" width="${Math.max(td, 3)}" height="40" rx="6" fill="${bold?mint:blue}"/>
     <text x="${left + Math.max(td, 3) + 14}" y="${y + 32}" ${font(19, text, '700')}>${r.savings_percent.toFixed(1)}%</text>`;
@@ -58,7 +58,7 @@ const bars = rows.map((r, i) => {
 const chart = `<svg xmlns="http://www.w3.org/2000/svg" width="${chartWidth}" height="${chartHeight}" viewBox="0 0 ${chartWidth} ${chartHeight}">
 <rect width="${chartWidth}" height="${chartHeight}" rx="24" fill="${bg}"/>
 <text x="60" y="68" ${font(34, text, '700')}>Estimated API cost savings by workload</text>
-<text x="60" y="106" ${font(21, muted)}>Offline planner · synthetic corpus (seed ${bench.seed}) · list prices · separate from the native hook test</text>
+<text x="60" y="106" ${font(21, muted)}>Offline planner · generated sessions (seed ${bench.seed}) · list prices</text>
 ${bars}
 <text x="60" y="${chartHeight - 30}" ${font(19, muted)}>Each track represents 100% of that workload’s original estimated cost. Output and agent behaviour held fixed.</text>
 </svg>`;

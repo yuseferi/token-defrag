@@ -158,6 +158,21 @@ func TestStreamIsFlushedIncrementally(t *testing.T) {
 	close(release)
 }
 
+func TestDeltaTotalKeepsCacheWriteLifetime(t *testing.T) {
+	total := int64(3000)
+	start := wireUsage{CacheCreation: &total}
+	start.Split = &struct {
+		FiveMinute int64 `json:"ephemeral_5m_input_tokens"`
+		OneHour    int64 `json:"ephemeral_1h_input_tokens"`
+	}{OneHour: 3000}
+	var s usageScanner
+	s.apply(start)
+	s.apply(wireUsage{CacheCreation: &total})
+	if s.value.Cache1h != 3000 || s.value.Cache5m != 0 {
+		t.Fatalf("one-hour cache write lost: %+v", s.value)
+	}
+}
+
 func TestGzipJSONUsageIsCaptured(t *testing.T) {
 	api, _ := upstream(t, func(w http.ResponseWriter) {
 		w.Header().Set("Content-Type", "application/json")

@@ -17,13 +17,14 @@ type savedSession struct {
 	PreviousPrompt int64              `json:"previous_prompt"`
 	LastRequest    time.Time          `json:"last_request"`
 	NextSeq        uint64             `json:"next_seq"`
+	CacheTTL       time.Duration      `json:"cache_ttl,omitempty"`
 }
 
 // Snapshot serializes the frozen rewrites and summaries, so a restart keeps
 // replaying the same bytes and the provider's prompt cache stays valid.
 func (s *Session) Snapshot() ([]byte, error) {
 	return json.Marshal(savedSession{Version: stateVersion, Rewrites: s.Rewrites, Prunes: s.Prunes, FloorTokens: s.FloorTokens,
-		PreviousPrompt: s.PreviousPrompt, LastRequest: s.LastRequest, NextSeq: s.nextSeq})
+		PreviousPrompt: s.PreviousPrompt, LastRequest: s.LastRequest, NextSeq: s.nextSeq, CacheTTL: s.CacheTTL})
 }
 
 // RestoreSession reads a Snapshot. Unknown versions are an error: replaying
@@ -40,7 +41,7 @@ func RestoreSession(data []byte) (*Session, error) {
 		saved.Rewrites = map[string]rewrite{}
 	}
 	return &Session{Rewrites: saved.Rewrites, Prunes: saved.Prunes, FloorTokens: saved.FloorTokens,
-		PreviousPrompt: saved.PreviousPrompt, LastRequest: saved.LastRequest, nextSeq: saved.NextSeq}, nil
+		PreviousPrompt: saved.PreviousPrompt, LastRequest: saved.LastRequest, nextSeq: saved.NextSeq, CacheTTL: saved.CacheTTL}, nil
 }
 
 // Mark remembers which rewrites and summaries exist, so a plan that the

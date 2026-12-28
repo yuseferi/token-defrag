@@ -4,7 +4,6 @@ import {
   ChevronRight,
   Search,
   HardDrive,
-  SlidersHorizontal,
   Palette,
   Clock,
   ChartPie,
@@ -353,22 +352,6 @@ export function Settings({
   useEffect(() => {
     storage();
   }, []);
-  async function trim() {
-    setBusy(true);
-    error("");
-    try {
-      await api("settings", {
-        target: "trim",
-        action: config.cleanupOnly ? "enabled" : "disabled",
-        expected: config,
-      });
-    } catch (e) {
-      error((e as Error).message);
-    } finally {
-      await refresh();
-      setBusy(false);
-    }
-  }
   return (
     <>
       <div className="split equal">
@@ -417,33 +400,6 @@ export function Settings({
         </article>
       </div>
       <fieldset disabled={busy || disabled}>
-        {config.claude.mode !== "absent" && (
-          <article>
-            <h2>
-              <SlidersHorizontal />
-              Claude Code Bash hook (deprecated)
-            </h2>
-            <div className="row">
-              <div>
-                Allow middle-line trimming
-                <small>
-                  For large Bash results, keep the beginning, end and detected
-                  diagnostics. Turn off to use cleanup and JSON minification
-                  only.
-                </small>
-              </div>
-              <button
-                aria-label="Allow middle-line trimming"
-                role="switch"
-                aria-checked={!config.cleanupOnly}
-                onClick={trim}
-              >
-                <span />
-              </button>
-            </div>
-            <small>Applies only to the installed Bash hook.</small>
-          </article>
-        )}
         <article>
           <h2>
             <HardDrive />

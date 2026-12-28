@@ -11,30 +11,17 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
-
-	"github.com/yuseferi/token-defrag/internal/shadow"
 )
 
-// Keep the marker in a shell comment so Claude sees only documented fields.
+// Installed entries end with this shell comment.
 const hookMarker = " # tokendefrag:managed-bash-v1"
 
-// Only update the exact shell form we generate. Preserve user-edited commands
+// Only remove the exact shell form that v0.12.0 and v0.13.0 installed. Preserve user-edited commands
 // even when they still carry our marker.
 var managedCommand = regexp.MustCompile(`^'/(?:[^'\r\n]|'\\'')*' claude-hook(?: --live)?$`)
 
-func hookCommand(binary string, live bool) string {
-	command := "'" + strings.ReplaceAll(binary, "'", "'\\''") + "' claude-hook"
-	if live {
-		command += " --live"
-	}
-	return command + hookMarker
-}
-
-func bashHook(binary string, live bool) map[string]any {
-	return map[string]any{"matcher": "^Bash$", "hooks": []any{map[string]any{
-		"type": "command", "command": hookCommand(binary, live), "timeout": 5,
-	}}}
-}
+// Match our subcommand, not other tools' scripts such as claude-hook.sh.
+var manualCommand = regexp.MustCompile(`\sclaude-hook(?:[\s;&|)'"]|$)`)
 
 func Claude(args []string, out io.Writer) error {
 	if len(args) == 1 && args[0] == "doctor" {
@@ -44,14 +31,10 @@ func Claude(args []string, out io.Writer) error {
 }
 
 func claudeSettings(args []string, out io.Writer, status *Hook) error {
-	if len(args) == 0 || (args[0] != "install-hooks" && args[0] != "uninstall-hooks" && args[0] != "doctor") {
-		return os.ErrInvalid
+	if len(args) != 1 || (args[0] != "uninstall-hooks" && args[0] != "doctor") {
+		return errors.New("usage: tokendefrag claude uninstall-hooks | doctor")
 	}
 	action := args[0]
-	live := action == "install-hooks" && len(args) == 2 && args[1] == "--live"
-	if len(args) != 1 && !live {
-		return errors.New("usage: tokendefrag claude install-hooks [--live] | uninstall-hooks | doctor")
-	}
 	dir := os.Getenv("CLAUDE_CONFIG_DIR")
 	if dir == "" {
 		home, err := os.UserHomeDir()
@@ -64,14 +47,6 @@ func claudeSettings(args []string, out io.Writer, status *Hook) error {
 		return errors.New("CLAUDE_CONFIG_DIR must be absolute")
 	}
 	path := filepath.Join(dir, "settings.json")
-	binary, err := os.Executable()
-	if err != nil {
-		return err
-	}
-	binary = StableBinary(binary)
-	if strings.ContainsAny(binary, "\r\n") {
-		return errors.New("unsupported binary path")
-	}
 	info, err := os.Lstat(path)
 	if err != nil && !os.IsNotExist(err) {
 		return err
@@ -115,11 +90,8 @@ func claudeSettings(args []string, out io.Writer, status *Hook) error {
 			hook, _ := entry.(map[string]any)
 			command, _ := hook["command"].(string)
 			if !strings.HasSuffix(command, hookMarker) {
-				if strings.Contains(command, "claude-hook") {
+				if manualCommand.MatchString(command) {
 					status.Manual = true
-				}
-				if action == "install-hooks" && status.Manual {
-					return errors.New("existing manual claude-hook detected; remove it before installing")
 				}
 				continue
 			}
@@ -128,44 +100,22 @@ func claudeSettings(args []string, out io.Writer, status *Hook) error {
 				!managedCommand.MatchString(strings.TrimSuffix(command, hookMarker)) {
 				return errors.New("modified or duplicate TokenDefrag group; inspect settings manually")
 			}
-			index, mode = i, "shadow"
-			if strings.HasSuffix(command, " --live"+hookMarker) {
-				mode = "live"
-			}
-			if action == "doctor" && command != hookCommand(binary, mode == "live") {
-				status.DifferentBinary = true
-				fmt.Fprintln(out, "Warning: configured executable differs from this build. Reinstall to update it.")
-			}
+			index, mode = i, "installed"
 		}
 	}
 	if action == "doctor" {
 		status.Mode = mode
-		status.Disabled = settings["disableAllHooks"] == true
 		fmt.Fprintf(out, "Settings: %s\nManaged Bash hook: %s\n", path, mode)
-		if settings["disableAllHooks"] == true || shadow.ReadMode() == shadow.ModeOff {
-			fmt.Fprintln(out, "Disabled by Claude settings or tokendefrag off.")
+		if mode == "installed" || status.Manual {
+			fmt.Fprintln(out, "This hook no longer does anything. Remove it with `tokendefrag claude uninstall-hooks`, or by hand if you added it yourself.")
 		}
-		fmt.Fprintln(out, "Check /hooks in a new local Code session to verify runtime loading.")
 		return nil
 	}
-	if action == "uninstall-hooks" {
-		if index < 0 {
-			fmt.Fprintln(out, "No managed Bash hook installed.")
-			return nil
-		}
-		groups = append(groups[:index], groups[index+1:]...)
-		mode = "removed"
-	} else {
-		mode = "shadow"
-		if live {
-			mode = "live"
-		}
-		if index < 0 {
-			groups = append(groups, bashHook(binary, live))
-		} else {
-			groups[index] = bashHook(binary, live)
-		}
+	if index < 0 {
+		fmt.Fprintln(out, "No managed Bash hook installed.")
+		return nil
 	}
+	groups = append(groups[:index], groups[index+1:]...)
 	if len(groups) == 0 {
 		delete(hooks, "PostToolUse")
 	} else {
@@ -186,10 +136,7 @@ func claudeSettings(args []string, out io.Writer, status *Hook) error {
 			return err
 		}
 	}
-	fmt.Fprintf(out, "Managed Bash hook: %s (%s). Start a new local Code session.\n", mode, path)
-	if action == "install-hooks" {
-		fmt.Fprintln(out, "Deprecated: this hook only shortens Bash output and saves very little. For long Claude Code CLI sessions use `tokendefrag claude --live`; remove the hook with `tokendefrag claude uninstall-hooks`.")
-	}
+	fmt.Fprintf(out, "Managed Bash hook: removed (%s). Start a new Claude Code session.\n", path)
 	return nil
 }
 

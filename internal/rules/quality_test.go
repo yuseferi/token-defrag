@@ -61,13 +61,10 @@ func TestQualityUnmarkedFactsInProgressLog(t *testing.T) {
 		}
 	}
 	log := b.String()
-	request := checkQuality(t, qualityFixture("shell", log), DefaultConfig(), LargeOutputs)
-	hook, _ := TrimStandalone(log, "test", "make", "/tmp/test", true)
-	for _, text := range []string{request, hook} {
-		for _, want := range []string{"F9J2-KL71", "default storage tier: silver\nregion: eu-west-2", "number 00299", "number 00301"} {
-			if !strings.Contains(text, want) {
-				t.Fatalf("missing %q", want)
-			}
+	text := checkQuality(t, qualityFixture("shell", log), DefaultConfig(), LargeOutputs)
+	for _, want := range []string{"F9J2-KL71", "default storage tier: silver\nregion: eu-west-2", "number 00299", "number 00301"} {
+		if !strings.Contains(text, want) {
+			t.Fatalf("missing %q", want)
 		}
 	}
 }

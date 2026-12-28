@@ -2,19 +2,25 @@
 
 ![TokenDefrag: less re-reading, more building. For long Claude Code CLI sessions, OpenCode and Pi.](docs/assets/hero.png)
 
-**Send less repeated context from Claude Code and OpenCode.**<br>
-TokenDefrag shortens noisy tool output, keeps diagnostics, and can summarize older turns in Claude Code.
+**Take a break from Claude Code. Don't pay for the whole chat again.**
 
-**Runs locally.** Claude Code keeps its own sign-in. The local proxy forwards requests to your configured provider or gateway. [What stays local](docs/privacy.md)
+When you come back, Claude Code has to cache your entire conversation again. TokenDefrag shortens the
+old part first, so you pay for less. Your recent work stays word for word.
+
+```sh
+brew install --cask yuseferi/tap/tokendefrag
+tokendefrag estimate        # what you could save, from your own history: offline and read-only
+tokendefrag claude --live   # use Claude Code as usual
+```
+
+**Runs on your computer** · **No telemetry** · **Keeps your Claude sign-in** · **Free and open source**
 
 [![CI](https://github.com/yuseferi/token-defrag/actions/workflows/ci.yml/badge.svg)](https://github.com/yuseferi/token-defrag/actions/workflows/ci.yml)
 [![Release](https://img.shields.io/github/v/release/yuseferi/token-defrag?color=69e5bd)](https://github.com/yuseferi/token-defrag/releases)
 [![License: MIT](https://img.shields.io/badge/license-MIT-69e5bd)](LICENSE)
 [![Claude Code live mode](https://img.shields.io/badge/Claude_Code-live_mode-6bb5ff)](#save-tokens-in-claude-code)
 
-**Claude Code CLI:** tool output and older turns · **OpenCode and Pi:** tool-output rewrites · opt-in live mode · no telemetry
-
-[What it saves](#what-can-it-save) · [Install](#quick-start) · [Dashboard](#local-dashboard) · [Claude Code](#save-tokens-in-claude-code) · [OpenCode](#reduce-token-cost-in-opencode) · [Results](#results)
+[What it saves](#what-can-it-save) · [Privacy](docs/privacy.md) · [Install](#quick-start) · [Dashboard](#local-dashboard) · [Claude Code](#save-tokens-in-claude-code) · [OpenCode](#reduce-token-cost-in-opencode) · [Results](#results)
 
 </div>
 
@@ -22,13 +28,25 @@ TokenDefrag shortens noisy tool output, keeps diagnostics, and can summarize old
 
 ## What can it save?
 
-Savings come mostly from **long Claude Code CLI sessions**, where older turns can be summarized.
-Without summaries the effect on cost is usually small.
+![Tokens sent with each request in the same 15-step Claude Code session. Without TokenDefrag the conversation grows to 149k tokens; with it, the size drops after breaks and ends at 40k. Across three runs, measured cost was 87% lower on Haiku 5.5, 48% lower at Sonnet 5.6 prices, and every code check passed.](docs/assets/long-session.png)
 
-| Setup | What it shortens | Cost saving to expect |
+| Real Claude Code sessions, with and without | Cost saving | Code checks passed |
+|---|---:|---:|
+| 15 steps, four breaks, three runs on Haiku 5.5 | **86.7%** | 100% with and without |
+| The same 15 steps at Sonnet 5.6 prices (calculated) | **48.2%** | – |
+| 7 steps, two breaks, one run on Opus 5.6 | **33.6%** | 100% with and without |
+| 7 steps, two breaks, three runs on Haiku 5.5 (earlier settings) | **24.6%** | 100% with and without |
+
+The longer session saved so much on Haiku because Haiku costs five times more per token above 100,000
+tokens, and only the run without TokenDefrag went past that. [Results and limits](#measured-with-real-claude-code)
+
+Coming back after a break is expensive: Claude has to write the whole conversation to its cache
+again. TokenDefrag summarizes older turns at that moment, so Claude rebuilds a shorter one.
+
+| Setup | What it shortens | When it saves |
 |---|---|---|
-| **[Claude Code CLI with the proxy](#cli-proxy)** | Tool output and older turns | The most, in long sessions. Little in short ones |
-| [OpenCode CLI or Desktop](#reduce-token-cost-in-opencode) | New tool output only | Small, unless tools produce large results |
+| **[Claude Code CLI with the proxy](#cli-proxy)** | Command output and older turns | Long sessions you return to after a break. Little or nothing without breaks |
+| [OpenCode CLI or Desktop](#reduce-token-cost-in-opencode) | New command output only | Small, unless tools produce large results |
 
 Check your own history before installing anything into your agent. It's offline and read-only:
 
@@ -37,8 +55,8 @@ tokendefrag estimate --since 30d
 ```
 
 If **Old-turn summary** makes up most of the estimate, only the Claude CLI proxy can deliver that part.
-In [one developer's history](#real-sessions-one-developer-30-days) the estimate was 9.9% overall
-and 0.2% for sessions under 50 calls.
+In [one developer's history](#real-sessions-one-developer-30-days) the estimate for
+Claude Code was 15.5%, and close to zero for short sessions.
 
 ## Quick start
 
@@ -56,9 +74,9 @@ For an existing Homebrew installation, run `brew upgrade --cask tokendefrag`.
 in your browser. It runs on your computer only while the command is open. It reports savings;
 it doesn't add any.
 
-[![TokenDefrag dashboard with synthetic example data](docs/assets/dashboard.png)](docs/dashboard.md)
+[![TokenDefrag dashboard with example data](docs/assets/dashboard.png)](docs/dashboard.md)
 
-[Dashboard guide](docs/dashboard.md) · Screenshot uses synthetic data.
+[Dashboard guide](docs/dashboard.md) · Screenshot uses example data.
 
 ### Save tokens in Claude Code
 
@@ -74,9 +92,9 @@ tokendefrag stats --since 1d     # see how many requests were sent condensed
 
 To resume a session through the proxy, run `tokendefrag claude --live --continue`.
 
-TokenDefrag summarizes older turns when the expected savings justify rebuilding the prompt
-cache. If the API rejects a rewrite with a validation error, the proxy retries with the
-original request. Short or recently compacted sessions may see little change.
+TokenDefrag summarizes older turns at your next prompt after the prompt cache has expired:
+about an hour on a Claude subscription, or five minutes by default with an API key. If the API rejects a rewrite with a validation error, the proxy retries with the
+original request. Short sessions and sessions without breaks see little change.
 
 In `stats`, **Live** counts requests sent condensed and distinguishes new summaries from
 requests that replay them. The prompt breakdown compares provider-reported uncached input,
@@ -90,12 +108,8 @@ through Bedrock or Vertex bypasses the proxy.
 `tokendefrag claude --native --live` applies the same rules to one CLI session without a proxy.
 It is experimental and needs v0.13.0 or later. [Setup and limitations](docs/commands.md#native-full-context-mode)
 
-#### Bash hook (deprecated)
-
-The `claude install-hooks` integration from v0.12.0 is deprecated, including its use in Claude
-Desktop. It only shortens Bash output, so it saves very little. Existing hooks keep working for
-now. To remove yours, run `tokendefrag claude uninstall-hooks` and start a new session.
-[Details for existing users](docs/commands.md#bash-hook-deprecated)
+If you installed the Bash hook from v0.12.0 or v0.13.0, it no longer does anything. Remove it with
+`tokendefrag claude uninstall-hooks`.
 
 ### Reduce token cost in OpenCode
 
@@ -149,7 +163,7 @@ for version requirements and what the estimates cover.
 
 ### Structured tool output (opt-in)
 
-![Three synthetic examples: 240 JSON records shrink from 5,014 to 1,698 estimated tokens, 120 grep matches from 1,803 to 846, and a second overlapping read from 1,113 to 606.](docs/assets/structured.gif)
+![Three examples: 240 JSON records shrink from 5,014 to 1,698 estimated tokens, 120 grep matches from 1,803 to 846, and a second overlapping read from 1,113 to 606.](docs/assets/structured.gif)
 
 Try the experimental rules separately or together:
 
@@ -184,30 +198,69 @@ support, see [Try shadow or live mode in Pi](#try-shadow-or-live-mode-in-pi).
 
 ## Results
 
-The numbers come from three different kinds of test. They answer different questions, so they are
-kept apart here.
+Measured runs come first, then estimates. They answer different questions, so they are kept apart.
+
+### Measured with real Claude Code
+
+Claude Code did the same coding session in this repository with and without TokenDefrag. Cost savings use the list-price totals Claude Code reported.
+
+**15 steps, four breaks, Haiku 5.5**
+
+| Run | Cost saving | Same tokens at Sonnet prices | Fewer cache writes | Code checks passed |
+|---|---:|---:|---:|---:|
+| 1 | **86.9%** | 49.9% | 59.2% | 100% with and without |
+| 2 | **85.5%** | 43.6% | 56.7% | 100% with and without |
+| 3 | **87.7%** | 50.7% | 59.7% | 100% with and without |
+| **All three** | **86.7%** | **48.2%** | **58.5%** | **100% with and without** |
+
+**7 steps, two breaks, Opus 5.6**
+
+| Run | Cost saving | Fewer cache writes | Fewer cache reads | Code checks passed |
+|---|---:|---:|---:|---:|
+| 1 | **33.6%** | 40.4% | 36.2% | 100% with and without |
+
+This is a single run. Both sides cost about the same until the first break.
+
+**7 steps, two breaks, Haiku 5.5.** These runs kept about twice as much recent work after a break as the current
+default does.
+
+| Run | Cost saving | Fewer cache writes | Fewer cache reads | Code checks passed |
+|---|---:|---:|---:|---:|
+| 1 | **27.5%** | 30.3% | 29.6% | 100% with and without |
+| 2 | **19.5%** | 27.4% | 8.9% | 100% with and without |
+| 3 | **26.5%** | 30.1% | 31.3% | 100% with and without |
+| **All three** | **24.6%** | **29.3%** | **23.8%** | **100% with and without** |
+
+- Both sessions use one repository and were built around breaks longer than the prompt cache, which was
+  set to five minutes for the test. That is where TokenDefrag helps.
+- Haiku costs five times more per token above 100,000 tokens. Only the long runs without TokenDefrag
+  went past that, which is why their saving is so high. The Sonnet column has no such jump.
+- TokenDefrag makes Claude forget some detail. In the long runs it made 21% more requests, partly to
+  reread files. The savings above include that.
+- Before this version, TokenDefrag also summarized while the cache was still warm. A real test of that
+  cost **18% more**, so it now waits for the cache to expire.
+
+[Method, token counts and the earlier losing run](docs/eval.md#claude-code-sessions-with-breaks)
 
 ### Real sessions: one developer, 30 days
 
-`tokendefrag estimate` on the author's own history: **1,212 sessions, 18,746 API calls, $1,134 at
-list prices**, mostly OpenCode with some Claude Code. One developer's mix of work, not a sample of
-users. Dollar figures are API-equivalent estimates, not invoices.
+`tokendefrag estimate` on one developer's own history, mostly OpenCode with some Claude Code. It's one
+mix of work, not a sample of users. The estimate charges for rereading content that a summary removed.
 
 | Session length | Share of spend | Estimated saving |
 |---|---:|---:|
-| 1-49 calls | 43.8% | 0.2% |
-| 50-199 calls | 26.0% | 7.3% |
-| 200+ calls | 30.2% | **26.3%** |
-| **All sessions** | 100% | **9.9%** ($112.69) |
+| 1-49 calls | 64.7% | 0.2% |
+| 50-199 calls | 18.5% | 7.1% |
+| 200+ calls | 16.8% | **41.1%** |
 
-- Short sessions are left alone; the saving is in the 15 sessions of 200+ calls, which were 30% of spend.
-- Claude Code: **14.3%** estimated overall. OpenCode: **9.4%** estimated, but about a third of that comes
-  from trimming tool output, which live mode does today. The rest is old-turn summaries, which OpenCode live mode does not do yet.
-- Summary recall in this history was 84.8% of 7,037 later references still in context.
-- For live Claude Code, `stats` prices provider-reported usage at list rates and compares it with an
-  estimated original request. The comparison does not report a bill or subscription allowance.
+- **Claude Code: 15.5%** estimated overall.
+- **OpenCode: 7.8%** estimated, but almost all of it would come from older-turn summaries, which the
+  OpenCode plugin doesn't do yet. Most of it also came from one very long session.
+- After a summary, 53.1% of later mentions of older names and files were still in context.
+- `stats` compares provider-reported usage with an estimated original request. It doesn't report a bill
+  or subscription allowance.
 
-### Hosted tests: real models, small samples
+### Hosted OpenCode tests: small samples
 
 In one [hosted OpenCode noisy-build test](docs/eval.md#2026-11-29-native-opencode-noisy-build-on-opencode-go),
 TokenDefrag cut the failed log from **38.0 KB to 12.7 KB**, with **28.4% fewer prompt tokens**
@@ -217,17 +270,13 @@ A [repeat on the same kind of task](docs/eval.md#2026-12-04-repeated-native-open
 used **28.0% fewer prompt tokens** with no extra builds, but **16.0% more Go allowance**.
 Live mode sent more uncached input in the repeat. The shorter log is reproducible; allowance
 savings varied across the two pairs.
-A hosted Claude Code long-session pair has not yet sent a condensed request, so it shows no saving either way.
 
-### Synthetic benchmark and mock eval: controlled, reproducible
+### Benchmark and mock eval: controlled, reproducible
 
-On the [offline synthetic benchmark](docs/benchmarks.md), the estimate is **46.5% lower API-equivalent
-cost** overall with every rule enabled, including the old-turn summaries that only the Claude CLI proxy and
-`--native` mode apply. It ranges from 4.1% on quick fixes to 64.7% on API-heavy workloads. In the Claude Code
-[paired mock eval](docs/eval.md#offline-results), live mode rewrote 120 requests and sent
-**37.3% fewer prompt tokens** with every task still passing. These use generated workloads that are
-rich in long sessions and noisy output, plus simulated prices. They check the mechanism and compare
-designs; the real-session table above is the better guide to what you will see.
+On the [offline benchmark](docs/benchmarks.md) of generated sessions, the estimate is **46.9% lower
+API-equivalent cost** overall with every rule enabled, including the older-turn summaries that only the
+Claude CLI proxy and `--native` mode apply. It ranges from 4.1% on quick fixes to 64.7% on API-heavy
+workloads. These sessions are deliberately long and noisy, so expect less on your own work.
 
 ## The problem
 
@@ -237,7 +286,7 @@ re-read is cheaper per token, but it happens on every call, and the conversation
 ![The re-reading tax: each call re-sends the whole conversation; TokenDefrag condenses old turns once](docs/assets/concept-rereading.png)
 
 On the [reproducible benchmark corpus](docs/benchmarks.md), re-reading and rewriting the context
-cache accounted for **$108.73 of $118.57** in modeled cost across 20 synthetic Claude Code sessions.
+cache accounted for **91.7%** of modeled cost across 20 generated Claude Code sessions.
 Run `tokendefrag estimate` to see the breakdown for your own history. It reads the last 30 days of
 Claude Code transcripts and OpenCode's local database without modifying them. It also reads Codex CLI
 rollouts and Pi sessions, offline and read-only. Codex is estimate-only. Pi supports
@@ -247,21 +296,21 @@ rollouts and Pi sessions, offline and read-only. Codex is estimate-only. Pi supp
 
 ![Estimated saving by workload](docs/assets/benchmark.png)
 
-The benchmark is a **reproducible synthetic corpus**: 20 Claude Code-style sessions, 1,392 API
-calls, generated from a fixed seed with no real prompts or code. Anyone can regenerate it and get
+The benchmark is a **reproducible set of generated sessions**: 20 in Claude Code style, 1,392 API
+calls, built from a fixed seed with no real prompts or code. Anyone can regenerate it and get
 the same numbers with `task bench`.
 
 | Workload | What it simulates | Saving |
 |---|---|---:|
 | `quick-fix` | A few reads, one edit, one test run | 4.1% |
-| `feature` | Read, edit, re-read, test, repeat | 13.5% |
+| `feature` | Read, edit, re-read, test, repeat | 13.3% |
 | `debugging` | Long, noisy build and test logs | 31.5% |
 | `api-research` | MCP and API tools returning pretty-printed JSON | 64.7% |
-| `marathon` | An all-day refactor far past 200k tokens | 51.7% |
-| **All** | | **46.5%** |
+| `marathon` | An all-day refactor far past 200k tokens | 52.5% |
+| **All** | | **46.9%** |
 
-The synthetic corpus is deliberately rich in long sessions and noisy output, so it likely saves
-more than a typical month of real work; it exists to catch regressions and compare designs. Your own history is the test
+These generated sessions are deliberately rich in long sessions and noisy output, so they likely save
+more than a typical month of real work; they exist to catch regressions and compare designs. Your own history is the test
 that matters.
 
 Full tables, per-rule breakdowns, and reproduction steps: **[docs/benchmarks.md](docs/benchmarks.md)**.
@@ -323,8 +372,8 @@ The rules:
 
 | Rule | What it does | When |
 |---|---|---|
-| **Old-turn summary** | Replaces older turns with a bounded extractive summary. Your first request and your last 3 prompts with their work stay verbatim. | At your next prompt, past 200k tokens, only if it pays for its cache rebuild |
-| **Large-output trim** | Keeps the head, tail, detected diagnostics and outliers in repetitive progress logs over ~4k tokens. Useful lines can still be omitted. | Fresh output, before the model reads it |
+| **Old-turn summary** | Replaces older turns with a bounded extractive summary. Your first request and at least your last 2 prompts with their work stay verbatim. | At your next prompt after the prompt cache has expired, past 30k tokens |
+| **Large-output trim** | Keeps the head, tail, detected diagnostics and outliers in repetitive progress logs over ~4k tokens. Useful lines can still be omitted. File reads are never shortened. | Fresh output, before the model reads it |
 | **JSON minify** | Removes whitespace from pretty-printed JSON. Key order, escapes, and numbers stay byte for byte. | Fresh output |
 | **Terminal noise** | Strips ANSI codes, keeps the final frame of progress bars, collapses repeated lines with a count. | Fresh output |
 | **Exact duplicates** | A repeated Read, NotebookRead, Grep or Glob with identical arguments and text points to the earlier full result. | Fresh output, within ten assistant turns |
@@ -379,7 +428,7 @@ provider-reported usage for each run. The full method is in
 | Models cache-aware savings | Yes | No | No |
 | Measures live without changing requests | Yes, shadow mode | No | No |
 | Rewrites live requests to reduce tokens | Opt-in; support varies by harness | Shrinks shell output before it reaches the agent | No |
-| Reproducible, free benchmark | Synthetic corpus and mock eval | No | n/a |
+| Reproducible, free benchmark | Generated sessions and mock eval | No | n/a |
 
 ## Private by design
 
@@ -408,7 +457,7 @@ or `task build` from the checkout.
 | `tokendefrag estimate` | Replay past sessions offline and estimate the saving |
 | `tokendefrag claude [--live\|--shadow] [args...]` | Run Claude Code through the local proxy (shadow unless live is on); the exit code passes through |
 | `tokendefrag pi [--live\|--shadow] [args...]` | Run Pi with the bundled extension for this session; defaults to shadow |
-| `tokendefrag claude doctor` / `uninstall-hooks` | Inspect or remove the [deprecated Bash hook](docs/commands.md#bash-hook-deprecated) |
+| `tokendefrag claude doctor` / `uninstall-hooks` | Find or remove the old Bash hook, which no longer does anything |
 | `tokendefrag live on \| off` | Enable rewriting for the Claude Code proxy and the OpenCode plugin, or return to shadow |
 | `tokendefrag opencode install \| uninstall` | Add, update, or remove the OpenCode V2 plugin |
 | `tokendefrag opencode refresh` | Update the plugin only if it is installed; the Homebrew cask runs this on upgrade |
@@ -423,7 +472,7 @@ or `task build` from the checkout.
 | `--agent NAME` | `all` | `claude`, `opencode`, `codex`, `pi`, or `all` that exist |
 | `--since DATE` | `30d` | `YYYY-MM-DD`, `Nd`, or `Nh`; `0d` disables the filter |
 | `--project TEXT` | all | Project-directory substring; never printed |
-| `--threshold N` | `200000` | Context size that triggers the old-turn summary |
+| `--threshold N` | `0` | Also summarize while the cache is warm, past this many tokens. `0` waits until the cache expires |
 | `--top N` | `8` | Largest sessions to list; `0` hides them |
 | `--verbose` | off | Safety counters, inferred prices, cache-rebuild detail, assumptions |
 | `--json` | off | Full `tokendefrag.estimate.v1` report |
@@ -459,7 +508,7 @@ OpenCode.
 
 | Document | What it covers |
 |---|---|
-| [Benchmarks](docs/benchmarks.md) | Synthetic corpus results and performance |
+| [Benchmarks](docs/benchmarks.md) | Results on generated sessions, and performance |
 | [Dashboard](docs/dashboard.md) | Setup, views and settings |
 | [Command reference](docs/commands.md) | Commands, flags and advanced options |
 | [Paired eval](docs/eval.md) | With-and-without runs on real tasks: method, tasks, results |
@@ -481,7 +530,7 @@ task test-plugin  # OpenCode and Pi extension tests (needs bun)
 task bench        # regenerate docs/benchmarks.md
 ```
 
-Synthetic fixtures, honest measurements, and new benchmark workloads are especially welcome. Never
+Made-up test data, honest measurements, and new benchmark workloads are especially welcome. Never
 attach private transcripts to issues. See [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## License

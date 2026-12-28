@@ -79,8 +79,8 @@ modify Pi's transcript or make network calls. See the [Pi extension guide](../pl
 
 ## Native full-context mode
 
-The experimental Claude mod uses `http.fetch` and `turn.step`. Unlike the standalone
-Bash hook it can see the full Messages body, including system instructions, conversation
+The experimental Claude mod uses `http.fetch` and `turn.step`. It
+can see the full Messages body, including system instructions, conversation
 history, tool inputs and results. It sends the body, session identifier and numeric
 planning metadata to the local Go executable through stdin. The bridge does not forward
 request headers or open a listening port. Claude handles the network request and response.
@@ -106,11 +106,10 @@ serializes configuration changes; the file contains no user data.
 
 ## Claude user settings
 
-The [deprecated Bash hook](commands.md#bash-hook-deprecated) installer, `tokendefrag claude install-hooks`, adds a Bash `PostToolUse` command to the user-level
-`~/.claude/settings.json` (or `$CLAUDE_CONFIG_DIR/settings.json`). It writes an absolute
-executable path, reformats the JSON and replaces the file with owner-only permissions.
-This affects projects using those settings. `tokendefrag claude uninstall-hooks` removes
-the managed entry. Purging data leaves the hook installed; uninstall it separately.
+TokenDefrag no longer adds anything to Claude's user settings. v0.12.0 and v0.13.0 could add a Bash
+hook to `~/.claude/settings.json` (or `$CLAUDE_CONFIG_DIR/settings.json`). It now reads its input,
+discards it and writes nothing. `tokendefrag claude uninstall-hooks` removes the entry. Do this
+before uninstalling TokenDefrag, or Claude Code keeps calling a missing program.
 
 ## What TokenDefrag writes
 
@@ -121,8 +120,7 @@ owner-only permissions:
 |---|---|
 | `mode` | `shadow`, `live`, or `off` |
 | `opencode-mode` | Optional OpenCode-only preference set by the dashboard. Global pause takes precedence. |
-| `hook-trim` | Native hook middle-line trimming preference (`enabled` by default, or `disabled`) |
-| `stats/claude-hook.jsonl` | One line per supported Bash output: schema version, timestamp, live flag, estimated before/after tokens, processing duration and failure flag. No commands, paths, tool IDs, session IDs or output text. |
+| `hook-trim`, `stats/claude-hook.jsonl` | Left by the removed Bash hook: a preference and past numeric counts, which `stats` and the dashboard still show. Nothing new is written |
 | `stats/ledger.jsonl` | One line per measured request: time, agent, pseudonymous session, model ID, message count, token usage when visible, would-be usage and cost, approximate tokens per rule, summary-recall counts, planning time, and error codes. When local validation rejects a rewrite, the `validation` field records structural reason codes for the original and proposed requests (`ok` means the original passed). Never content, paths, or credentials. |
 | `condensed/`, `history/` | Live mode only: original text for recovery pointers, including opt-in JSON tables, grouped grep results, overlapping reads and summarized turns. Exact duplicate references reuse a complete result in context without saving another copy. This is **content**. |
 | `state/` | Live mode only: one file per conversation with the rewritten text and summaries, so a restart sends the same bytes and the provider's prompt cache stays valid. This is **content**. |
@@ -134,14 +132,6 @@ Shadow mode changes nothing, so it writes neither directory. Live mode
 (`tokendefrag live on`) writes both, owner-only, and deletes files not touched
 for 30 days when the Claude Code proxy or a plugin engine starts. `tokendefrag purge --yes`
 removes them at once.
-
-The experimental `claude-hook` reads a Bash event locally and makes no network calls.
-Shadow records numeric observations only. Live reductions count replacements returned by
-the hook, not provider-confirmed usage. With `claude-hook --live`, it saves the full original stdout
-of each trimmed result under `condensed/`. This can include secrets. The replacement
-includes the absolute recovery path, which Claude can send to the provider. The hook
-doesn't run the 30-day cleanup itself. Hook-only users should remove unneeded originals
-manually, especially when using a custom `$TOKENDEFRAG_HOME`.
 
 `tokendefrag purge --yes` deletes `~/.tokendefrag`. It never removes an agent
 transcript, and an environment variable never decides what it deletes.

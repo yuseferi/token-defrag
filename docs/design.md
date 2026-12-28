@@ -39,18 +39,9 @@ flowchart LR
 the V2 plugin. We [verified local sessions on macOS](eval.md#desktop-smoke-tests). See the [local and remote
 setup guide](../plugins/opencode/README.md#opencode-desktop).
 
-**Claude Code Bash hook ([deprecated](commands.md#bash-hook-deprecated)).** `claude-hook` reads one `PostToolUse` JSON event from stdin.
-It accepts successful foreground Bash text responses with known metadata. Events over
-2 MiB, stdout with more than 50,000 newlines, detected instruction and recovery reads,
-and unknown result shapes pass through. Shadow reports estimates on stderr only.
-Live mode uses `internal/rules.TrimStandalone` and saves the original stdout before
-returning `updatedToolOutput`. It leaves stderr and metadata intact. It never sees the
-full prompt, earlier messages, cache usage or the provider response. See the
-[runtime comparison](eval.md#native-bash-hook) and [storage policy](privacy.md#what-tokendefrag-writes).
-
 **Conversation adapters.** The proxy and OpenCode plugin use the request planner.
-The proxy sets `TOKENDEFRAG_CLAUDE_PROXY=1` in its child environment to suppress the
-native hook, even when the proxy runs in shadow mode.
+The proxy sets `TOKENDEFRAG_CLAUDE_PROXY=1` in its child environment so the
+native full-context mode stays off in the same session.
 
 | | Claude Code proxy | OpenCode |
 |---|---|---|
@@ -86,7 +77,7 @@ usage without persisting hypothetical edits. Live mode restores accepted edits a
 steps. See [validation and limitations](eval.md#native-full-context-comparison).
 
 **Why keep the proxy.** Some Claude builds, gateways and organization policies don't
-expose engine requests to a mod. The standalone `PostToolUse` hook is limited to Bash.
+expose engine requests to a mod.
 
 ## Language choice
 
@@ -210,8 +201,7 @@ model call is measured rather than double-counted.
 
 ## Desktop support
 
-**Claude Desktop is not supported.** The Bash hook runs there but can't see older turns, where
-most of the estimated saving is. An installed mod [received no requests](eval.md#desktop-full-context-result)
+**Claude Desktop is not supported.** An installed mod [received no requests](eval.md#desktop-full-context-result)
 in signed-in tests, and a proxy for Desktop is unverified. OpenCode Desktop uses the same server
 plugin as the CLI.
 

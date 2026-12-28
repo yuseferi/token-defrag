@@ -20,6 +20,20 @@ type recall struct {
 	lost, covered map[string]bool
 	watermark     int
 	hits, misses  int
+	// source maps a lost reference to the last dropped tool result that held
+	// it, and sizes to that result's tokens, to price reading it again.
+	source  map[string]string
+	sizes   map[string]int64
+	rereads int64
+}
+
+// Rereads returns the tokens of dropped tool results that later turns still
+// referred to, each counted once: the cost if the agent fetched them again.
+func (s *Session) Rereads() int64 {
+	if s.recall == nil {
+		return 0
+	}
+	return s.recall.rereads
 }
 
 // Recall reports later references to condensed content that are still in
@@ -104,15 +118,36 @@ func (s *Session) startRecall(messages []transcript.Message, boundary int, summa
 	references(summary, kept)
 	messageReferences(messages[:1], true, kept)
 	messageReferences(messages[boundary:], true, kept)
-	r := &recall{lost: map[string]bool{}, covered: map[string]bool{}, watermark: len(messages)}
+	r := &recall{lost: map[string]bool{}, covered: map[string]bool{}, watermark: len(messages),
+		source: map[string]string{}, sizes: map[string]int64{}}
 	if s.recall != nil {
-		r.hits, r.misses = s.recall.hits, s.recall.misses
+		r.hits, r.misses, r.rereads = s.recall.hits, s.recall.misses, s.recall.rereads
 	}
 	for ref := range dropped {
 		if kept[ref] {
 			r.covered[ref] = true
 		} else {
 			r.lost[ref] = true
+		}
+	}
+	for _, message := range messages[1:boundary] {
+		for _, block := range message.Content {
+			if kind(block) != "tool_result" {
+				continue
+			}
+			text, ok := resultText(block)
+			if !ok {
+				continue
+			}
+			id := stringField(block, "tool_use_id")
+			r.sizes[id] = tokens(text)
+			found := map[string]bool{}
+			references(text, found)
+			for ref := range found {
+				if r.lost[ref] {
+					r.source[ref] = id
+				}
+			}
 		}
 	}
 	s.recall = r
@@ -130,6 +165,10 @@ func (s *Session) observeRecall(messages []transcript.Message) {
 	for ref := range later {
 		if r.lost[ref] {
 			r.misses++
+			if id, ok := r.source[ref]; ok {
+				r.rereads += r.sizes[id]
+				delete(r.sizes, id)
+			}
 		} else if r.covered[ref] {
 			r.hits++
 		}
