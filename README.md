@@ -17,6 +17,8 @@ tokendefrag claude --live   # use Claude Code as usual
 
 [![CI](https://github.com/yuseferi/token-defrag/actions/workflows/ci.yml/badge.svg)](https://github.com/yuseferi/token-defrag/actions/workflows/ci.yml)
 [![Release](https://img.shields.io/github/v/release/yuseferi/token-defrag?color=69e5bd)](https://github.com/yuseferi/token-defrag/releases)
+[![Coverage](https://codecov.io/gh/yuseferi/token-defrag/graph/badge.svg)](https://app.codecov.io/gh/yuseferi/token-defrag)
+[![Go Reference](https://pkg.go.dev/badge/github.com/yuseferi/token-defrag.svg)](https://pkg.go.dev/github.com/yuseferi/token-defrag)
 [![License: MIT](https://img.shields.io/badge/license-MIT-69e5bd)](LICENSE)
 [![Claude Code live mode](https://img.shields.io/badge/Claude_Code-live_mode-6bb5ff)](#save-tokens-in-claude-code)
 

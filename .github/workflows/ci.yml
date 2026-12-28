@@ -26,6 +26,24 @@ jobs:
       - name: Benchmark corpus smoke run
         run: go run ./bench -runs 1 -out /dev/null
 
+  coverage:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write # proves this workflow's identity to Codecov, so no token is stored
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
+        with:
+          go-version-file: go.mod
+      - run: go test -coverpkg=./... -coverprofile=coverage.out ./...
+      - uses: codecov/codecov-action@84b928902c8a96b3233d9019a0c1384c2a593d32 # v7.2.0
+        with:
+          files: coverage.out
+          disable_search: true
+          # Pull requests from forks can't request an identity token.
+          use_oidc: ${{ !github.event.pull_request.head.repo.fork }}
+
   opencode-plugin:
     runs-on: ubuntu-latest
     steps:
