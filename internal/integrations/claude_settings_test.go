@@ -69,6 +69,30 @@ func TestClaudeSettingsFailClosed(t *testing.T) {
 	}
 }
 
+func TestManualHookDetectionIgnoresOtherTools(t *testing.T) {
+	for command, want := range map[string]bool{
+		"tokendefrag claude-hook --live":                     true,
+		"/opt/bin/tokendefrag claude-hook":                   true,
+		"sh -c 'tokendefrag claude-hook'":                    true,
+		`if [ -x "$HOME/.orca/agent-hooks/claude-hook.sh" ]`: false,
+		"/other/claude-hook --live":                          false,
+	} {
+		if manualCommand.MatchString(command) != want {
+			t.Errorf("%q: want %v", command, want)
+		}
+	}
+	dir := t.TempDir()
+	t.Setenv("TOKENDEFRAG_HOME", t.TempDir())
+	t.Setenv("CLAUDE_CONFIG_DIR", dir)
+	other := `{"hooks":{"PostToolUse":[{"matcher":"*","hooks":[{"type":"command","command":"/x/agent-hooks/claude-hook.sh"}]}]}}`
+	if err := os.WriteFile(filepath.Join(dir, "settings.json"), []byte(other), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if hook := Inspect().Claude; hook.Manual || hook.Mode != "absent" {
+		t.Fatalf("another tool's hook was treated as ours: %+v", hook)
+	}
+}
+
 func TestClaudeSettingsProtectChanges(t *testing.T) {
 	dir := t.TempDir()
 	t.Setenv("TOKENDEFRAG_HOME", t.TempDir())

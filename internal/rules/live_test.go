@@ -27,10 +27,32 @@ func pruneRequest(messages []transcript.Message, context int64, extra func(*Requ
 	return request
 }
 
+// warmConfig allows summaries while the cache is warm, as --threshold does.
+func warmConfig() Config {
+	cfg := DefaultConfig()
+	cfg.ThresholdTokens, cfg.ColdTriggerTokens, cfg.ColdKeepTokens, cfg.ColdKeptPrompts = 200000, 150000, 0, 0
+	return cfg
+}
+
+func TestSummaryWaitsForTheCacheToExpire(t *testing.T) {
+	messages := longSyntheticConversation(false)
+	now := time.Now()
+	for _, c := range []struct {
+		idle, ttl time.Duration
+		want      bool
+	}{{time.Minute, time.Hour, false}, {59 * time.Minute, time.Hour, false}, {61 * time.Minute, time.Hour, true}, {6 * time.Minute, 5 * time.Minute, true}} {
+		session := &Session{FloorTokens: 10000, LastRequest: now.Add(-c.idle)}
+		plan := ApplyRequest(session, pruneRequest(messages, 260000, func(r *Request) { r.At, r.CacheTTL = now, c.ttl }), DefaultConfig())
+		if plan.NewPrune != c.want {
+			t.Errorf("idle %v with a %v cache: summarized=%v", c.idle, c.ttl, plan.NewPrune)
+		}
+	}
+}
+
 func TestSnapshotRestoreReplaysIdenticalBytes(t *testing.T) {
 	messages := longSyntheticConversation(false)
 	original := &Session{FloorTokens: 10000}
-	first := ApplyRequest(original, pruneRequest(messages, 260000, nil), DefaultConfig())
+	first := ApplyRequest(original, pruneRequest(messages, 260000, nil), warmConfig())
 	if !first.NewPrune {
 		t.Fatal("expected a prune")
 	}
@@ -43,8 +65,8 @@ func TestSnapshotRestoreReplaysIdenticalBytes(t *testing.T) {
 		t.Fatal(err)
 	}
 	later := append(cloneMessages(messages), textMessage("assistant", "more work"), resultMessage("new-tool", "new result"), textMessage("user", "next"))
-	want := ApplyRequest(original, pruneRequest(later, 130000, nil), DefaultConfig())
-	got := ApplyRequest(restored, pruneRequest(later, 130000, nil), DefaultConfig())
+	want := ApplyRequest(original, pruneRequest(later, 130000, nil), warmConfig())
+	got := ApplyRequest(restored, pruneRequest(later, 130000, nil), warmConfig())
 	if want.NewPrune || got.NewPrune {
 		t.Fatal("a stored prune must replay, not repeat")
 	}
@@ -61,14 +83,14 @@ func TestSnapshotRestoreReplaysIdenticalBytes(t *testing.T) {
 
 func TestRollbackForgetsOnlyWhatThePlanCreated(t *testing.T) {
 	session := &Session{FloorTokens: 10000}
-	messages := []transcript.Message{textMessage("user", "request"), callMessage("call1", "Read", "a.txt"),
+	messages := []transcript.Message{textMessage("user", "request"), callMessage("call1", "Bash", "a.txt"),
 		resultMessage("call1", strings.Repeat("kept line of output\n", 1000))}
 	first := Apply(session, messages, 10000, DefaultConfig())
 	if len(first.Changes) == 0 || len(session.Rewrites) != 1 {
 		t.Fatalf("expected one accepted rewrite: %#v", first.Changes)
 	}
 	mark := session.Mark()
-	more := append(cloneMessages(messages), callMessage("call2", "Read", "b.txt"), resultMessage("call2", strings.Repeat("second output line\n", 1000)))
+	more := append(cloneMessages(messages), callMessage("call2", "Bash", "b.txt"), resultMessage("call2", strings.Repeat("second output line\n", 1000)))
 	Apply(session, more, 10000, DefaultConfig())
 	if len(session.Rewrites) != 2 {
 		t.Fatalf("expected a second rewrite, have %d", len(session.Rewrites))

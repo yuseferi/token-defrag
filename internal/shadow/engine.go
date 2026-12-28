@@ -495,7 +495,7 @@ func (e *Engine) PlanRequest(r PlanRequest) (pending *Pending) {
 	if conv.state == nil || conv.live != pending.live {
 		fresh := &rules.Session{}
 		if conv.state != nil {
-			fresh.FloorTokens, fresh.PreviousPrompt, fresh.LastRequest = conv.state.FloorTokens, conv.state.PreviousPrompt, conv.state.LastRequest
+			fresh.FloorTokens, fresh.PreviousPrompt, fresh.LastRequest, fresh.CacheTTL = conv.state.FloorTokens, conv.state.PreviousPrompt, conv.state.LastRequest, conv.state.CacheTTL
 		}
 		conv.state, conv.live, conv.level = fresh, pending.live, 0
 		if conv.live {
@@ -511,6 +511,8 @@ func (e *Engine) PlanRequest(r PlanRequest) (pending *Pending) {
 		writeMultiplier = extended
 		if pricing.IsAstra63(id) {
 			ttl, writeMultiplier = 30*time.Minute, short
+		} else if state.CacheTTL > 0 && state.CacheTTL < time.Hour {
+			ttl, writeMultiplier = state.CacheTTL, short
 		}
 	}
 	context := state.PreviousPrompt
@@ -519,8 +521,10 @@ func (e *Engine) PlanRequest(r PlanRequest) (pending *Pending) {
 		// A fixed 200k trigger cannot fire before a 200k model compacts.
 		// Leave room for the next reply, without reducing the minimum gain
 		// or the number of recent prompts that must be retained.
-		cfg.ThresholdTokens = min(cfg.ThresholdTokens, r.NativeWindow*3/5)
-		cfg.ColdTriggerTokens = min(cfg.ColdTriggerTokens, cfg.ThresholdTokens)
+		if cfg.ThresholdTokens > 0 {
+			cfg.ThresholdTokens = min(cfg.ThresholdTokens, r.NativeWindow*3/5)
+			cfg.ColdTriggerTokens = min(cfg.ColdTriggerTokens, cfg.ThresholdTokens)
+		}
 		cfg.KeepRecentTokens = min(cfg.KeepRecentTokens, r.NativeWindow*3/10)
 		if !pending.live && r.NativePrevious > 0 && r.NativePrevious <= r.NativeWindow {
 			context = r.NativePrevious
@@ -636,6 +640,9 @@ func (p *Pending) Complete(usage *pricing.Usage, at time.Time) {
 		// an estimate of the original one.
 		after = *usage
 		anchor, cold := baselineAnchor(*usage, state.LastRequest, at, p.conv.lastModel, p.model, p.conv.lastOriginal, p.plan.NewPrune || p.plan.HistoryEdit)
+		if state.CacheTTL > 0 && at.Sub(state.LastRequest) > state.CacheTTL {
+			anchor, cold = 0, true
+		}
 		estimated := estimateBaseline(*usage, original, anchor, cold)
 		baseline = &estimated
 	} else {
@@ -644,6 +651,11 @@ func (p *Pending) Complete(usage *pricing.Usage, at time.Time) {
 	if state == p.conv.state && p.seq >= p.conv.applied {
 		state.PreviousPrompt = after.PromptTokens()
 		state.LastRequest = at
+		if usage.Cache1h > 0 {
+			state.CacheTTL = time.Hour
+		} else if usage.Cache5m > 0 {
+			state.CacheTTL = 5 * time.Minute
+		}
 		p.conv.applied = p.seq
 		p.conv.lastOriginal = original
 		p.conv.lastModel = p.model

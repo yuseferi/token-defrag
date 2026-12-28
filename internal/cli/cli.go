@@ -88,7 +88,7 @@ Estimate flags:
   --pi-dir PATH      Pi agent directory (default ~/.pi/agent)
   --since DATE       YYYY-MM-DD, 7d, 30d, or 24h (default 30d)
   --project TEXT     Filter by project directory substring (never printed)
-  --threshold N      Context trigger in tokens (default 200000)
+  --threshold N      Also summarize a warm cache past N tokens (default 0: only after it expires)
   --provider NAME    anthropic (the only Phase 0 provider)
   --prices PATH      Use a local price table (default embedded prices.yaml)
   --no-infer-prices  Do not price unknown models from recorded costs
@@ -264,7 +264,7 @@ func runEstimate(args []string, stdout, stderr io.Writer) error {
 	noInfer := flags.Bool("no-infer-prices", false, "leave models outside the price table unpriced")
 	sinceText := flags.String("since", "30d", "date or duration")
 	project := flags.String("project", "", "project filter")
-	threshold := flags.Int64("threshold", 200000, "context threshold")
+	threshold := flags.Int64("threshold", 0, "also summarize a warm cache past this many tokens (0: only after the cache expires)")
 	provider := flags.String("provider", "anthropic", "transcript provider")
 	pricePath := flags.String("prices", "", "local YAML table")
 	machine := flags.Bool("json", false, "JSON report")

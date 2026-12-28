@@ -22,6 +22,9 @@ const hookMarker = " # tokendefrag:managed-bash-v1"
 // even when they still carry our marker.
 var managedCommand = regexp.MustCompile(`^'/(?:[^'\r\n]|'\\'')*' claude-hook(?: --live)?$`)
 
+// Match our subcommand, not other tools' scripts such as claude-hook.sh.
+var manualCommand = regexp.MustCompile(`\sclaude-hook(?:[\s;&|)'"]|$)`)
+
 func hookCommand(binary string, live bool) string {
 	command := "'" + strings.ReplaceAll(binary, "'", "'\\''") + "' claude-hook"
 	if live {
@@ -115,7 +118,7 @@ func claudeSettings(args []string, out io.Writer, status *Hook) error {
 			hook, _ := entry.(map[string]any)
 			command, _ := hook["command"].(string)
 			if !strings.HasSuffix(command, hookMarker) {
-				if strings.Contains(command, "claude-hook") {
+				if manualCommand.MatchString(command) {
 					status.Manual = true
 				}
 				if action == "install-hooks" && status.Manual {

@@ -507,7 +507,8 @@ func (s *usageScanner) apply(u wireUsage) {
 	}
 	if u.Split != nil && u.Split.FiveMinute+u.Split.OneHour > 0 {
 		s.value.Cache5m, s.value.Cache1h = u.Split.FiveMinute, u.Split.OneHour
-	} else if u.CacheCreation != nil {
+	} else if u.CacheCreation != nil && *u.CacheCreation != s.value.Cache5m+s.value.Cache1h {
+		// message_delta repeats the total without its lifetime split.
 		s.value.Cache5m, s.value.Cache1h = *u.CacheCreation, 0
 	}
 }

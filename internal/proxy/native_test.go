@@ -26,7 +26,9 @@ func nativeFixture(t *testing.T) (string, func(nativeEvent, string) string) {
 			t.Fatal(err)
 		}
 		var out bytes.Buffer
-		Native(shadow.NewLive(prices, rules.DefaultConfig()), strings.NewReader(string(header)+"\n"+body), &out)
+		cfg := rules.DefaultConfig()
+		cfg.ThresholdTokens = 200000
+		Native(shadow.NewLive(prices, cfg), strings.NewReader(string(header)+"\n"+body), &out)
 		return out.String()
 	}
 }

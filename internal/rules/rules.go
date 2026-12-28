@@ -46,17 +46,24 @@ func Names() []string {
 // Config controls simulation. Token counts are approximations except the trigger,
 // which is checked against adjusted API-reported prompt usage.
 type Config struct {
-	ThresholdTokens   int64   `json:"threshold_tokens"`
-	KeepRecentTokens  int64   `json:"keep_recent_tokens"`
-	MinKeptPrompts    int     `json:"min_kept_prompts"`
-	MaxSummaryTokens  int     `json:"max_summary_tokens"`
-	LargeOutputTokens int     `json:"large_output_tokens"`
-	HeadLines         int     `json:"head_lines"`
-	TailLines         int     `json:"tail_lines"`
-	ErrorContext      int     `json:"error_context"`
-	ProtectedPrompts  int     `json:"protected_prompts"`
-	HistoryMinSaving  int64   `json:"history_min_saving_tokens"`
-	ColdTriggerTokens int64   `json:"cold_trigger_tokens"`
+	// ThresholdTokens allows a summary while the prompt cache is still warm.
+	// Zero, the default, waits until the cache has expired: a warm summary has
+	// to earn back the cache it rebuilds, and a real paired run lost money.
+	ThresholdTokens   int64 `json:"threshold_tokens"`
+	KeepRecentTokens  int64 `json:"keep_recent_tokens"`
+	MinKeptPrompts    int   `json:"min_kept_prompts"`
+	MaxSummaryTokens  int   `json:"max_summary_tokens"`
+	LargeOutputTokens int   `json:"large_output_tokens"`
+	HeadLines         int   `json:"head_lines"`
+	TailLines         int   `json:"tail_lines"`
+	ErrorContext      int   `json:"error_context"`
+	ProtectedPrompts  int   `json:"protected_prompts"`
+	HistoryMinSaving  int64 `json:"history_min_saving_tokens"`
+	ColdTriggerTokens int64 `json:"cold_trigger_tokens"`
+	// ColdKeepTokens and ColdKeptPrompts replace the recent-turn limits when
+	// the cache has expired and the whole prompt is rebuilt anyway.
+	ColdKeepTokens    int64   `json:"cold_keep_tokens,omitempty"`
+	ColdKeptPrompts   int     `json:"cold_kept_prompts,omitempty"`
 	MinDropTokens     int64   `json:"min_drop_tokens"`
 	PruneSafetyFactor float64 `json:"prune_safety_factor"`
 	LosslessMinTokens int64   `json:"lossless_min_tokens"`
@@ -87,10 +94,10 @@ type RecoveryFile struct {
 
 // DefaultConfig is deliberately conservative about history edits.
 func DefaultConfig() Config {
-	return Config{ThresholdTokens: 200000, KeepRecentTokens: 100000, MinKeptPrompts: 3,
-		MaxSummaryTokens: 8000, LargeOutputTokens: 4000, HeadLines: 60, TailLines: 80,
+	return Config{KeepRecentTokens: 100000, MinKeptPrompts: 3,
+		MaxSummaryTokens: 16000, LargeOutputTokens: 4000, HeadLines: 60, TailLines: 80,
 		ErrorContext: 2, ProtectedPrompts: 3, HistoryMinSaving: 10000,
-		ColdTriggerTokens: 150000, MinDropTokens: 20000, PruneSafetyFactor: 2, LosslessMinTokens: 50}
+		ColdTriggerTokens: 40000, ColdKeepTokens: 40000, ColdKeptPrompts: 2, MinDropTokens: 10000, PruneSafetyFactor: 2, LosslessMinTokens: 50}
 }
 
 type rewrite struct {
@@ -144,8 +151,10 @@ type Session struct {
 	FloorTokens    int64
 	PreviousPrompt int64
 	LastRequest    time.Time
-	recall         *recall
-	nextSeq        uint64
+	// CacheTTL is the cache lifetime the last response reported; zero is unknown.
+	CacheTTL time.Duration
+	recall   *recall
+	nextSeq  uint64
 }
 
 // Request supplies the live signals available to an offline replay.
@@ -292,7 +301,7 @@ func ApplyRequest(session *Session, request Request, cfg Config) Plan {
 	if isPrompt && request.ContextTokens > 0 && !request.FreshOnly {
 		cold := session.LastRequest.IsZero() || (!request.At.IsZero() && request.At.Sub(session.LastRequest) > request.CacheTTL)
 		trigger := cfg.ThresholdTokens
-		if cold && cfg.ColdTriggerTokens > 0 && cfg.ColdTriggerTokens < trigger {
+		if cold && cfg.ColdTriggerTokens > 0 && (trigger <= 0 || cfg.ColdTriggerTokens < trigger) {
 			trigger = cfg.ColdTriggerTokens
 		}
 		droppedBefore := int64(0)
@@ -300,7 +309,7 @@ func ApplyRequest(session *Session, request Request, cfg Config) Plan {
 			droppedBefore = session.Prunes[len(session.Prunes)-1].DroppedTokens
 		}
 		unpruned := max(request.ContextTokens-session.FloorTokens, 0) + droppedBefore
-		if unpruned-droppedBefore > trigger && !alreadyPruned && !request.ReplayOnly {
+		if trigger > 0 && unpruned-droppedBefore > trigger && !alreadyPruned && !request.ReplayOnly {
 			originalPlan := Plan{Messages: shareMessages(request.Messages), Skipped: plan.Skipped}
 			if originalPlan.newPrune(session, request, cfg, cold, unpruned, storedPruneMatches) {
 				latest := session.Prunes[len(session.Prunes)-1]
@@ -462,6 +471,12 @@ func (p *Plan) newPrune(session *Session, request Request, cfg Config, cold bool
 	if storedPruneMatches && len(session.Prunes) > 0 {
 		after = session.Prunes[len(session.Prunes)-1].Boundary
 	}
+	if cold && cfg.ColdKeepTokens > 0 {
+		cfg.KeepRecentTokens = min(cfg.KeepRecentTokens, cfg.ColdKeepTokens)
+	}
+	if cold && cfg.ColdKeptPrompts > 0 {
+		cfg.MinKeptPrompts = min(cfg.MinKeptPrompts, cfg.ColdKeptPrompts)
+	}
 	boundary := chooseBoundaryAfter(p.Messages, cfg, after, unpruned)
 	if boundary < 2 {
 		return false
@@ -568,6 +583,9 @@ func (p *Plan) addFreshTrims(session *Session, cfg Config) {
 		if cfg.Structured != "" && p.tryStructured(session, last, bi, calls[id], cfg) {
 			continue
 		}
+		if printsFile(calls[id]) {
+			continue
+		}
 		p.considerTrim(session, last, bi, true, cfg)
 	}
 }
@@ -639,7 +657,7 @@ func (p *Plan) addHistoryBatch(session *Session, cfg Config, request Request) {
 			}
 			id := stringField(block, "tool_use_id")
 			name := stringField(calls[id], "name")
-			if _, done := session.Rewrites[id]; done || selected[id] || pinned[id] || protectedTool(calls[id]) || isRead(name) || isSearch(name) {
+			if _, done := session.Rewrites[id]; done || selected[id] || pinned[id] || protectedTool(calls[id]) || printsFile(calls[id]) || isSearch(name) {
 				continue
 			}
 			original, ok := resultText(block)
@@ -1199,6 +1217,21 @@ func hasThinking(messages []transcript.Message) bool {
 func isRead(name string) bool {
 	return strings.EqualFold(name, "read") || strings.EqualFold(name, "notebookread")
 }
+
+var printCommand = regexp.MustCompile(`^\s*(?:cat|nl|head|tail|sed\s+-n)\s+[^|;&<>\n]+$`)
+
+// printsFile reports whether the agent asked for a file's own text. In a real
+// paired run it reopened every shortened file to get the rest, which cost more
+// than sending it once. Logs are still command output.
+func printsFile(call transcript.Block) bool {
+	if isRead(stringField(call, "name")) {
+		return true
+	}
+	input, _ := call["input"].(map[string]any)
+	command := stringField(input, "command")
+	return printCommand.MatchString(command) && !strings.Contains(command, ".log")
+}
+
 func isEdit(name string) bool {
 	return strings.EqualFold(name, "edit") || strings.EqualFold(name, "write") || strings.EqualFold(name, "multiedit")
 }

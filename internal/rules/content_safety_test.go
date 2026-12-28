@@ -186,7 +186,7 @@ func TestLegacyPruneSnapshotDoesNotReplay(t *testing.T) {
 
 func TestPruneResumeFingerprintsTransformedSuffix(t *testing.T) {
 	messages := longSyntheticConversation(true)
-	boundary := chooseBoundaryAfter(messages, DefaultConfig(), 1, 250000)
+	boundary := chooseBoundaryAfter(messages, warmConfig(), 1, 250000)
 	var id, original string
 	for _, message := range messages[boundary:] {
 		for _, block := range message.Content {
@@ -203,7 +203,7 @@ func TestPruneResumeFingerprintsTransformedSuffix(t *testing.T) {
 		t.Fatal("fixture needs a retained result")
 	}
 	session := &Session{FloorTokens: 10000, Rewrites: map[string]rewrite{id: {Hash: hashText(original), Text: "short", Rule: LargeOutputs, OriginalTokens: tokens(original)}}}
-	first := ApplyRequest(session, pruneRequest(messages, 260000, func(r *Request) { r.StripThinking = true }), DefaultConfig())
+	first := ApplyRequest(session, pruneRequest(messages, 260000, func(r *Request) { r.StripThinking = true }), warmConfig())
 	if !first.NewPrune {
 		t.Fatal("fixture must prune")
 	}
@@ -215,7 +215,7 @@ func TestPruneResumeFingerprintsTransformedSuffix(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	resumed := ApplyRequest(restored, Request{Messages: first.Messages, ReplayOnly: true}, DefaultConfig())
+	resumed := ApplyRequest(restored, Request{Messages: first.Messages, ReplayOnly: true}, warmConfig())
 	if resumed.Skipped["pruned_resume_suffix_mismatch"] != 0 {
 		t.Fatal("unchanged transformed suffix failed to resume")
 	}
@@ -227,7 +227,7 @@ func TestPruneResumeFingerprintsTransformedSuffix(t *testing.T) {
 			}
 		}
 	}
-	resumed = ApplyRequest(restored, Request{Messages: changed, ReplayOnly: true}, DefaultConfig())
+	resumed = ApplyRequest(restored, Request{Messages: changed, ReplayOnly: true}, warmConfig())
 	if resumed.Skipped["pruned_resume_suffix_mismatch"] != 1 {
 		t.Fatal("changed transformed suffix accepted")
 	}

@@ -133,7 +133,8 @@ func Assumptions() []string {
 	return []string{
 		"USD values are API-equivalent list-price estimates, not invoices or subscription bills.",
 		"Each baseline call uses its recorded input, output, cache-read, and 5m/1h cache-write usage; raw tool output is never used as the counterfactual.",
-		"Output tokens and subsequent agent behavior are held unchanged; quality and extra recovery reads require a paired live eval.",
+		"Output tokens and subsequent agent behavior are held unchanged; quality requires a paired live eval.",
+		"Every later mention of a name found only in a dropped tool result is charged as one extra request that reads that result again and keeps it in context.",
 		"Rewritten text is approximated at about four Unicode characters per token; the context trigger uses adjusted API-reported usage.",
 		"A new prune preserves the first prompt's stable floor and writes the shortened suffix once; other history edits charge the invalidated suffix, preserving the original 5m/1h write share.",
 		"The enforcing-account scenario skips smaller history edits before thinking; the enforcing-account scenario prunes with the documented drop_block behavior, trading retained reasoning for a smaller context.",
@@ -157,8 +158,8 @@ func Run(options Options) (Report, error) {
 	if strings.ToLower(options.Provider) != "anthropic" {
 		return Report{}, fmt.Errorf("only provider anthropic is supported in Phase 0")
 	}
-	if options.Rules.ThresholdTokens <= 0 {
-		return Report{}, fmt.Errorf("threshold must be positive")
+	if options.Rules.ThresholdTokens < 0 {
+		return Report{}, fmt.Errorf("threshold must not be negative")
 	}
 	files, err := discover(options)
 	if err != nil {
@@ -366,6 +367,8 @@ type scenario struct {
 	recorded  map[string]float64
 	// recordedPriced is TokenDefrag's baseline for the calls in recorded.
 	recordedPriced map[string]float64
+	// reread holds dropped content assumed to be back in each conversation.
+	reread map[string]int64
 }
 
 func newScenario(options Options, files int) *scenario {
@@ -379,7 +382,7 @@ func newScenario(options Options, files int) *scenario {
 	for _, name := range rules.Names() {
 		report.Rules[name] = RuleReport{}
 	}
-	return &scenario{options: options, report: report, sessions: make(map[string]*SessionReport), recorded: map[string]float64{}, recordedPriced: map[string]float64{},
+	return &scenario{options: options, report: report, sessions: make(map[string]*SessionReport), recorded: map[string]float64{}, recordedPriced: map[string]float64{}, reread: map[string]int64{},
 		states: make(map[string]*rules.Session), seenCalls: make(map[string]bool)}
 }
 
@@ -439,6 +442,11 @@ func (s *scenario) visit(file transcript.File, call transcript.Call) {
 			At: call.At, CacheTTL: ttl, WriteMultiplier: writeMultiplier, ReadMultiplier: readMultiplier, Enforced: options.Enforced}, options.Rules)
 	}
 	afterUsage := counterfactualFor(call.Usage, plan, state.FloorTokens, automaticCache, premiumRebuild)
+	sentPrompt := afterUsage.PromptTokens()
+	if !call.Auxiliary {
+		afterUsage = withRereads(afterUsage, s.reread[stateKey], state.Rereads()-s.reread[stateKey])
+		s.reread[stateKey] = state.Rereads()
+	}
 	after, afterPriced := options.Prices.Price(model, afterUsage)
 	if !priced || !afterPriced {
 		session.UnpricedCalls++
@@ -451,7 +459,7 @@ func (s *scenario) visit(file transcript.File, call transcript.Call) {
 		s.recordedPriced[file.Agent] += before.Total()
 	}
 	if !call.Auxiliary {
-		state.PreviousPrompt = afterUsage.PromptTokens()
+		state.PreviousPrompt = sentPrompt
 		state.LastRequest = call.At
 		session.Calls++
 		report.Summary.Calls++
@@ -524,6 +532,36 @@ func (s *scenario) visit(file transcript.File, call transcript.Call) {
 	for note, count := range plan.Skipped {
 		report.Summary.Skipped[note] += count
 	}
+}
+
+// rereadOutput is the approximate output of a request that only reads files.
+const rereadOutput = 150
+
+// withRereads adds the cost of fetching dropped content again: one extra
+// request over the whole context, the content written to the cache, and its
+// place in every later prompt. Every later mention is assumed to need it.
+func withRereads(usage pricing.Usage, carried, fresh int64) pricing.Usage {
+	if carried+fresh <= 0 {
+		return usage
+	}
+	out := usage
+	writes := usage.Cache5m + usage.Cache1h
+	added := fresh
+	if writes > usage.CacheRead {
+		added += carried
+	} else {
+		out.CacheRead += carried
+	}
+	if fresh > 0 {
+		out.CacheRead += usage.PromptTokens() + carried
+		out.Output += rereadOutput
+	}
+	if writes == 0 && usage.CacheRead == 0 {
+		out.Input += added
+		return out
+	}
+	out.Cache5m, out.Cache1h = pricing.WriteSplits(usage, writes+added)
+	return out
 }
 
 // Automatic-cache input is eligible for trimming. Newly invalidated cached

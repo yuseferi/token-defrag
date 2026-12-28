@@ -28,7 +28,7 @@ or `task build` from the checkout.
 | `--agent NAME` | `all` | `claude`, `opencode`, `codex`, `pi`, or `all` that exist |
 | `--since DATE` | `30d` | `YYYY-MM-DD`, `Nd`, or `Nh`; `0d` disables the filter |
 | `--project TEXT` | all | Project-directory substring; never printed |
-| `--threshold N` | `200000` | Context size that triggers the old-turn summary |
+| `--threshold N` | `0` | Also summarize while the cache is warm, past this many tokens. `0` waits until the cache expires |
 | `--top N` | `8` | Largest sessions to list; `0` hides them |
 | `--verbose` | off | Safety counters, inferred prices, cache-rebuild detail, assumptions |
 | `--json` | off | Full `tokendefrag.estimate.v1` report |
@@ -103,8 +103,8 @@ Available rules depend on the [integration](design.md). The native Bash hook app
 
 | Rule | What it does | When |
 |---|---|---|
-| **Old-turn summary** | Replaces older turns with a bounded extractive summary. Your first request and your last 3 prompts with their work stay verbatim. | At your next prompt, past 200k tokens, only if it pays for its cache rebuild |
-| **Large-output trim** | Keeps the head, tail, detected diagnostics and outliers in repetitive progress logs over ~4k tokens. Useful lines can still be omitted. | Fresh output, before the model reads it |
+| **Old-turn summary** | Replaces older turns with a bounded extractive summary. Your first request and at least your last 2 prompts with their work stay verbatim. | At your next prompt after the prompt cache has expired, past 40k tokens |
+| **Large-output trim** | Keeps the head, tail, detected diagnostics and outliers in repetitive progress logs over ~4k tokens. Useful lines can still be omitted. File reads are never shortened. | Fresh output, before the model reads it |
 | **JSON minify** | Removes whitespace from pretty-printed JSON. Key order, escapes, and numbers stay byte for byte. | Fresh output |
 | **Terminal noise** | Strips ANSI codes, keeps the final frame of progress bars, collapses repeated lines with a count. | Fresh output |
 | **Exact duplicates** | A repeated Read, NotebookRead, Grep or Glob with identical arguments and text points to the earlier full result. | Fresh output, within ten assistant turns |

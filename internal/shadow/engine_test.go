@@ -197,7 +197,9 @@ func TestLiveHookExactDuplicate(t *testing.T) {
 func TestStdioPlansOpenCodeRequestsAndPrunesLongOnes(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("TOKENDEFRAG_HOME", home)
-	engine := New(testPrices(t), rules.DefaultConfig())
+	cfg := rules.DefaultConfig()
+	cfg.ThresholdTokens = 200000
+	engine := New(testPrices(t), cfg)
 	var input bytes.Buffer
 	encode := func(id int, messages []map[string]any) {
 		line, _ := json.Marshal(map[string]any{"id": id, "op": "context", "session": "ses_1",

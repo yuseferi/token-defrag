@@ -45,7 +45,7 @@ func TestFrozenReplayDeterministic(t *testing.T) {
 	for i := 0; i < 500; i++ {
 		fmt.Fprintf(&output, "ordinary output line %04d with enough fixture content\n", i)
 	}
-	messages := []transcript.Message{textMessage("user", "request"), callMessage("call1", "Read", "a.txt"), resultMessage("call1", output.String())}
+	messages := []transcript.Message{textMessage("user", "request"), callMessage("call1", "Bash", "a.txt"), resultMessage("call1", output.String())}
 	session := &Session{}
 	cfg := DefaultConfig()
 	first := Apply(session, messages, 10000, cfg)
@@ -95,7 +95,7 @@ func TestPruneFiresOnNextPromptAndReplaysWithThinkingDrop(t *testing.T) {
 
 func TestNewPruneUsesRawHistoryForBoundaryAndDroppedTokens(t *testing.T) {
 	messages := longSyntheticConversation(false)
-	originalBoundary := chooseBoundaryAfter(messages, DefaultConfig(), 1, 250000)
+	originalBoundary := chooseBoundaryAfter(messages, warmConfig(), 1, 250000)
 	insideID, outsideID := "tool-10", "tool-59"
 	for i, block := range messages {
 		if len(block.Content) == 0 {
@@ -110,7 +110,7 @@ func TestNewPruneUsesRawHistoryForBoundaryAndDroppedTokens(t *testing.T) {
 	// Replay a larger context with frozen rewrites inside and outside the span.
 	state.Rewrites[insideID] = rewrite{Hash: hashText(strings.Repeat("large synthetic output\n", 1000)), Text: "short", Rule: LargeOutputs, OriginalTokens: 5500}
 	state.Rewrites[outsideID] = rewrite{Hash: hashText(strings.Repeat("large synthetic output\n", 1000)), Text: "retained", Rule: LargeOutputs, OriginalTokens: 5500}
-	plan := ApplyRequest(state, Request{Messages: messages, ContextTokens: 260000, CacheTTL: time.Hour, ReadMultiplier: .05, WriteMultiplier: 2}, DefaultConfig())
+	plan := ApplyRequest(state, Request{Messages: messages, ContextTokens: 260000, CacheTTL: time.Hour, ReadMultiplier: .05, WriteMultiplier: 2}, warmConfig())
 	if !plan.NewPrune {
 		t.Fatal("expected prune")
 	}
@@ -139,7 +139,7 @@ func TestHistoryBatchChoosesOneCandidatePerResult(t *testing.T) {
 		callMessage("new", "Read", "fixture.txt"), resultMessage("new", original),
 		textMessage("user", "oldest protected"), textMessage("user", "middle protected"), textMessage("user", "latest protected"),
 	}
-	cfg := DefaultConfig()
+	cfg := warmConfig()
 	cfg.HistoryMinSaving = 1
 	plan := Apply(&Session{}, messages, 100000, cfg)
 	if len(plan.Changes) != 1 || plan.Changes[0].Rule != StaleReads {
@@ -511,5 +511,27 @@ func TestNoMidTaskPrune(t *testing.T) {
 	cfg.ThresholdTokens = 1
 	if Apply(&Session{}, messages, 300000, cfg).NewPrune {
 		t.Fatal("must not prune during an open tool loop")
+	}
+}
+
+func TestFileTextIsNeverShortened(t *testing.T) {
+	text := strings.Repeat("a distinct line of source text\n", 3000)
+	run := func(name string, input map[string]any) int {
+		call := transcript.Message{Role: "assistant", Content: []transcript.Block{{"type": "tool_use", "id": "c", "name": name, "input": input}}}
+		plan := Apply(&Session{}, []transcript.Message{textMessage("user", "look"), call, resultMessage("c", text)}, 0, DefaultConfig())
+		return len(plan.Changes)
+	}
+	for _, command := range []string{"cat main.go", "sed -n 1,900p internal/a.go", "head -n 4000 a.go"} {
+		if run("Bash", map[string]any{"command": command}) != 0 {
+			t.Errorf("%q was shortened", command)
+		}
+	}
+	if run("Read", map[string]any{"file_path": "main.go"}) != 0 {
+		t.Error("a file read was shortened")
+	}
+	for _, command := range []string{"go test ./...", "cat build.log", "cat a.txt | sort"} {
+		if run("Bash", map[string]any{"command": command}) == 0 {
+			t.Errorf("%q was not shortened", command)
+		}
 	}
 }
