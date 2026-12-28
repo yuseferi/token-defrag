@@ -2,19 +2,25 @@
 
 ![TokenDefrag: less re-reading, more building. For long Claude Code CLI sessions, OpenCode and Pi.](docs/assets/hero.png)
 
-**Send less repeated context from Claude Code and OpenCode.**<br>
-TokenDefrag shortens noisy tool output, keeps diagnostics, and can summarize older turns in Claude Code.
+**Take a break from Claude Code. Don't pay for the whole chat again.**
 
-**Runs locally.** Claude Code keeps its own sign-in. The local proxy forwards requests to your configured provider or gateway. [What stays local](docs/privacy.md)
+When you come back, Claude Code has to cache your entire conversation again. TokenDefrag shortens the
+old part first, so you pay for less. Your recent work stays word for word.
+
+```sh
+brew install --cask yuseferi/tap/tokendefrag
+tokendefrag estimate        # what you could save, from your own history: offline and read-only
+tokendefrag claude --live   # use Claude Code as usual
+```
+
+**Runs on your computer** · **No telemetry** · **Keeps your Claude sign-in** · **Free and open source**
 
 [![CI](https://github.com/yuseferi/token-defrag/actions/workflows/ci.yml/badge.svg)](https://github.com/yuseferi/token-defrag/actions/workflows/ci.yml)
 [![Release](https://img.shields.io/github/v/release/yuseferi/token-defrag?color=69e5bd)](https://github.com/yuseferi/token-defrag/releases)
 [![License: MIT](https://img.shields.io/badge/license-MIT-69e5bd)](LICENSE)
 [![Claude Code live mode](https://img.shields.io/badge/Claude_Code-live_mode-6bb5ff)](#save-tokens-in-claude-code)
 
-**Claude Code CLI:** tool output and older turns · **OpenCode and Pi:** tool-output rewrites · opt-in live mode · no telemetry
-
-[What it saves](#what-can-it-save) · [Install](#quick-start) · [Dashboard](#local-dashboard) · [Claude Code](#save-tokens-in-claude-code) · [OpenCode](#reduce-token-cost-in-opencode) · [Results](#results)
+[What it saves](#what-can-it-save) · [Privacy](docs/privacy.md) · [Install](#quick-start) · [Dashboard](#local-dashboard) · [Claude Code](#save-tokens-in-claude-code) · [OpenCode](#reduce-token-cost-in-opencode) · [Results](#results)
 
 </div>
 
@@ -22,9 +28,16 @@ TokenDefrag shortens noisy tool output, keeps diagnostics, and can summarize old
 
 ## What can it save?
 
-**24.6% lower cost in three paired Claude Code runs, with every code check passing.** The
-seven-step coding session had two breaks long enough for Claude's prompt cache to expire.
-[See the results and limits](#measured-with-real-claude-code).
+![Tokens sent with each request in the same 15-step Claude Code session. Without TokenDefrag the conversation grows to 149k tokens; with it, each break brings the size down and it ends at 65k. Measured cost was 82% lower on Haiku 5.5, 34% lower at Sonnet 5.6 prices, and all 30 code checks passed.](docs/assets/long-session.png)
+
+| Real Claude Code sessions, with and without | Cost saving | Code checks passed |
+|---|---:|---:|
+| 7 steps, two breaks, three runs on Haiku 5.5 | **24.6%** | 100% with and without |
+| 15 steps, four breaks, one run on Haiku 5.5 | **82.3%** | 100% with and without |
+| The same 15 steps at Sonnet 5.6 prices (calculated) | **34.2%** | – |
+
+The longer session saved so much on Haiku because Haiku costs five times more per token above 100,000
+tokens, and only the run without TokenDefrag went past that. [Results and limits](#measured-with-real-claude-code)
 
 Coming back after a break is expensive: Claude has to write the whole conversation to its cache
 again. TokenDefrag summarizes older turns at that moment, so Claude rebuilds a shorter one.
