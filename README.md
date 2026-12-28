@@ -28,7 +28,7 @@ tokendefrag claude --live   # use Claude Code as usual
 
 ## What can it save?
 
-![Tokens sent with each request in the same 15-step Claude Code session. Without TokenDefrag the conversation grows to 149k tokens; with it, each break brings the size down and it ends at 65k. Measured cost was 82% lower on Haiku 5.5, 34% lower at Sonnet 5.6 prices, and all 30 code checks passed.](docs/assets/long-session.png)
+![Tokens sent with each request in the same 15-step Claude Code session. Without TokenDefrag the conversation grows to 149k tokens; with it, the size drops after three of the four breaks and ends at 65k. Measured cost was 82% lower on Haiku 5.5, 34% lower at Sonnet 5.6 prices, and all 30 code checks passed.](docs/assets/long-session.png)
 
 | Real Claude Code sessions, with and without | Cost saving | Code checks passed |
 |---|---:|---:|
