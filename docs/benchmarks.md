@@ -50,11 +50,11 @@ so each column adds up to its workload's total saving.
 
 | Corpus | API calls | Median run | Throughput | Allocated per run |
 |---|---:|---:|---:|---:|
-| 20 files, 18.2 MB | 1,392 | 1108 ms | 1,256 calls/s | 558 MB |
+| 20 files, 18.2 MB | 1,392 | 1129 ms | 1,233 calls/s | 558 MB |
 
 Measured in-process on darwin/arm64 with go1.27.4. Each run parses every transcript once and replays both
 account scenarios.
-One full CLI run, including startup, took 1.18 s.
+One full CLI run, including startup, took 1.75 s.
 
 ## Reproduce
 

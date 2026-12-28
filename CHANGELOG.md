@@ -12,6 +12,8 @@ from Conventional Commit messages; each release's notes are on the
 
 - Older turns are summarized only after the prompt cache has expired. Summarizing a warm cache cost 18%
   more in a real test. `--threshold N` still allows it in `estimate` and `eval run`.
+- After a break, conversations past 30,000 tokens are summarized and about 20,000 tokens of recent work stay
+  word for word.
 - File reads are never shortened, because Claude reopened the originals to get the rest.
 - Summaries can be up to twice as long, to keep more detail.
 - `estimate` charges for rereading content that a summary removed.

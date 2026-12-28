@@ -97,7 +97,7 @@ func DefaultConfig() Config {
 	return Config{KeepRecentTokens: 100000, MinKeptPrompts: 3,
 		MaxSummaryTokens: 16000, LargeOutputTokens: 4000, HeadLines: 60, TailLines: 80,
 		ErrorContext: 2, ProtectedPrompts: 3, HistoryMinSaving: 10000,
-		ColdTriggerTokens: 40000, ColdKeepTokens: 40000, ColdKeptPrompts: 2, MinDropTokens: 10000, PruneSafetyFactor: 2, LosslessMinTokens: 50}
+		ColdTriggerTokens: 30000, ColdKeepTokens: 20000, ColdKeptPrompts: 2, MinDropTokens: 10000, PruneSafetyFactor: 2, LosslessMinTokens: 50}
 }
 
 type rewrite struct {

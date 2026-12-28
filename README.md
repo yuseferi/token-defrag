@@ -28,13 +28,13 @@ tokendefrag claude --live   # use Claude Code as usual
 
 ## What can it save?
 
-![Tokens sent with each request in the same 15-step Claude Code session. Without TokenDefrag the conversation grows to 149k tokens; with it, the size drops after three of the four breaks and ends at 65k. Measured cost was 82% lower on Haiku 5.5, 34% lower at Sonnet 5.6 prices, and all 30 code checks passed.](docs/assets/long-session.png)
+![Tokens sent with each request in the same 15-step Claude Code session. Without TokenDefrag the conversation grows to 149k tokens; with it, the size drops after breaks and ends at 40k. Across three runs, measured cost was 87% lower on Haiku 5.5, 48% lower at Sonnet 5.6 prices, and every code check passed.](docs/assets/long-session.png)
 
 | Real Claude Code sessions, with and without | Cost saving | Code checks passed |
 |---|---:|---:|
-| 7 steps, two breaks, three runs on Haiku 5.5 | **24.6%** | 100% with and without |
-| 15 steps, four breaks, one run on Haiku 5.5 | **82.3%** | 100% with and without |
-| The same 15 steps at Sonnet 5.6 prices (calculated) | **34.2%** | – |
+| 15 steps, four breaks, three runs on Haiku 5.5 | **86.7%** | 100% with and without |
+| The same 15 steps at Sonnet 5.6 prices (calculated) | **48.2%** | – |
+| 7 steps, two breaks, three runs on Haiku 5.5 (earlier settings) | **24.6%** | 100% with and without |
 
 The longer session saved so much on Haiku because Haiku costs five times more per token above 100,000
 tokens, and only the run without TokenDefrag went past that. [Results and limits](#measured-with-real-claude-code)
@@ -55,7 +55,7 @@ tokendefrag estimate --since 30d
 
 If **Old-turn summary** makes up most of the estimate, only the Claude CLI proxy can deliver that part.
 In [one developer's history](#real-sessions-one-developer-30-days) the estimate for
-Claude Code was 13.6%, and close to zero for short sessions.
+Claude Code was 15.5%, and close to zero for short sessions.
 
 ## Quick start
 
@@ -205,19 +205,34 @@ Measured runs come first, then estimates. They answer different questions, so th
 
 ### Measured with real Claude Code
 
-Claude Code did the same seven coding steps in this repository with and without TokenDefrag, three
-times, on Claude Haiku 5.5. Cost savings use the list-price totals Claude Code reported.
+Claude Code did the same coding session in this repository with and without TokenDefrag, on Claude
+Haiku 5.5. Cost savings use the list-price totals Claude Code reported.
 
-| Pair | Cost saving | Fewer cache writes | Fewer cache reads | Code checks passed |
+**15 steps, four breaks**
+
+| Run | Cost saving | Same tokens at Sonnet prices | Fewer cache writes | Code checks passed |
+|---|---:|---:|---:|---:|
+| 1 | **86.9%** | 49.9% | 59.2% | 100% with and without |
+| 2 | **85.5%** | 43.6% | 56.7% | 100% with and without |
+| 3 | **87.7%** | 50.7% | 59.7% | 100% with and without |
+| **All three** | **86.7%** | **48.2%** | **58.5%** | **100% with and without** |
+
+**7 steps, two breaks.** These runs kept about twice as much recent work after a break as the current
+default does.
+
+| Run | Cost saving | Fewer cache writes | Fewer cache reads | Code checks passed |
 |---|---:|---:|---:|---:|
 | 1 | **27.5%** | 30.3% | 29.6% | 100% with and without |
 | 2 | **19.5%** | 27.4% | 8.9% | 100% with and without |
 | 3 | **26.5%** | 30.1% | 31.3% | 100% with and without |
 | **All three** | **24.6%** | **29.3%** | **23.8%** | **100% with and without** |
 
-- This is one task on one repository. It includes two breaks longer than the prompt cache, which was
+- Both sessions use one repository and were built around breaks longer than the prompt cache, which was
   set to five minutes for the test. That is where TokenDefrag helps.
-- Claude reread one file after the summary in every TokenDefrag run. The savings above include that.
+- Haiku costs five times more per token above 100,000 tokens. Only the long runs without TokenDefrag
+  went past that, which is why their saving is so high. The Sonnet column has no such jump.
+- TokenDefrag makes Claude forget some detail. In the long runs it made 21% more requests, partly to
+  reread files. The savings above include that.
 - Before this version, TokenDefrag also summarized while the cache was still warm. A real test of that
   cost **18% more**, so it now waits for the cache to expire.
 
@@ -230,14 +245,14 @@ mix of work, not a sample of users. The estimate charges for rereading content t
 
 | Session length | Share of spend | Estimated saving |
 |---|---:|---:|
-| 1-49 calls | 64.5% | 0.1% |
-| 50-199 calls | 18.7% | 6.1% |
-| 200+ calls | 16.9% | **40.0%** |
+| 1-49 calls | 64.7% | 0.2% |
+| 50-199 calls | 18.5% | 7.1% |
+| 200+ calls | 16.8% | **41.1%** |
 
-- **Claude Code: 13.6%** estimated overall.
-- **OpenCode: 7.5%** estimated, but almost all of it would come from older-turn summaries, which the
+- **Claude Code: 15.5%** estimated overall.
+- **OpenCode: 7.8%** estimated, but almost all of it would come from older-turn summaries, which the
   OpenCode plugin doesn't do yet. Most of it also came from one very long session.
-- After a summary, 64.7% of later mentions of older names and files were still in context.
+- After a summary, 53.1% of later mentions of older names and files were still in context.
 - `stats` compares provider-reported usage with an estimated original request. It doesn't report a bill
   or subscription allowance.
 
@@ -353,7 +368,7 @@ The rules:
 
 | Rule | What it does | When |
 |---|---|---|
-| **Old-turn summary** | Replaces older turns with a bounded extractive summary. Your first request and at least your last 2 prompts with their work stay verbatim. | At your next prompt after the prompt cache has expired, past 40k tokens |
+| **Old-turn summary** | Replaces older turns with a bounded extractive summary. Your first request and at least your last 2 prompts with their work stay verbatim. | At your next prompt after the prompt cache has expired, past 30k tokens |
 | **Large-output trim** | Keeps the head, tail, detected diagnostics and outliers in repetitive progress logs over ~4k tokens. Useful lines can still be omitted. File reads are never shortened. | Fresh output, before the model reads it |
 | **JSON minify** | Removes whitespace from pretty-printed JSON. Key order, escapes, and numbers stay byte for byte. | Fresh output |
 | **Terminal noise** | Strips ANSI codes, keeps the final frame of progress bars, collapses repeated lines with a count. | Fresh output |

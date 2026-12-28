@@ -103,7 +103,7 @@ Available rules depend on the [integration](design.md). The native Bash hook app
 
 | Rule | What it does | When |
 |---|---|---|
-| **Old-turn summary** | Replaces older turns with a bounded extractive summary. Your first request and at least your last 2 prompts with their work stay verbatim. | At your next prompt after the prompt cache has expired, past 40k tokens |
+| **Old-turn summary** | Replaces older turns with a bounded extractive summary. Your first request and at least your last 2 prompts with their work stay verbatim. | At your next prompt after the prompt cache has expired, past 30k tokens |
 | **Large-output trim** | Keeps the head, tail, detected diagnostics and outliers in repetitive progress logs over ~4k tokens. Useful lines can still be omitted. File reads are never shortened. | Fresh output, before the model reads it |
 | **JSON minify** | Removes whitespace from pretty-printed JSON. Key order, escapes, and numbers stay byte for byte. | Fresh output |
 | **Terminal noise** | Strips ANSI codes, keeps the final frame of progress bars, collapses repeated lines with a count. | Fresh output |

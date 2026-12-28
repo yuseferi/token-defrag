@@ -19,11 +19,11 @@ and agent behaviour held unchanged; they are not measured bills.
 | `monorepo-refactor` | Cross-package refactor with many files and rereads | 3 | 286 | $8.08 | $7.59 | **6.2%** |
 | `code-review` | Short read-and-search review with little editing | 5 | 59 | $0.85 | $0.83 | **2.9%** |
 | `mcp-research` | Research using MCP issue searches and source reads | 3 | 128 | $9.34 | $3.65 | **60.9%** |
-| `long-feature` | Multi-prompt feature development with tests | 2 | 281 | $14.92 | $9.90 | **33.7%** |
-| **All** | | 16 | 898 | $37.07 | $24.64 | **33.5%** |
+| `long-feature` | Multi-prompt feature development with tests | 2 | 281 | $14.92 | $9.53 | **36.1%** |
+| **All** | | 16 | 898 | $37.07 | $24.27 | **34.5%** |
 
 The saving column is the conservative scenario (accounts that enforce the thinking-prefix check).
-With history edits allowed, the whole corpus saves 33.5%.
+With history edits allowed, the whole corpus saves 34.5%.
 
 These additional scenarios are separate from the standard benchmark, not a representative sample
 of real sessions. Savings vary with session length, tool output and cache rebuild costs.
@@ -32,13 +32,13 @@ of real sessions. Savings vary with session length, tool output and cache rebuil
 
 | Rule | `ci-triage` | `monorepo-refactor` | `code-review` | `mcp-research` | `long-feature` | All |
 |---|---:|---:|---:|---:|---:|---:|
-| Old-turn summary | $0.00 | $0.00 | $0.00 | $0.00 | $3.66 | $3.66 |
-| Large-output trim | $0.38 | $0.01 | $0.00 | $5.30 | $0.41 | $6.09 |
+| Old-turn summary | $0.00 | $0.00 | $0.00 | $0.00 | $4.18 | $4.18 |
+| Large-output trim | $0.38 | $0.01 | $0.00 | $5.30 | $0.35 | $6.03 |
 | Terminal noise | $0.80 | $0.00 | $0.00 | $0.00 | $0.00 | $0.80 |
 | JSON minify | $0.00 | $0.00 | $0.00 | $0.35 | $0.00 | $0.35 |
 | Stale reads | $0.00 | $0.00 | $0.00 | $0.00 | $0.00 | $0.00 |
 | Repeated searches | $0.00 | $0.00 | $0.00 | $0.00 | $0.00 | $0.00 |
-| Exact duplicates | $0.03 | $0.49 | $0.02 | $0.04 | $0.95 | $1.53 |
+| Exact duplicates | $0.03 | $0.49 | $0.02 | $0.04 | $0.85 | $1.43 |
 | JSON tables | $0.00 | $0.00 | $0.00 | $0.00 | $0.00 | $0.00 |
 | Grep paths | $0.00 | $0.00 | $0.00 | $0.00 | $0.00 | $0.00 |
 | Overlapping reads | $0.00 | $0.00 | $0.00 | $0.00 | $0.00 | $0.00 |
@@ -50,11 +50,11 @@ so each column adds up to its workload's total saving.
 
 | Corpus | API calls | Median run | Throughput | Allocated per run |
 |---|---:|---:|---:|---:|
-| 16 files, 8.7 MB | 898 | 548 ms | 1,639 calls/s | 254 MB |
+| 16 files, 8.7 MB | 898 | 446 ms | 2,012 calls/s | 252 MB |
 
 Measured in-process on darwin/arm64 with go1.27.4. Each run parses every transcript once and replays both
 account scenarios.
-One full CLI run, including startup, took 0.54 s.
+One full CLI run, including startup, took 0.48 s.
 
 ## Reproduce
 

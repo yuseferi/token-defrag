@@ -55,6 +55,37 @@ one that outlasts the cache, no summary runs and there is little or nothing to s
 python3 scripts/eval-claude-breaks.py /tmp/breaks bin/tokendefrag
 ```
 
+### Longer session: 15 steps, four breaks
+
+**2026-12-28, Claude Haiku 5.5, real requests, three runs.** This extends the session above with more files
+to read, five more functions, a return to code written before the first summary, and a final list of
+everything added. Thirty checks ran afterwards. TokenDefrag used the current defaults: summarize past
+30,000 tokens and keep about 20,000 tokens of recent work. The seven-step runs used 40,000 for both.
+
+| Run | Side | Reported cost | Cache writes | Cache reads | Requests | Checks |
+|---|---|---:|---:|---:|---:|---:|
+| 1 | Without | $0.4730 | 594,606 | 3,811,707 | 41 | 30/30 |
+| 1 | TokenDefrag | $0.0618 | 242,638 | 1,732,596 | 51 | 30/30 |
+| 2 | Without | $0.4572 | 555,419 | 3,826,682 | 43 | 30/30 |
+| 2 | TokenDefrag | $0.0665 | 240,537 | 1,994,965 | 54 | 30/30 |
+| 3 | Without | $0.4776 | 566,047 | 3,790,680 | 41 | 30/30 |
+| 3 | TokenDefrag | $0.0588 | 228,365 | 1,573,766 | 46 | 30/30 |
+
+The total fell from $1.4078 to $0.1871, **86.7% lower**. Haiku costs five times more once a request passes
+100,000 tokens. Every run without TokenDefrag passed that and none with it did. At Sonnet 5.6 list prices,
+which have no such jump, the same token counts come out **48.2% lower**; that is a calculation.
+
+The earlier settings ran alongside in all three: 83.3% lower on Haiku, 35.4% at Sonnet prices, and 30/30 each time.
+
+TokenDefrag made 151 requests against 125 and wrote 19% more output, partly to reread files. That is
+included. On one developer's recorded history the new defaults left 53% of later-mentioned names in context,
+down from 65%.
+
+```sh
+# Real, billed requests: up to $0.90 for both sides.
+python3 scripts/eval-claude-breaks-long.py /tmp/long bin/tokendefrag
+```
+
 ### Earlier versions that cost more
 
 - **Summarizing a warm cache, v0.13.0:** one pair of a 108-file reading session on Claude Sonnet 5.6 cost
