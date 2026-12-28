@@ -108,12 +108,8 @@ through Bedrock or Vertex bypasses the proxy.
 `tokendefrag claude --native --live` applies the same rules to one CLI session without a proxy.
 It is experimental and needs v0.13.0 or later. [Setup and limitations](docs/commands.md#native-full-context-mode)
 
-#### Bash hook (deprecated)
-
-The `claude install-hooks` integration from v0.12.0 is deprecated, including its use in Claude
-Desktop. It only shortens Bash output, so it saves very little. Existing hooks keep working for
-now. To remove yours, run `tokendefrag claude uninstall-hooks` and start a new session.
-[Details for existing users](docs/commands.md#bash-hook-deprecated)
+If you installed the Bash hook from v0.12.0 or v0.13.0, it no longer does anything. Remove it with
+`tokendefrag claude uninstall-hooks`.
 
 ### Reduce token cost in OpenCode
 
@@ -461,7 +457,7 @@ or `task build` from the checkout.
 | `tokendefrag estimate` | Replay past sessions offline and estimate the saving |
 | `tokendefrag claude [--live\|--shadow] [args...]` | Run Claude Code through the local proxy (shadow unless live is on); the exit code passes through |
 | `tokendefrag pi [--live\|--shadow] [args...]` | Run Pi with the bundled extension for this session; defaults to shadow |
-| `tokendefrag claude doctor` / `uninstall-hooks` | Inspect or remove the [deprecated Bash hook](docs/commands.md#bash-hook-deprecated) |
+| `tokendefrag claude doctor` / `uninstall-hooks` | Find or remove the old Bash hook, which no longer does anything |
 | `tokendefrag live on \| off` | Enable rewriting for the Claude Code proxy and the OpenCode plugin, or return to shadow |
 | `tokendefrag opencode install \| uninstall` | Add, update, or remove the OpenCode V2 plugin |
 | `tokendefrag opencode refresh` | Update the plugin only if it is installed; the Homebrew cask runs this on upgrade |

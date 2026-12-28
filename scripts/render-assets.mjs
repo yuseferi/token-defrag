@@ -58,7 +58,7 @@ const bars = rows.map((r, i) => {
 const chart = `<svg xmlns="http://www.w3.org/2000/svg" width="${chartWidth}" height="${chartHeight}" viewBox="0 0 ${chartWidth} ${chartHeight}">
 <rect width="${chartWidth}" height="${chartHeight}" rx="24" fill="${bg}"/>
 <text x="60" y="68" ${font(34, text, '700')}>Estimated API cost savings by workload</text>
-<text x="60" y="106" ${font(21, muted)}>Offline planner · generated sessions (seed ${bench.seed}) · list prices · separate from the native hook test</text>
+<text x="60" y="106" ${font(21, muted)}>Offline planner · generated sessions (seed ${bench.seed}) · list prices</text>
 ${bars}
 <text x="60" y="${chartHeight - 30}" ${font(19, muted)}>Each track represents 100% of that workload’s original estimated cost. Output and agent behaviour held fixed.</text>
 </svg>`;

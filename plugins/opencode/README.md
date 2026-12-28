@@ -19,7 +19,7 @@ tokendefrag stats                # after some sessions
 ```
 
 Use `tokendefrag live off` for shadow mode or `tokendefrag opencode uninstall` to remove
-the plugin. The native Claude Bash hook has its own mode.
+the plugin.
 
 The installed copy points at the `tokendefrag` binary that installed it, using
 the link on `PATH` (for example `/opt/homebrew/bin/tokendefrag`) when it points

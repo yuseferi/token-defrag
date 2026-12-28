@@ -112,7 +112,7 @@ TokenDefrag now waits for the cache to expire and never shortens a file read.
 
 ## Native full-context comparison
 
-The Bash hook can't condense older turns. To isolate that difference we used real Claude
+This compares both full-context paths with the Bash hook, which has since been removed. We used real Claude
 Code CLI 2.1.352 with a scripted loopback provider and no tools. Each turn resumed the
 conversation in a new process. The mock emitted long, repetitive assistant replies and
 reported simulated usage (serialized message bytes divided by four). The table sums the
@@ -139,10 +139,6 @@ python3 scripts/eval-claude-native.py bin/tokendefrag
 python3 scripts/eval-claude-native.py bin/tokendefrag --standard baseline native proxy
 ```
 
-The [short-output fixture](#native-bash-hook) also runs the session-scoped mod, which
-reduced the repeated log to 383 characters with the Opus 5.6 model ID. Native shadow and a forced HTTP 400 fallback delivered the original
-20,311 characters. The test checks the rejection ledger and standalone hook bypass.
-This is separate from the earlier in-app Desktop Bash test.
 
 ### Desktop full-context result
 
@@ -162,7 +158,7 @@ in 383 characters with either full requests or a simulated Bash-only route.
 
 The signed-in Opus 5.6 retest with plugin 0.2.0 returned the correct reference but no
 marker or recovery filename. Neither a native step nor a Bash fallback was recorded.
-The cause remains unconfirmed. The successful in-app test used the separate Bash hook.
+The cause remains unconfirmed. The successful in-app test used the separate Bash hook, since removed.
 
 ### Local model recall checks
 
@@ -210,31 +206,6 @@ and replaced the executable at the same path with the candidate. The live prefer
 survived. Refresh upgraded the old plugin, repeated refresh was stable, a user edit was
 protected, and uninstall preserved unrelated Claude settings. This tested binary replacement,
 not a Homebrew transaction.
-
-## Native Bash hook
-
-Run `task build` and `python3 scripts/eval-claude-hook.py bin/tokendefrag` with Python 3
-and Claude Code on PATH. The script uses a temporary home and settings directory for each
-case, a dummy API key and a loopback Messages API. It installs the hook through the CLI,
-asks Claude Code to run `cat fixture.log`, and inspects the **next request** at the mock.
-The mock scripts the command and final reply. Its usage fields are placeholders.
-
-![Synthetic Bash output in characters for baseline, hook shadow, hook live and proxy live](assets/hook-comparison.png)
-
-| Mode | Tool-result characters | Diagnostic TD-4821 |
-|---|---:|---|
-| Plain Claude Code | 20,311 | present |
-| Native hook, shadow | 20,311 | present |
-| Native hook, live | 471 | present |
-| Shadow proxy with live hook installed | 20,311 | present |
-| Live proxy with live hook installed | 471 | present |
-
-Claude Code CLI 2.1.352 and the macOS Desktop bundle’s Claude Code 2.1.337 produced
-the same counts when invoked from the terminal. Both shadow runs matched the original
-text. The live hook saved the fixture for recovery. The test deliberately repeats two
-progress lines 420 times each around one diagnostic. The recovery path length can change
-the measured count across machines. The result says little about unique output, full prompt
-tokens, subscription usage or task accuracy. Desktop Chat and Cowork are outside this test.
 
 ## Desktop smoke tests
 
@@ -355,7 +326,7 @@ says nothing about model quality.
 
 `bin/tokendefrag eval run --mock --attempts 2` ran `json-report`, `long-session`,
 `middle-record`, `noisy-build` and `quick-fix` twice per variant. This exercises the
-proxy separately from the [native Bash hook](#native-bash-hook).
+proxy.
 
 | Variant | Passed | Simulated prompt tokens | Simulated cost | Rewrites | Fallbacks |
 |---|---:|---:|---:|---:|---:|

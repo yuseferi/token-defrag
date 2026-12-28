@@ -72,14 +72,30 @@ test("embedded dashboard works offline and uses the same settings as CLI", async
     await click("Integrations");
     await expect(page.getByText("tokendefrag claude --live")).toBeVisible();
     await expect(page.getByText(/Bash hook/)).toHaveCount(0);
-    expect(cli("claude", "install-hooks")).toContain("Deprecated");
-    await click("Check settings");
-    expect(cli("claude", "doctor")).toContain("hook: shadow");
-    await page.getByRole("switch", { name: "Optimize Claude Code" }).click();
-    await expect(page.getByRole("status")).toContainText(
-      "optimization enabled",
+    // A hook left behind by v0.12.0 or v0.13.0 can only be removed.
+    const claudeConfig = env.CLAUDE_CONFIG_DIR;
+    mkdirSync(claudeConfig, { recursive: true });
+    writeFileSync(
+      join(claudeConfig, "settings.json"),
+      JSON.stringify({
+        hooks: {
+          PostToolUse: [
+            {
+              matcher: "^Bash$",
+              hooks: [
+                {
+                  type: "command",
+                  command:
+                    "'/bin/tokendefrag' claude-hook # tokendefrag:managed-bash-v1",
+                  timeout: 5,
+                },
+              ],
+            },
+          ],
+        },
+      }),
     );
-    expect(cli("claude", "doctor")).toContain("hook: live");
+    await click("Check settings");
     await click("Install for OpenCode");
     await expect(page.getByRole("status")).toContainText("installed");
     await page.getByRole("switch", { name: "Optimize OpenCode" }).click();
@@ -100,7 +116,7 @@ test("embedded dashboard works offline and uses the same settings as CLI", async
     await expect(
       page.getByRole("switch", { name: "Optimize OpenCode" }),
     ).not.toBeChecked();
-    expect(cli("claude", "doctor")).toContain("hook: live");
+    expect(cli("claude", "doctor")).toContain("hook: installed");
     await shot("controls");
     await click("Remove from OpenCode");
     await expect(page.getByRole("status")).toContainText("removed");
@@ -111,7 +127,6 @@ test("embedded dashboard works offline and uses the same settings as CLI", async
     await click("Check settings");
     await expect(page.getByText("Processing paused globally")).toBeVisible();
     cli("on");
-    cli("claude", "install-hooks");
     const stats = join(env.TOKENDEFRAG_HOME, "stats");
     mkdirSync(stats, { recursive: true });
     // A user with only OpenCode should see no unrelated charts or counters.
@@ -216,16 +231,10 @@ test("embedded dashboard works offline and uses the same settings as CLI", async
     await click("Settings");
     await page.getByLabel("Refresh interval").selectOption("0");
     await expect(page.getByText(/Manual refresh/)).toBeVisible();
-    const trim = page.getByRole("switch", {
-      name: "Allow middle-line trimming",
-    });
-    await trim.click();
-    await expect(trim).not.toBeChecked();
     await expect(page.getByText("Numeric ledgers")).toBeVisible();
     await shot("settings");
     await page.reload();
     await click("Settings");
-    await expect(trim).not.toBeChecked();
     await expect(page.getByLabel("Refresh interval")).toHaveValue("0");
     await click("Insights");
     await expect(page.getByText("noise strip")).toBeVisible();

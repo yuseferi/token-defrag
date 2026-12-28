@@ -51,7 +51,7 @@ tasks:
 
   bench-dashboard:
     cmds:
-      - go test -run '^$' -bench 'Activity|HookMetric' -benchmem ./internal/shadow
+      - go test -run '^$' -bench Activity -benchmem ./internal/shadow
 
   demo-dashboard:
     desc: Capture the dashboard using synthetic data and an isolated browser
@@ -114,12 +114,6 @@ tasks:
         rm -rf "$tmp"
         exit $status
       - node scripts/render-assets.mjs
-
-  demo-hook:
-    desc: Compare Claude integrations against a local mock and render the chart (Claude CLI, Python 3, Node and Sharp)
-    cmds:
-      - task: build
-      - node scripts/render-hook.mjs
 
   demo:
     desc: Record Claude Code and OpenCode live-mode stats (requires VHS, OpenCode V2 and Python 3)

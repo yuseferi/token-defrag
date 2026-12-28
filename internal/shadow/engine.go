@@ -80,21 +80,6 @@ func SetOpenCodeMode(mode string) error {
 	return writeFileAtomic(filepath.Join(Home(), "opencode-mode"), []byte(mode+"\n"))
 }
 
-// CleanupOnly defaults to the original hook behaviour. An unreadable or
-// invalid preference conservatively disables the lossy middle-line trim.
-func CleanupOnly() bool {
-	data, err := os.ReadFile(filepath.Join(Home(), "hook-trim"))
-	return !os.IsNotExist(err) && (err != nil || strings.TrimSpace(string(data)) != "enabled")
-}
-
-func SetCleanupOnly(enabled bool) error {
-	value := "enabled\n"
-	if enabled {
-		value = "disabled\n"
-	}
-	return writeFileAtomic(filepath.Join(Home(), "hook-trim"), []byte(value))
-}
-
 // WriteMode stores the mode for every running and future session.
 func WriteMode(mode string) error {
 	if mode != ModeLive && mode != ModeShadow && mode != ModeOff {

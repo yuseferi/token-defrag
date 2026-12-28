@@ -23,12 +23,12 @@ from Conventional Commit messages; each release's notes are on the
 - Another tool's `claude-hook.sh` is no longer mistaken for TokenDefrag's own hook.
 - `stats` prices one-hour cache writes at the one-hour rate.
 
-### Deprecated
+### Removed
 
-- The Claude Code Bash hook (`tokendefrag claude install-hooks`), including its use in Claude
-  Desktop. It can't summarize older turns, so it saves very little. Existing hooks keep working;
-  remove yours with `tokendefrag claude uninstall-hooks`. For long Claude Code CLI sessions, use
-  `tokendefrag claude --live`.
+- The Claude Code Bash hook, including its use in Claude Desktop. `tokendefrag claude install-hooks` is gone,
+  and **hooks that are already installed stop shortening output**. They do nothing and are safe to leave until
+  you remove them with `tokendefrag claude uninstall-hooks` or from the dashboard. The hook couldn't summarize
+  older turns, so it saved very little. Use `tokendefrag claude --live` instead.
 
 ### Added
 

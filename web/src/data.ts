@@ -12,13 +12,10 @@ export const names: Record<ID, string> = {
   pi: "Pi",
 };
 export type Config = {
-  cleanupOnly: boolean;
   mode: string;
   claude: {
     mode: string;
-    disabled: boolean;
     manual: boolean;
-    differentBinary: boolean;
   };
   opencode: string;
   opencodeMode?: string;

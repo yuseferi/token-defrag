@@ -15,11 +15,11 @@ func TestActivityScopesAndTimeWindows(t *testing.T) {
 	var wg sync.WaitGroup
 	for i := range 40 {
 		wg.Go(func() {
-			RecordHook(home, HookEvent{Time: start.Add(time.Duration(i%2) * time.Hour), Live: i%2 == 0, Before: 500, After: 100})
+			recordHook(home, HookEvent{Time: start.Add(time.Duration(i%2) * time.Hour), Live: i%2 == 0, Before: 500, After: 100})
 		})
 	}
 	wg.Wait()
-	RecordHook(home, HookEvent{Time: start.Add(-time.Second), Live: true, Before: 9999})
+	recordHook(home, HookEvent{Time: start.Add(-time.Second), Live: true, Before: 9999})
 	stats, hours, err := ReadActivity(home, start, false)
 	if err != nil || len(hours) != 2 || len(stats.Agents) != 0 || stats.ClaudeHook == nil || stats.ClaudeHook.Live.Tokens != 8000 || stats.ClaudeHook.Shadow.Tokens != 8000 || hours[0].ClaudeHook.Live.Shorter != 20 || hours[1].ClaudeHook.Shadow.Shorter != 20 {
 		t.Fatalf("unexpected hook-only activity: %+v %v", hours, err)

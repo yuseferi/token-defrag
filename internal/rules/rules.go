@@ -935,32 +935,6 @@ func trimDigest(text string) string {
 	return hex.EncodeToString(digest[:])[:16]
 }
 
-// TrimStandalone cleans and trims a single large output. A hook cannot verify
-// references into earlier messages. Store the original before using the result.
-func TrimStandalone(original, id, command, home string, allowTrim bool) (string, RecoveryFile) {
-	if command == "" || protectedPath.MatchString(command) || strings.Contains(original, "[TokenDefrag:") {
-		return "", RecoveryFile{}
-	}
-	cfg := DefaultConfig()
-	cfg.RecoveryDir = home
-	before := tokens(original)
-	if before <= int64(cfg.LargeOutputTokens) {
-		return "", RecoveryFile{}
-	}
-	digest := trimDigest(original)
-	cleaned, _ := losslessRewrite(original, cfg.LosslessMinTokens, int64(cfg.LargeOutputTokens))
-	trimmed := cleaned + "\n" + outputRecoveryNote(cfg, id, digest)
-	if size := tokens(cleaned); allowTrim && size > int64(cfg.LargeOutputTokens) {
-		if candidate := trimOutput(cleaned, cfg, id, digest); tokens(candidate)*4 <= size*3 {
-			trimmed = candidate
-		}
-	}
-	if tokens(trimmed)*4 > before*3 || len(trimmed) >= len(original) {
-		return "", RecoveryFile{}
-	}
-	return trimmed, RecoveryFile{Path: condensedPath(digest), Data: []byte(original)}
-}
-
 // sameProgress compares line shapes without allocating normalized strings.
 // Only decimal counters may differ. This is a retention hint, never a reason
 // to delete or deduplicate a line.
