@@ -55,6 +55,18 @@ one that outlasts the cache, no summary runs and there is little or nothing to s
 python3 scripts/eval-claude-breaks.py /tmp/breaks bin/tokendefrag
 ```
 
+### The same seven steps on Opus 5.6
+
+**2026-12-28, one run, real requests.** Same steps, breaks and checks, with the current defaults.
+
+| Side | Reported cost | Cache writes | Cache reads | Requests | Checks |
+|---|---:|---:|---:|---:|---:|
+| Without | $1.7114 | 242,127 | 1,436,321 | 22 | 10/10 |
+| TokenDefrag | $1.1365 | 144,325 | 916,628 | 26 | 10/10 |
+
+**33.6% lower.** Before the first break the two sides had cost $0.587 and $0.570. One run can't show how much
+the result varies.
+
 ### Longer session: 15 steps, four breaks
 
 **2026-12-28, Claude Haiku 5.5, real requests, three runs.** This extends the session above with more files

@@ -34,6 +34,7 @@ tokendefrag claude --live   # use Claude Code as usual
 |---|---:|---:|
 | 15 steps, four breaks, three runs on Haiku 5.5 | **86.7%** | 100% with and without |
 | The same 15 steps at Sonnet 5.6 prices (calculated) | **48.2%** | – |
+| 7 steps, two breaks, one run on Opus 5.6 | **33.6%** | 100% with and without |
 | 7 steps, two breaks, three runs on Haiku 5.5 (earlier settings) | **24.6%** | 100% with and without |
 
 The longer session saved so much on Haiku because Haiku costs five times more per token above 100,000
@@ -205,10 +206,9 @@ Measured runs come first, then estimates. They answer different questions, so th
 
 ### Measured with real Claude Code
 
-Claude Code did the same coding session in this repository with and without TokenDefrag, on Claude
-Haiku 5.5. Cost savings use the list-price totals Claude Code reported.
+Claude Code did the same coding session in this repository with and without TokenDefrag. Cost savings use the list-price totals Claude Code reported.
 
-**15 steps, four breaks**
+**15 steps, four breaks, Haiku 5.5**
 
 | Run | Cost saving | Same tokens at Sonnet prices | Fewer cache writes | Code checks passed |
 |---|---:|---:|---:|---:|
@@ -217,7 +217,15 @@ Haiku 5.5. Cost savings use the list-price totals Claude Code reported.
 | 3 | **87.7%** | 50.7% | 59.7% | 100% with and without |
 | **All three** | **86.7%** | **48.2%** | **58.5%** | **100% with and without** |
 
-**7 steps, two breaks.** These runs kept about twice as much recent work after a break as the current
+**7 steps, two breaks, Opus 5.6**
+
+| Run | Cost saving | Fewer cache writes | Fewer cache reads | Code checks passed |
+|---|---:|---:|---:|---:|
+| 1 | **33.6%** | 40.4% | 36.2% | 100% with and without |
+
+This is a single run. Both sides cost about the same until the first break.
+
+**7 steps, two breaks, Haiku 5.5.** These runs kept about twice as much recent work after a break as the current
 default does.
 
 | Run | Cost saving | Fewer cache writes | Fewer cache reads | Code checks passed |
