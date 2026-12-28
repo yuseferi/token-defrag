@@ -50,7 +50,7 @@ const bars = rows.map((r, i) => {
   const td = Math.max(0, r.savings_percent) / 100 * barMax;
   const bold = r.name === 'all workloads';
   return `<text x="60" y="${y + 24}" ${font(21, text, bold ? '700' : '500', true)}>${esc(r.name)}</text>
-    <text x="60" y="${y + 50}" ${font(15, muted)}>${r.calls.toLocaleString('en-US')} calls · $${r.before_usd.toFixed(2)} before</text>
+    <text x="60" y="${y + 50}" ${font(15, muted)}>${r.calls.toLocaleString('en-US')} calls</text>
     <rect x="${left}" y="${y + 6}" width="${barMax}" height="40" rx="6" fill="${edge}"/>
     <rect x="${left}" y="${y + 6}" width="${Math.max(td, 3)}" height="40" rx="6" fill="${bold?mint:blue}"/>
     <text x="${left + Math.max(td, 3) + 14}" y="${y + 32}" ${font(19, text, '700')}>${r.savings_percent.toFixed(1)}%</text>`;

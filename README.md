@@ -193,18 +193,18 @@ Measured runs come first, then estimates. They answer different questions, so th
 ### Measured with real Claude Code
 
 Claude Code did the same seven coding steps in this repository with and without TokenDefrag, three
-times, on Claude Haiku 5.5. Costs are the list-price totals Claude Code reported.
+times, on Claude Haiku 5.5. Cost savings use the list-price totals Claude Code reported.
 
-| Pair | Without | With TokenDefrag | Saving | Code checks passed |
+| Pair | Cost saving | Fewer cache writes | Fewer cache reads | Code checks passed |
 |---|---:|---:|---:|---:|
-| 1 | $0.0566 | $0.0410 | **27.5%** | 10/10 and 10/10 |
-| 2 | $0.0537 | $0.0432 | **19.5%** | 10/10 and 10/10 |
-| 3 | $0.0538 | $0.0395 | **26.5%** | 10/10 and 10/10 |
-| **Total** | **$0.1640** | **$0.1237** | **24.6%** | **30/30 and 30/30** |
+| 1 | **27.5%** | 30.3% | 29.6% | 100% with and without |
+| 2 | **19.5%** | 27.4% | 8.9% | 100% with and without |
+| 3 | **26.5%** | 30.1% | 31.3% | 100% with and without |
+| **All three** | **24.6%** | **29.3%** | **23.8%** | **100% with and without** |
 
 - This is one task on one repository. It includes two breaks longer than the prompt cache, which was
   set to five minutes for the test. That is where TokenDefrag helps.
-- Claude reread one file after the summary in every TokenDefrag run. The costs above include that.
+- Claude reread one file after the summary in every TokenDefrag run. The savings above include that.
 - Before this version, TokenDefrag also summarized while the cache was still warm. A real test of that
   cost **18% more**, so it now waits for the cache to expire.
 
@@ -254,7 +254,7 @@ re-read is cheaper per token, but it happens on every call, and the conversation
 ![The re-reading tax: each call re-sends the whole conversation; TokenDefrag condenses old turns once](docs/assets/concept-rereading.png)
 
 On the [reproducible benchmark corpus](docs/benchmarks.md), re-reading and rewriting the context
-cache accounted for **$108.73 of $118.57** in modeled cost across 20 generated Claude Code sessions.
+cache accounted for **91.7%** of modeled cost across 20 generated Claude Code sessions.
 Run `tokendefrag estimate` to see the breakdown for your own history. It reads the last 30 days of
 Claude Code transcripts and OpenCode's local database without modifying them. It also reads Codex CLI
 rollouts and Pi sessions, offline and read-only. Codex is estimate-only. Pi supports
