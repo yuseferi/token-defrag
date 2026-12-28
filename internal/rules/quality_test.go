@@ -49,6 +49,29 @@ func qualityFixture(tool, text string) []transcript.Message {
 	return []transcript.Message{textMessage("user", "Find the middle record"), callMessage("result", tool, "src/main.go"), resultMessage("result", text)}
 }
 
+func TestQualityUnmarkedFactsInProgressLog(t *testing.T) {
+	var b strings.Builder
+	for i := 0; i < 600; i++ {
+		fmt.Fprintf(&b, "compiling services for routing package number %05d\n", i)
+		if i == 300 {
+			b.WriteString("selected routing identifier: F9J2-KL71\n")
+		}
+		if i == 401 {
+			b.WriteString("default storage tier: silver\nregion: eu-west-2\n")
+		}
+	}
+	log := b.String()
+	request := checkQuality(t, qualityFixture("shell", log), DefaultConfig(), LargeOutputs)
+	hook, _ := TrimStandalone(log, "test", "make", "/tmp/test", true)
+	for _, text := range []string{request, hook} {
+		for _, want := range []string{"F9J2-KL71", "default storage tier: silver\nregion: eu-west-2", "number 00299", "number 00301"} {
+			if !strings.Contains(text, want) {
+				t.Fatalf("missing %q", want)
+			}
+		}
+	}
+}
+
 func TestQualityBuriedDiagnostic(t *testing.T) {
 	var b strings.Builder
 	for i := 1; i <= 600; i++ {

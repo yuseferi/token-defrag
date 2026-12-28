@@ -10,8 +10,10 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -54,16 +56,59 @@ func ReadMode() string {
 	return ModeShadow
 }
 
+// OpenCodeMode keeps the legacy default until a user chooses an OpenCode-only
+// preference. Global pause always wins, even for a running plugin.
+func OpenCodeMode() string {
+	mode := ReadMode()
+	if mode == ModeOff {
+		return ModeOff
+	}
+	data, err := os.ReadFile(filepath.Join(Home(), "opencode-mode"))
+	if os.IsNotExist(err) {
+		return mode
+	}
+	if err == nil && strings.TrimSpace(string(data)) == ModeLive {
+		return ModeLive
+	}
+	return ModeShadow
+}
+
+func SetOpenCodeMode(mode string) error {
+	if mode != ModeShadow && mode != ModeLive {
+		return os.ErrInvalid
+	}
+	return writeFileAtomic(filepath.Join(Home(), "opencode-mode"), []byte(mode+"\n"))
+}
+
+// CleanupOnly defaults to the original hook behaviour. An unreadable or
+// invalid preference conservatively disables the lossy middle-line trim.
+func CleanupOnly() bool {
+	data, err := os.ReadFile(filepath.Join(Home(), "hook-trim"))
+	return !os.IsNotExist(err) && (err != nil || strings.TrimSpace(string(data)) != "enabled")
+}
+
+func SetCleanupOnly(enabled bool) error {
+	value := "enabled\n"
+	if enabled {
+		value = "disabled\n"
+	}
+	return writeFileAtomic(filepath.Join(Home(), "hook-trim"), []byte(value))
+}
+
 // WriteMode stores the mode for every running and future session.
 func WriteMode(mode string) error {
+	if mode != ModeLive && mode != ModeShadow && mode != ModeOff {
+		return os.ErrInvalid
+	}
 	if err := os.MkdirAll(Home(), 0o700); err != nil {
 		return err
 	}
-	return os.WriteFile(filepath.Join(Home(), "mode"), []byte(mode+"\n"), 0o600)
+	return writeFileAtomic(filepath.Join(Home(), "mode"), []byte(mode+"\n"))
 }
 
 // Record is one ledger line. It holds counts, costs, and pseudonyms only.
 type Record struct {
+	Native  bool      `json:"native,omitempty"`
 	Version int       `json:"v"`
 	Time    time.Time `json:"t"`
 	Agent   string    `json:"agent"`
@@ -152,6 +197,8 @@ type conversation struct {
 	// lastModel is the previous request's model. Prompt caches are per model,
 	// so a switch starts the original request's cache cold as well.
 	lastModel string
+	// Revision of the frozen state read by a one-shot native request helper.
+	loadedRevision [sha256.Size]byte
 	// savedSeq and savedAt track what has been written to disk.
 	savedSeq uint64
 	savedAt  time.Time
@@ -367,6 +414,10 @@ type Pending struct {
 
 // PlanRequest is one request to plan.
 type PlanRequest struct {
+	Native bool
+	// Claude Code's native status line reports the model window and the
+	// previous prompt. Neither is inferred from an offline transcript.
+	NativeWindow, NativePrevious int64
 	// Agent, Hint (a session ID when the agent sends one), and the first
 	// message identify the conversation.
 	Agent, Hint, Model string
@@ -396,7 +447,7 @@ func (e *Engine) Plan(agent, hint, model string, messages []transcript.Message, 
 func (e *Engine) PlanRequest(r PlanRequest) (pending *Pending) {
 	start := time.Now()
 	messages := r.Messages
-	record := Record{Version: 1, Time: start.UTC(), Agent: r.Agent, Model: r.Model, Messages: len(messages)}
+	record := Record{Version: 1, Time: start.UTC(), Agent: r.Agent, Model: r.Model, Messages: len(messages), Native: r.Native}
 	pending = &Pending{engine: e, model: r.Model, live: r.Live && e.live, freshOnly: r.FreshOnly, record: record}
 	if pending.live {
 		pending.original = messages
@@ -453,11 +504,29 @@ func (e *Engine) PlanRequest(r PlanRequest) (pending *Pending) {
 	}
 	state := conv.state
 	readMultiplier, writeMultiplier := 0.1, 1.25
-	if price, _, found := e.prices.Lookup(e.modelForPlanning(r.Model)); found && price.Input > 0 {
+	ttl := time.Hour
+	if price, id, found := e.prices.Lookup(e.modelForPlanning(r.Model)); found && price.Input > 0 {
 		readMultiplier = price.CacheRead / price.Input
-		_, writeMultiplier = e.prices.WriteMultipliers(price)
+		short, extended := e.prices.WriteMultipliers(price)
+		writeMultiplier = extended
+		if pricing.IsAstra63(id) {
+			ttl, writeMultiplier = 30*time.Minute, short
+		}
 	}
 	context := state.PreviousPrompt
+	cfg := e.config
+	if r.Native && r.NativeWindow >= 100000 && r.NativeWindow <= 2000000 {
+		// A fixed 200k trigger cannot fire before a 200k model compacts.
+		// Leave room for the next reply, without reducing the minimum gain
+		// or the number of recent prompts that must be retained.
+		cfg.ThresholdTokens = min(cfg.ThresholdTokens, r.NativeWindow*3/5)
+		cfg.ColdTriggerTokens = min(cfg.ColdTriggerTokens, cfg.ThresholdTokens)
+		cfg.KeepRecentTokens = min(cfg.KeepRecentTokens, r.NativeWindow*3/10)
+		if !pending.live && r.NativePrevious > 0 && r.NativePrevious <= r.NativeWindow {
+			context = r.NativePrevious
+			state.LastRequest = start
+		}
+	}
 	if r.Approximate {
 		context = max(rules.MessagesTokens(messages)-conv.lastSaved, 0)
 		if state.LastRequest.IsZero() {
@@ -468,8 +537,8 @@ func (e *Engine) PlanRequest(r PlanRequest) (pending *Pending) {
 	pending.mark = state.Mark()
 	pending.state = state
 	pending.plan = rules.ApplyRequest(state, rules.Request{Messages: messages, ContextTokens: context,
-		At: start, CacheTTL: time.Hour, WriteMultiplier: writeMultiplier, ReadMultiplier: readMultiplier, Enforced: true,
-		StripThinking: pending.live && !r.FreshOnly, ReplayOnly: r.ReplayOnly || pending.live && conv.level >= 1, FreshOnly: r.FreshOnly}, e.config)
+		At: start, CacheTTL: ttl, WriteMultiplier: writeMultiplier, ReadMultiplier: readMultiplier, Enforced: true,
+		StripThinking: pending.live && !r.FreshOnly, ReplayOnly: r.ReplayOnly || pending.live && conv.level >= 1, FreshOnly: r.FreshOnly}, cfg)
 	pending.record.Rules = map[string]int64{}
 	for _, change := range pending.plan.Changes {
 		pending.record.Rules[change.Rule] += change.Tokens
@@ -494,6 +563,23 @@ func (p *Pending) recordRecall() {
 	if hits, misses := p.state.Recall(); hits+misses > conv.reportedHits+conv.reportedMisses {
 		p.record.Recall = &struct{ Hits, Misses int }{hits - conv.reportedHits, misses - conv.reportedMisses}
 		conv.reportedHits, conv.reportedMisses = hits, misses
+	}
+}
+
+// LoadedRevision binds native completion to the state used at planning time.
+func (p *Pending) LoadedRevision() [sha256.Size]byte {
+	if !p.locked || p.conv == nil {
+		return [sha256.Size]byte{}
+	}
+	return p.conv.loadedRevision
+}
+
+// Discard releases a speculative live plan without recording a request.
+// Used when a native mod hands a proposal to the host before confirmation.
+func (p *Pending) Discard() {
+	if p != nil && p.locked {
+		p.Abandon()
+		p.release()
 	}
 }
 
@@ -638,6 +724,19 @@ func (e *Engine) append(record Record) {
 }
 
 func fingerprint(message transcript.Message) string {
+	// Claude moves cache breakpoints from the initial prompt to subsequent
+	// tool results. A cache annotation must not start a new conversation.
+	cloned := false
+	for i, block := range message.Content {
+		if _, ok := block["cache_control"]; ok {
+			if !cloned {
+				message.Content = slices.Clone(message.Content)
+				cloned = true
+			}
+			message.Content[i] = maps.Clone(block)
+			delete(message.Content[i], "cache_control")
+		}
+	}
 	data, _ := json.Marshal(message.Content)
 	return pseudonym(message.Role + string(data))
 }

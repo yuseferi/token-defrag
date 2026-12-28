@@ -225,9 +225,9 @@ function hero() {
   <text x="162" y="120" ${font(40, c.text, '700')}>Token<tspan fill="${c.mint}">Defrag</tspan></text>
   <text x="66" y="236" ${font(58, c.text, '700')}>Less re-reading.</text>
   <text x="66" y="306" ${font(58, c.mint, '700')}>More building.</text>
-  <text x="66" y="370" ${font(30, c.text, '700')}>Claude Desktop (local Code) + OpenCode Desktop</text>
-  <text x="66" y="412" ${font(24, c.muted)}>Tested on macOS. Also available for Claude Code CLI, OpenCode CLI and Pi.</text>
-  <text x="66" y="470" ${font(22, c.mint, '700', true)}>NEW   /   Native Bash hook for Claude Code</text>
+  <text x="66" y="370" ${font(30, c.text, '700')}>For long Claude Code CLI sessions</text>
+  <text x="66" y="412" ${font(24, c.muted)}>Summarizes older turns. Also shortens tool output in OpenCode and Pi.</text>
+  <text x="66" y="470" ${font(22, c.mint, '700', true)}>$ tokendefrag estimate</text>
   ${frag}
   <path d="M1251 222v46m-13-13 13 13 13-13" fill="none" stroke="${c.mint}" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/>
   <text x="1080" y="430" ${font(17, c.muted)}>fragmented context → compact, cache-stable prefix</text>
@@ -241,8 +241,8 @@ function social() {
   <rect width="${W}" height="${H}" fill="url(#sg)"/>
   ${mark(96, 120, 150, 'social')}
   <text x="286" y="222" ${font(76, c.text, '700')}>Token<tspan fill="${c.mint}">Defrag</tspan></text>
-  <text x="96" y="380" ${font(44, c.text, '700')}>Shorten noisy tool output on desktop and CLI.</text>
-  <text x="96" y="440" ${font(28, c.muted)}>Claude Desktop (local Code) and OpenCode Desktop · Tested on macOS</text>
+  <text x="96" y="380" ${font(44, c.text, '700')}>Less re-reading in long Claude Code sessions.</text>
+  <text x="96" y="440" ${font(28, c.muted)}>Summarizes older turns and shortens noisy tool output. Runs locally.</text>
   <text x="96" y="540" ${font(26, c.mint, '400', true)}>$ tokendefrag estimate</text>
   <g opacity="0.9">
     <rect x="900" y="470" width="60" height="26" rx="8" fill="${c.edge}"/><rect x="972" y="470" width="110" height="26" rx="8" fill="${c.edge}"/><rect x="1094" y="470" width="40" height="26" rx="8" fill="${c.edge}"/><rect x="1146" y="470" width="44" height="26" rx="8" fill="${c.edge}"/>

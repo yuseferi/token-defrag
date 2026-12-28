@@ -8,12 +8,42 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/yuseferi/token-defrag/internal/jsonl"
 	"github.com/yuseferi/token-defrag/internal/pricing"
 	"github.com/yuseferi/token-defrag/internal/rules"
 	"github.com/yuseferi/token-defrag/internal/transcript"
 )
+
+func TestAstraReplay(t *testing.T) {
+	prices, err := pricing.LoadFile("../../prices.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		agent, provider, model string
+		want                   float64
+	}{
+		{"opencode", "amazon-bedrock", "global.openai.gpt-6.3-astra", .0184},
+		{"opencode", "amazon-bedrock", "us.openai.gpt-6.3-astra", .02024},
+		{"codex", "codex", "gpt-6-3-astra-high", .0184},
+	} {
+		s := newScenario(Options{Prices: prices, Rules: rules.DefaultConfig()}, 1)
+		call := transcript.Call{ID: "request", Root: "session", Provider: tc.provider, Model: tc.model, Usage: pricing.Usage{Input: 1000, Cache5m: 1000, CacheRead: 1000}, Messages: []transcript.Message{{Role: "user"}}}
+		s.visit(transcript.File{ID: "session", Agent: tc.agent}, call)
+		if got := s.finish(nil).Summary.Before.Total(); math.Abs(got-tc.want) > 1e-10 {
+			t.Errorf("%s: got %v want %v", tc.model, got, tc.want)
+		}
+		_, id, _ := prices.Lookup(priceKey(prices, call))
+		if cacheTTL(id, call.Usage, false) != 30*time.Minute {
+			t.Errorf("short tier: %s", id)
+		}
+	}
+	if cacheTTL("other/gpt-6.3-astra", pricing.Usage{Cache5m: 1}, false) != 5*time.Minute || cacheTTL("openai/gpt-6.3-astra", pricing.Usage{Cache1h: 1}, false) != 12*time.Hour {
+		t.Fatal("incorrect provider or extended TTL")
+	}
+}
 
 func TestAuxiliaryUsageCountsCostButNotCalls(t *testing.T) {
 	for _, agent := range []string{"claude", "codex", "opencode", "pi"} {

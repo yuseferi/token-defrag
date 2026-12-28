@@ -1,4 +1,4 @@
-package cli
+package integrations
 
 import (
 	"bytes"
@@ -11,8 +11,8 @@ import (
 
 func TestClaudeManagedHooks(t *testing.T) {
 	dir := t.TempDir()
-	t.Setenv("CLAUDE_CONFIG_DIR", dir)
 	t.Setenv("TOKENDEFRAG_HOME", t.TempDir())
+	t.Setenv("CLAUDE_CONFIG_DIR", dir)
 	path := filepath.Join(dir, "settings.json")
 	const existing = `{"count":9007199254740993,"hooks":{"PostToolUse":[{"hooks":[{"command":"other","type":"command"}],"matcher":"Bash"}],"PreToolUse":[]}}`
 	if err := os.WriteFile(path, []byte(existing), 0o600); err != nil {
@@ -21,7 +21,7 @@ func TestClaudeManagedHooks(t *testing.T) {
 	run := func(want string, args ...string) []byte {
 		t.Helper()
 		var out bytes.Buffer
-		if Main(append([]string{"claude"}, args...), &out, &out) != 0 || !strings.Contains(out.String(), want) {
+		if Claude(args, &out) != nil || !strings.Contains(out.String(), want) {
 			t.Fatalf("%v: %s", args, out.String())
 		}
 		data, err := os.ReadFile(path)
@@ -51,6 +51,7 @@ func TestClaudeManagedHooks(t *testing.T) {
 
 func TestClaudeSettingsFailClosed(t *testing.T) {
 	dir := t.TempDir()
+	t.Setenv("TOKENDEFRAG_HOME", t.TempDir())
 	t.Setenv("CLAUDE_CONFIG_DIR", dir)
 	path := filepath.Join(dir, "settings.json")
 	for _, input := range []string{`null`, `{`, `{"x":1,"x":2}`, `{"hooks":null}`, `{"hooks":{"PostToolUse":{}}}`,
@@ -59,7 +60,7 @@ func TestClaudeSettingsFailClosed(t *testing.T) {
 			t.Fatal(err)
 		}
 		var out bytes.Buffer
-		if Main([]string{"claude", "install-hooks"}, &out, &out) == 0 {
+		if Claude([]string{"install-hooks"}, &out) == nil {
 			t.Fatal("accepted", input)
 		}
 		if after, err := os.ReadFile(path); err != nil || string(after) != input {
@@ -70,6 +71,7 @@ func TestClaudeSettingsFailClosed(t *testing.T) {
 
 func TestClaudeSettingsProtectChanges(t *testing.T) {
 	dir := t.TempDir()
+	t.Setenv("TOKENDEFRAG_HOME", t.TempDir())
 	t.Setenv("CLAUDE_CONFIG_DIR", dir)
 	path := filepath.Join(dir, "settings.json")
 	command := hookCommand("/Users/Dev's Folder/bin/tokendefrag", true)
@@ -82,15 +84,15 @@ func TestClaudeSettingsProtectChanges(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := replaceClaudeSettings(path, nil, data); err != nil {
+	if err := replaceFile(path, nil, data); err != nil {
 		t.Fatal(err)
 	}
-	if replaceClaudeSettings(path, nil, []byte("{}")) == nil || replaceClaudeSettings(path, []byte("{}"), nil) == nil {
+	if replaceFile(path, nil, []byte("{}")) == nil || replaceFile(path, []byte("{}"), nil) == nil {
 		t.Fatal("overwrote a concurrent settings change")
 	}
 	for _, action := range []string{"install-hooks", "uninstall-hooks"} {
 		var out bytes.Buffer
-		if Main([]string{"claude", action}, &out, &out) == 0 {
+		if Claude([]string{action}, &out) == nil {
 			t.Fatal("accepted modified command")
 		}
 	}

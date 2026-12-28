@@ -1,10 +1,19 @@
-import { expect, test } from "bun:test"
+import { afterEach, expect, test } from "bun:test"
 import { mkdtempSync, readFileSync, writeFileSync, existsSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import plugin, { applyEdits, payload } from "./index.ts"
 
 const binary = process.env.TOKENDEFRAG_BIN || "tokendefrag"
+// Bun can run multiple plugin suites in the same process. Don't leave the
+// timeout fixture's fake engine or temporary home for the next suite.
+const original = { ...process.env }
+afterEach(() => {
+  for (const key of ["TOKENDEFRAG_HOME", "TOKENDEFRAG_BIN", "TOKENDEFRAG_PI_MODE"]) {
+    if (original[key] === undefined) delete process.env[key]
+    else process.env[key] = original[key]
+  }
+})
 const fixture = () => [
   { role: "system", content: "system omitted from estimates", toolsAdded: [{ name: "bash" }], timestamp: 0 },
   { role: "user", content: "toy-sentinel prompt", timestamp: 1 },

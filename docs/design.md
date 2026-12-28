@@ -17,13 +17,29 @@ sessions while preserving task quality and the prompt cache. The targets are
 
 ## Architecture
 
-![Native Claude Bash hook, optional Claude proxy, OpenCode CLI and Desktop, and Pi](assets/architecture.png)
+The optional [dashboard](dashboard.md) uses an embedded frontend. Its Go server shares
+the CLI's installation and mode-management services. It reads metrics independently of
+the agent request path; agents never need the dashboard to be running.
+
+```mermaid
+flowchart LR
+  Agents[Agent integrations] --> Ledger[(Local numeric ledgers)]
+  Ledger --> Index[Incremental hourly index]
+  Index --> Server[Loopback API]
+  Browser[Embedded dashboard] <-->|Session key| Server
+  Server --> Settings[Integration services]
+  CLI[CLI] --> Settings
+  Settings --> Config[(Modes and managed agent settings)]
+  Config --> Agents
+```
+
+![Integrations for Claude Code CLI, OpenCode and Pi](assets/architecture.png)
 
 **OpenCode Desktop** uses the CLI's server-side `context` hook when its server loads
 the V2 plugin. We [verified local sessions on macOS](eval.md#desktop-smoke-tests). See the [local and remote
 setup guide](../plugins/opencode/README.md#opencode-desktop).
 
-**Native Claude Code hook.** `claude-hook` reads one `PostToolUse` JSON event from stdin.
+**Claude Code Bash hook ([deprecated](commands.md#bash-hook-deprecated)).** `claude-hook` reads one `PostToolUse` JSON event from stdin.
 It accepts successful foreground Bash text responses with known metadata. Events over
 2 MiB, stdout with more than 50,000 newlines, detected instruction and recovery reads,
 and unknown result shapes pass through. Shadow reports estimates on stderr only.
@@ -53,20 +69,32 @@ it. The plugin edits messages before signing. OpenCode's `compaction` hook can
 also take an extractive summary as its result and skip the summarization model
 call; that is a Phase 1b item.
 
-**Why keep the proxy.** `PostToolUse` can change a fresh tool result, but it cannot
-rewrite the full outgoing message list. The proxy handles conversation summaries,
-historical edits and response usage. The earlier mod review below concerns `session.compact`.
+**Native full-context experiment.** Claude's [mod API](https://code.claude.com/docs/en/plugins/mods/reference#fields-on-claude-codes-own-httpfetch-requests)
+exposes the outbound body at `http.fetch`, while `turn.step` provides final usage.
+The mod passes the body to a one-shot Go process. The engine plans edits, validates
+tool pairing and stores recovery data before returning a candidate. The mod changes only
+the body. On HTTP 400 or 422 after a rewrite it retries with the original and backs off.
+It does not retry transport errors. A completed step invokes Go again to reconstruct the
+plan and check its receipt before recording usage and persisting state. If the plan has
+changed, the bridge skips the commit. This trades a second local process for no persistent
+listener. A timeout or a failed commit can leave the request uncounted.
+
+For supported window sizes, the native summary trigger is capped at 60% of the reported
+model window and the target retained suffix at 30%. Minimum gain, protected prompts and
+cache break-even checks still apply. Shadow mode estimates single steps from the previous
+usage without persisting hypothetical edits. Live mode restores accepted edits across
+steps. See [validation and limitations](eval.md#native-full-context-comparison).
+
+**Why keep the proxy.** Some Claude builds, gateways and organization policies don't
+expose engine requests to a mod. The standalone `PostToolUse` hook is limited to Bash.
 
 ## Language choice
 
 **Go** is used for the CLI and estimator. It provides a single static binary,
 straightforward macOS/Linux distribution, strong JSON/HTTP support for later
 phases, property/race testing, and low operational overhead. It also matches the
-project's preferred team language. A future Claude Code mod needs a thin
-TypeScript registration module; deterministic policy should remain shared with
-the Go engine through a carefully specified local interface rather than duplicate
-untested rewrite implementations. That interface is a Phase 1a review item, not
-an implemented plugin.
+project's preferred team language. The experimental mod keeps deterministic policy in Go
+and uses a small JavaScript registration module for host events.
 
 The only runtime library dependency is `gopkg.in/yaml.v3` for strict local price
 table parsing. The estimator imports no HTTP client.
@@ -125,7 +153,10 @@ and subtracted from those actual counts.
 
 See [estimate-method.md](estimate-method.md) for formulas and limitations.
 
-## In-process mod versus proxy: Phase 1a decision
+## In-process mod versus proxy: historical Phase 1a decision
+
+This earlier assessment predates the tested `http.fetch` bridge above. It describes
+the `session.compact` approach, not the current native request implementation.
 
 Research source: Claude Code's public early-access mod type declarations,
 retrieved 2026-11-26 from
@@ -179,14 +210,10 @@ model call is measured rather than double-counted.
 
 ## Desktop support
 
-The official gateway documentation describes `ANTHROPIC_BASE_URL` and managed
-provider policies, but does not justify a blanket claim that every desktop
-session honors a developer-set local proxy environment variable. Desktop proxy
-support is therefore **unverified** and is not promised.
-
-The mod path is the preferred investigation for desktop because it is a plugin
-surface rather than a network route. Actual CLI and desktop compatibility still
-requires a version-pinned smoke test before support is documented as working.
+**Claude Desktop is not supported.** The Bash hook runs there but can't see older turns, where
+most of the estimated saving is. An installed mod [received no requests](eval.md#desktop-full-context-result)
+in signed-in tests, and a proxy for Desktop is unverified. OpenCode Desktop uses the same server
+plugin as the CLI.
 
 ## Shadow pipeline (implemented)
 

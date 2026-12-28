@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 	"sort"
 	"strings"
 	"time"
@@ -16,23 +17,24 @@ import (
 
 // AgentStats aggregates one agent's ledger records.
 type AgentStats struct {
-	Requests     int              `json:"requests"`
-	Sessions     int              `json:"sessions"`
-	Priced       int              `json:"priced_requests"`
-	BeforeUSD    float64          `json:"measured_usd"`
-	AfterUSD     float64          `json:"would_be_usd"`
-	SavingsPct   float64          `json:"savings_percent"`
-	TokensSaved  int64            `json:"approx_tokens_saved"`
-	Prunes       int              `json:"old_turn_summaries"`
-	HistoryEdits int              `json:"history_edits"`
-	Errors       int              `json:"errors"`
-	ErrorCodes   map[string]int   `json:"error_codes,omitempty"`
-	Skipped      map[string]int   `json:"skipped,omitempty"`
-	PlanP50MS    float64          `json:"plan_p50_ms"`
-	PlanP95MS    float64          `json:"plan_p95_ms"`
-	Rules        map[string]int64 `json:"rule_tokens"`
-	RecallHits   int              `json:"recall_hits"`
-	RecallMisses int              `json:"recall_misses"`
+	NativeRequests int              `json:"native_requests,omitempty"`
+	Requests       int              `json:"requests"`
+	Sessions       int              `json:"sessions"`
+	Priced         int              `json:"priced_requests"`
+	BeforeUSD      float64          `json:"measured_usd"`
+	AfterUSD       float64          `json:"would_be_usd"`
+	SavingsPct     float64          `json:"savings_percent"`
+	TokensSaved    int64            `json:"approx_tokens_saved"`
+	Prunes         int              `json:"old_turn_summaries"`
+	HistoryEdits   int              `json:"history_edits"`
+	Errors         int              `json:"errors"`
+	ErrorCodes     map[string]int   `json:"error_codes,omitempty"`
+	Skipped        map[string]int   `json:"skipped,omitempty"`
+	PlanP50MS      float64          `json:"plan_p50_ms"`
+	PlanP95MS      float64          `json:"plan_p95_ms"`
+	Rules          map[string]int64 `json:"rule_tokens"`
+	RecallHits     int              `json:"recall_hits"`
+	RecallMisses   int              `json:"recall_misses"`
 
 	// Live counts describe the adapter boundary: sent requests for Claude Code,
 	// edits before dispatch for OpenCode, and returned edits for Pi.
@@ -59,10 +61,12 @@ type LiveUsageComparison struct {
 
 // Stats is the `tokendefrag stats` report.
 type Stats struct {
-	Schema string                 `json:"schema"`
-	Since  string                 `json:"since,omitempty"`
-	Mode   string                 `json:"mode"`
-	Agents map[string]*AgentStats `json:"agents"`
+	Schema       string                 `json:"schema"`
+	Since        string                 `json:"since,omitempty"`
+	Mode         string                 `json:"mode"`
+	OpenCodeMode string                 `json:"opencode_mode"`
+	Agents       map[string]*AgentStats `json:"agents"`
+	ClaudeHook   *HookStats             `json:"claude_hook,omitempty"`
 
 	// openCodeLive holds OpenCode rewrites awaiting the usage join.
 	openCodeLive []Record
@@ -70,7 +74,24 @@ type Stats struct {
 
 // ReadStats aggregates the ledger at path, keeping records at or after since.
 func ReadStats(path string, since time.Time) (Stats, error) {
-	stats := Stats{Schema: "tokendefrag.stats.v1", Mode: ReadMode(), Agents: map[string]*AgentStats{}}
+	return readStats(path, since, nil)
+}
+
+func readStats(path string, since time.Time, series *timeSeries) (Stats, error) {
+	stats := Stats{Schema: "tokendefrag.stats.v1", Mode: ReadMode(), OpenCodeMode: OpenCodeMode(), Agents: map[string]*AgentStats{}}
+	if filepath.Base(path) == "ledger.jsonl" {
+		if err := readHooks(filepath.Dir(path), since, func(event HookEvent) {
+			if stats.ClaudeHook == nil {
+				stats.ClaudeHook = &HookStats{}
+			}
+			stats.ClaudeHook.add(event)
+			if series != nil {
+				series.bucket(event.Time).ClaudeHook.add(event)
+			}
+		}); err != nil {
+			return stats, err
+		}
+	}
 	file, err := os.Open(path)
 	if os.IsNotExist(err) {
 		return stats, nil
@@ -85,8 +106,11 @@ func ReadStats(path string, since time.Time) (Stats, error) {
 	latencies := map[string][]float64{}
 	for scanner.Scan() {
 		var record Record
-		if json.Unmarshal(scanner.Bytes(), &record) != nil || record.Time.Before(since) {
+		if json.Unmarshal(scanner.Bytes(), &record) != nil || record.Time.Before(since) || record.Agent == "" || record.Version < 0 || record.Version > 1 {
 			continue
+		}
+		if series != nil {
+			series.add(record)
 		}
 		agent := stats.Agents[record.Agent]
 		if agent == nil {
@@ -95,6 +119,9 @@ func ReadStats(path string, since time.Time) (Stats, error) {
 			sessions[record.Agent] = map[string]bool{}
 		}
 		agent.Requests++
+		if record.Native {
+			agent.NativeRequests++
+		}
 		sessions[record.Agent][record.Session] = true
 		if record.Error != "" {
 			agent.Errors++
@@ -102,6 +129,15 @@ func ReadStats(path string, since time.Time) (Stats, error) {
 		}
 		for reason, count := range record.Skipped {
 			agent.Skipped[reason] += count
+		}
+		// Keep failures in the observed count but never claim their planned
+		// reductions as live savings or as a shadow opportunity.
+		if record.Fallback || record.Error != "" {
+			if record.Fallback {
+				agent.Rejected++
+			}
+			latencies[record.Agent] = append(latencies[record.Agent], record.PlanMS)
+			continue
 		}
 		switch {
 		case record.Live:
@@ -132,9 +168,6 @@ func ReadStats(path string, since time.Time) (Stats, error) {
 			agent.Priced++
 			agent.BeforeUSD += record.BeforeUSD
 			agent.AfterUSD += record.AfterUSD
-		}
-		if record.Fallback {
-			agent.Rejected++
 		}
 		agent.TokensSaved += record.Saved
 		if record.NewPrune {
@@ -182,11 +215,23 @@ func addUsage(total *pricing.Usage, usage pricing.Usage) {
 func WriteText(w io.Writer, stats Stats) error {
 	var b strings.Builder
 	p := func(format string, args ...any) { fmt.Fprintf(&b, format+"\n", args...) }
-	p("TokenDefrag · measurements · mode: %s", stats.Mode)
-	if len(stats.Agents) == 0 {
+	p("TokenDefrag · measurements · global default: %s", stats.Mode)
+	if stats.OpenCodeMode != "" && stats.OpenCodeMode != stats.Mode {
+		p("OpenCode mode: %s", stats.OpenCodeMode)
+	}
+	if h := stats.ClaudeHook; h != nil {
 		p("")
-		p("No shadow measurements yet. Start a session with `tokendefrag claude`, or install the")
-		p("OpenCode plugin with `tokendefrag opencode install`. Requests are forwarded unchanged.")
+		p("Claude native hook · Bash outputs (separate from requests and pricing)")
+		if h.Shadow.Outputs > 0 {
+			p("  Shadow: %d observed, %d could shrink · %d estimated tokens potentially removable", h.Shadow.Outputs, h.Shadow.Shorter, h.Shadow.Tokens)
+		}
+		if h.Live.Outputs > 0 {
+			p("  Live: %d observed, %d replacements returned · %d estimated tokens removed · %d failures", h.Live.Outputs, h.Live.Shorter, h.Live.Tokens, h.Live.Failed)
+		}
+	}
+	if len(stats.Agents) == 0 && stats.ClaudeHook == nil {
+		p("")
+		p("No measurements in this period. Run `tokendefrag doctor` to check your integrations.")
 		_, err := io.WriteString(w, b.String())
 		return err
 	}
@@ -218,6 +263,9 @@ func WriteText(w io.Writer, stats Stats) error {
 			continue
 		}
 		p("%s · %d sessions · %d requests", label(name), a.Sessions, a.Requests)
+		if a.NativeRequests > 0 {
+			p("  Native full-context mode: %d completed steps", a.NativeRequests)
+		}
 		if a.LiveRequests > 0 {
 			if name == "opencode" {
 				p("  Live: %d requests condensed before dispatch", a.LiveRequests)

@@ -88,7 +88,9 @@ test("the engine payload carries no binary data", () => {
 test.each(["text", "failed shell"])("live mode rewrites %s, preserves attachments, and replays after reload", async (shape) => {
   const home = mkdtempSync(join(tmpdir(), "tokendefrag-live-plugin-"))
   process.env.TOKENDEFRAG_HOME = home
-  writeFileSync(join(home, "mode"), "live\n")
+  // Exercise both legacy CLI defaults and an independent dashboard choice.
+  writeFileSync(join(home, "mode"), shape === "text" ? "live\n" : "shadow\n")
+  if (shape === "failed shell") writeFileSync(join(home, "opencode-mode"), "live\n")
 
   let hook: (event: any) => Promise<void>
   const ctx = {

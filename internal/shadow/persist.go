@@ -26,6 +26,7 @@ type savedConversation struct {
 	Session      json.RawMessage `json:"session"`
 	Level        int             `json:"level"`
 	LastOriginal int64           `json:"last_original"`
+	LastModel    string          `json:"last_model,omitempty"`
 }
 
 func (e *Engine) statePath(key string) string {
@@ -52,6 +53,8 @@ func (e *Engine) load(conv *conversation) {
 		return
 	}
 	conv.state, conv.level, conv.lastOriginal = session, saved.Level, saved.LastOriginal
+	conv.loadedRevision = sha256.Sum256(data)
+	conv.lastModel = saved.LastModel
 	conv.savedSeq = uint64(len(session.Rewrites)) + uint64(len(session.Prunes))
 	conv.savedAt = time.Now()
 }
@@ -70,7 +73,7 @@ func (e *Engine) saveLocked(conv *conversation, force bool) {
 	if err != nil {
 		return
 	}
-	data, err := json.Marshal(savedConversation{Version: savedVersion, Session: snapshot, Level: conv.level, LastOriginal: conv.lastOriginal})
+	data, err := json.Marshal(savedConversation{Version: savedVersion, Session: snapshot, Level: conv.level, LastOriginal: conv.lastOriginal, LastModel: conv.lastModel})
 	if err != nil || len(data) > maxStateBytes {
 		return
 	}
@@ -130,20 +133,6 @@ func writeFileAtomic(path string, data []byte) error {
 // returns how many files it removed. Prompt caches expire within an hour, so
 // old state can no longer keep anything warm.
 func Retain(home string, maxAge time.Duration) int {
-	removed := 0
-	cutoff := time.Now().Add(-maxAge)
-	for _, dir := range []string{stateDir, "condensed", "history"} {
-		_ = filepath.WalkDir(filepath.Join(home, dir), func(path string, entry os.DirEntry, err error) error {
-			if err != nil || entry.IsDir() {
-				return nil
-			}
-			if info, err := entry.Info(); err == nil && info.ModTime().Before(cutoff) {
-				if os.Remove(path) == nil {
-					removed++
-				}
-			}
-			return nil
-		})
-	}
-	return removed
+	info, _ := ManagedStorage(home, maxAge, true)
+	return info.Removed
 }

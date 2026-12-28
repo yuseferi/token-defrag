@@ -8,7 +8,26 @@ from Conventional Commit messages; each release's notes are on the
 
 ## Unreleased
 
+### Deprecated
+
+- The Claude Code Bash hook (`tokendefrag claude install-hooks`), including its use in Claude
+  Desktop. It can't summarize older turns, so it saves very little. Existing hooks keep working;
+  remove yours with `tokendefrag claude uninstall-hooks`. For long Claude Code CLI sessions, use
+  `tokendefrag claude --live`.
+
 ### Added
+
+- Offline rates for Claude Opus 5.6, Sonnet 5.6 and GPT-6.3 Astra, including
+  separate Bedrock Global, US and in-region pricing and Astra's long-context tier.
+
+- `tokendefrag dashboard`: an optional, local-only browser view of trends, recent
+  activity, storage and integration settings. It listens on `127.0.0.1` while running.
+
+- Experimental `tokendefrag claude --native [--live]`: full-context planning for one
+  Claude Code CLI session without a proxy.
+
+- `tokendefrag stats` reports Claude Bash hook activity separately from API requests.
+  The dashboard can set OpenCode's mode independently of other integrations.
 
 - Opt-in JSON tables, grep path grouping and overlapping read references via
   `TOKENDEFRAG_STRUCTURED`. `task quality` checks preservation and replay, and

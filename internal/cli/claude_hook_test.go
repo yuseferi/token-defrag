@@ -8,6 +8,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/yuseferi/token-defrag/internal/shadow"
 )
@@ -41,8 +42,16 @@ func TestClaudeHookShadow(t *testing.T) {
 	if out != "" || !strings.Contains(diag, "estimated tokens") || strings.Contains(diag, "TD-4821") {
 		t.Fatal("expected only numeric shadow estimates on stderr")
 	}
-	if files, err := os.ReadDir(home); err != nil || len(files) != 0 {
-		t.Fatal("shadow wrote data", err)
+	if files, err := os.ReadDir(home); err != nil || len(files) != 1 || files[0].Name() != "stats" {
+		t.Fatal("shadow should write only metrics", err)
+	}
+	data, err := os.ReadFile(filepath.Join(home, "stats", "claude-hook.jsonl"))
+	if err != nil || bytes.ContainsAny(data, "/\\") || bytes.Contains(data, []byte("TD-4821")) || bytes.Contains(data, []byte("make")) || bytes.Contains(data, []byte("toolu_")) {
+		t.Fatal("missing ledger or content leak", err)
+	}
+	var report bytes.Buffer
+	if Main([]string{"stats"}, &report, &report) != 0 || !strings.Contains(report.String(), "1 could shrink") || strings.Contains(report.String(), "$") {
+		t.Fatal(report.String())
 	}
 	if err := shadow.WriteMode(shadow.ModeLive); err != nil {
 		t.Fatal(err)
@@ -99,6 +108,15 @@ func TestClaudeHookUniqueLog(t *testing.T) {
 	if !strings.Contains(out, "omitted") || !strings.Contains(out, "TD-4821") || !strings.Contains(out, "module 899") {
 		t.Fatal("expected trimming with diagnostic and tail preserved")
 	}
+	if err := shadow.SetCleanupOnly(true); err != nil {
+		t.Fatal(err)
+	}
+	if out, _ := invokeHook(t, strings.Join(parts, ""), "--live"); out != "" {
+		t.Fatal("cleanup-only mode omitted unique lines")
+	}
+	if out, _ := invokeHook(t, input, "--live"); !strings.Contains(out, "previous line repeated") {
+		t.Fatal("cleanup-only mode disabled repeat compression")
+	}
 }
 
 func TestClaudeHookBypass(t *testing.T) {
@@ -127,10 +145,19 @@ func TestClaudeHookBypass(t *testing.T) {
 	if out, _ := invokeHook(t, input, "--live"); out != "" {
 		t.Fatal("rewrote without recovery")
 	}
+	stats, _, err := shadow.ReadActivity(home, time.Time{}, false)
+	if err != nil || stats.ClaudeHook == nil || stats.ClaudeHook.Live.Failed != 1 || stats.ClaudeHook.Live.Tokens != 0 {
+		t.Fatal("failed recovery must not count savings", err)
+	}
 }
 
 func TestClaudeHookOffAndProxy(t *testing.T) {
-	_, _, input := hookFixture(t)
+	home, _, input := hookFixture(t)
+	t.Setenv("TOKENDEFRAG_CLAUDE_NATIVE", "1")
+	if out, diag := invokeHook(t, input, "--live"); out+diag != "" {
+		t.Fatal("standalone hook active alongside native launcher")
+	}
+	t.Setenv("TOKENDEFRAG_CLAUDE_NATIVE", "")
 	t.Setenv("TOKENDEFRAG_CLAUDE_PROXY", "1")
 	if out, diag := invokeHook(t, input, "--live"); out+diag != "" {
 		t.Fatal("hook active alongside proxy")
@@ -141,5 +168,18 @@ func TestClaudeHookOffAndProxy(t *testing.T) {
 	}
 	if out, diag := invokeHook(t, input, "--live"); out+diag != "" {
 		t.Fatal("hook active when off")
+	}
+	if _, err := os.Stat(filepath.Join(home, "stats")); !os.IsNotExist(err) {
+		t.Fatal("bypass recorded metrics")
+	}
+}
+
+func TestClaudeHookMetricsFailureDoesNotBlockRewrite(t *testing.T) {
+	home, _, input := hookFixture(t)
+	if err := os.WriteFile(filepath.Join(home, "stats"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if out, _ := invokeHook(t, input, "--live"); !strings.Contains(out, "TD-4821") {
+		t.Fatal("ledger failure blocked output")
 	}
 }

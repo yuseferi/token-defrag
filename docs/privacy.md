@@ -77,9 +77,36 @@ metrics, not provider usage. Explicit Pi live mode can keep replaced tool text
 and rewrite state locally for recovery and replay. The extension does not
 modify Pi's transcript or make network calls. See the [Pi extension guide](../plugins/pi/README.md).
 
+## Native full-context mode
+
+The experimental Claude mod uses `http.fetch` and `turn.step`. Unlike the standalone
+Bash hook it can see the full Messages body, including system instructions, conversation
+history, tool inputs and results. It sends the body, session identifier and numeric
+planning metadata to the local Go executable through stdin. The bridge does not forward
+request headers or open a listening port. Claude handles the network request and response.
+The plugin runs with your local user's permissions. The same usage ledger, live recovery
+files and replay state as the request planner apply. Live recovery files may be written
+before a send even if Claude later rejects it. An empty `native.lock` coordinates commits.
+The launcher writes the mod to a private temporary directory and removes it afterwards.
+
+## Local dashboard
+
+`tokendefrag dashboard` listens on `127.0.0.1` only while the command runs. The private
+link contains a random session key in its URL fragment. Keep the link private. The page
+removes the fragment and keeps the key in tab session storage. Stopping the process
+invalidates it. The theme, refresh interval and sidebar preference are kept in local storage
+for that browser origin. The dashboard reports managed storage sizes and can remove expired
+recovery and replay files after confirmation.
+
+The dashboard reads local numeric ledgers and inspects integration settings. It returns
+aggregates, a recent activity list with fixed categories and timing, and configuration
+status. It doesn't serve transcripts, paths, models, recovery files or session identifiers.
+Changing an integration updates the same local files as the CLI. A local `settings.lock`
+serializes configuration changes; the file contains no user data.
+
 ## Claude user settings
 
-`tokendefrag claude install-hooks` adds a Bash `PostToolUse` command to the user-level
+The [deprecated Bash hook](commands.md#bash-hook-deprecated) installer, `tokendefrag claude install-hooks`, adds a Bash `PostToolUse` command to the user-level
 `~/.claude/settings.json` (or `$CLAUDE_CONFIG_DIR/settings.json`). It writes an absolute
 executable path, reformats the JSON and replaces the file with owner-only permissions.
 This affects projects using those settings. `tokendefrag claude uninstall-hooks` removes
@@ -93,6 +120,9 @@ owner-only permissions:
 | Path | Contents |
 |---|---|
 | `mode` | `shadow`, `live`, or `off` |
+| `opencode-mode` | Optional OpenCode-only preference set by the dashboard. Global pause takes precedence. |
+| `hook-trim` | Native hook middle-line trimming preference (`enabled` by default, or `disabled`) |
+| `stats/claude-hook.jsonl` | One line per supported Bash output: schema version, timestamp, live flag, estimated before/after tokens, processing duration and failure flag. No commands, paths, tool IDs, session IDs or output text. |
 | `stats/ledger.jsonl` | One line per measured request: time, agent, pseudonymous session, model ID, message count, token usage when visible, would-be usage and cost, approximate tokens per rule, summary-recall counts, planning time, and error codes. When local validation rejects a rewrite, the `validation` field records structural reason codes for the original and proposed requests (`ok` means the original passed). Never content, paths, or credentials. |
 | `condensed/`, `history/` | Live mode only: original text for recovery pointers, including opt-in JSON tables, grouped grep results, overlapping reads and summarized turns. Exact duplicate references reuse a complete result in context without saving another copy. This is **content**. |
 | `state/` | Live mode only: one file per conversation with the rewritten text and summaries, so a restart sends the same bytes and the provider's prompt cache stays valid. This is **content**. |
@@ -106,7 +136,8 @@ for 30 days when the Claude Code proxy or a plugin engine starts. `tokendefrag p
 removes them at once.
 
 The experimental `claude-hook` reads a Bash event locally and makes no network calls.
-Shadow writes no files. With `claude-hook --live`, it saves the full original stdout
+Shadow records numeric observations only. Live reductions count replacements returned by
+the hook, not provider-confirmed usage. With `claude-hook --live`, it saves the full original stdout
 of each trimmed result under `condensed/`. This can include secrets. The replacement
 includes the absolute recovery path, which Claude can send to the provider. The hook
 doesn't run the 30-day cleanup itself. Hook-only users should remove unneeded originals

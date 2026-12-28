@@ -37,7 +37,8 @@ rows of the session, in `seq` order:
   OpenCode does.
 
 Reasoning tokens are billed as output. OpenCode records no cache-write lifetime,
-so writes are priced as five-minute writes. Tool names follow OpenCode's own
+so writes use the short tier: five minutes for Claude and 30 minutes for GPT-6.3 Astra.
+Tool names follow OpenCode's own
 (`read`, `grep`, `glob`, `bash`, `edit`, with `filePath` or `path` inputs).
 
 ### Codex CLI
@@ -51,8 +52,8 @@ from input and billed separately. Output includes reasoning. Usage is absent in
 some versions or modes; missing or invalid usage is skipped and counted. The
 rollout may omit wire context and compaction information. `history.jsonl` is not
 used. Provider-specific or subscription pricing may differ from list prices.
-Verified OpenAI standard list prices are scoped to Codex; other agents retain
-their existing pinned or provider-inferred prices. Unlisted models stay unpriced.
+OpenAI standard prices are scoped to Codex and explicitly listed OpenAI IDs.
+Unlisted models without an inferred rate stay unpriced.
 
 The [Codex protocol](https://github.com/openai/codex/blob/main/codex-rs/protocol/src/protocol.rs)
 defines `cache_write_input_tokens` in `TokenUsage`, alongside cached reads, but
@@ -117,7 +118,21 @@ over-100k tier and the applicable OpenAI over-272k tiers replace all relevant
 rates for the whole call, based on total input including cached tokens. The
 OpenAI tiers are evaluated separately before and after the rewrite. Where a
 model page publishes only a single rate, that rate is used across its documented
-range. Standard prices do not reflect service tiers or regional premiums.
+range. Service tiers and regional premiums require a separate listed rate.
+
+Rates checked December 28, 2026 (USD per million tokens):
+
+| Model | Input | Output | Cache read | Short write | Extended write |
+|---|---:|---:|---:|---:|---:|
+| [Claude Opus 5.6](https://platform.claude.com/docs/en/about-claude/pricing) | 4 | 20 | 0.20 | 5 | 8 |
+| Claude Sonnet 5.6 | 2 | 10 | 0.10 | 2.50 | 4 |
+| [GPT-6.3 Astra](https://developers.openai.com/api/docs/models/gpt-6.3-astra) through 272,000 input tokens | 8 | 40 | 0.40 | 10 | 20 |
+| GPT-6.3 Astra above 272,000 | 16 | 60 | 0.80 | 20 | 40 |
+
+Claude writes are 5 minutes / 1 hour; OpenAI Astra writes are 30 minutes / 12 hours.
+[Bedrock Astra](https://docs.aws.amazon.com/bedrock/latest/userguide/model-card-openai-gpt-6-3-astra.html)
+uses only short writes. `global.openai.gpt-6.3-astra` matches the OpenAI rates above;
+`us.openai.gpt-6.3-astra` and `openai.gpt-6.3-astra` cost 10% more in both tiers.
 
 Unknown model IDs are **unpriced**, not free and not assigned another model's
 price. Their calls are counted and excluded from all dollar totals.

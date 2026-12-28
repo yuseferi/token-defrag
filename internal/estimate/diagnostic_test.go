@@ -81,7 +81,8 @@ func TestResearchReplay(t *testing.T) {
 		}
 		before, priced := table.Price(call.Model, call.Usage)
 		read, write := 0.1, 1.25
-		if m, _, found := table.Lookup(call.Model); found {
+		m, priceID, found := table.Lookup(call.Model)
+		if found {
 			read = m.CacheRead / m.Input
 			if call.Usage.Cache1h > 0 || call.Usage.Cache5m == 0 {
 				write = table.CacheWrite.OneHour
@@ -98,7 +99,7 @@ func TestResearchReplay(t *testing.T) {
 			oldBoundary, oldDropped = p.Boundary, p.DroppedTokens
 			match = p.Boundary < len(call.Messages) && diagnosticFingerprint(call.Messages[:p.Boundary]) == p.PrefixHash
 		}
-		plan := rules.ApplyRequest(state, rules.Request{Messages: call.Messages, ContextTokens: prev, At: call.At, CacheTTL: cacheTTL(call.Usage), WriteMultiplier: write, ReadMultiplier: read}, rules.DefaultConfig())
+		plan := rules.ApplyRequest(state, rules.Request{Messages: call.Messages, ContextTokens: prev, At: call.At, CacheTTL: cacheTTL(priceID, call.Usage, false), WriteMultiplier: write, ReadMultiplier: read}, rules.DefaultConfig())
 		afterUsage := counterfactual(call.Usage, plan, state.FloorTokens)
 		after, afterPriced := table.Price(call.Model, afterUsage)
 		if !priced || !afterPriced {

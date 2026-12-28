@@ -30,6 +30,35 @@ tasks:
       - go test -count=1 ./internal/shadow -run TestLiveHookExactDuplicate
       - go test -count=1 ./internal/eval -run TestQualityMiddleRecordOnWire
 
+  build-web:
+    desc: Build the embedded dashboard assets (npm ci --prefix web first)
+    cmds:
+      - npm --prefix web run build
+
+  test-web:
+    cmds:
+      - npm --prefix web test
+
+  test-dashboard:
+    cmds:
+      - go test -race ./internal/dashboard ./internal/integrations ./internal/shadow
+
+  test-e2e:
+    desc: Exercise the embedded dashboard in an isolated browser profile
+    cmds:
+      - task: build
+      - npm --prefix web run e2e
+
+  bench-dashboard:
+    cmds:
+      - go test -run '^$' -bench 'Activity|HookMetric' -benchmem ./internal/shadow
+
+  demo-dashboard:
+    desc: Capture the dashboard using synthetic data and an isolated browser
+    cmds:
+      - task: build
+      - node scripts/render-dashboard.mjs
+
   test-plugin:
     desc: Run the OpenCode and Pi extension tests (needs bun and a built binary)
     cmds:
@@ -87,7 +116,7 @@ tasks:
       - node scripts/render-assets.mjs
 
   demo-hook:
-    desc: Compare native Claude hooks against a local mock and render the chart and GIF (Claude CLI, Python 3, Node, Sharp and FFmpeg)
+    desc: Compare Claude integrations against a local mock and render the chart (Claude CLI, Python 3, Node and Sharp)
     cmds:
       - task: build
       - node scripts/render-hook.mjs

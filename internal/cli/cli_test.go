@@ -71,6 +71,26 @@ func TestEstimateFixtureNoContent(t *testing.T) {
 	}
 }
 
+func TestIndependentModeDiagnostics(t *testing.T) {
+	home := t.TempDir()
+	for _, name := range []string{"HOME", "XDG_DATA_HOME", "TOKENDEFRAG_HOME", "CLAUDE_CONFIG_DIR", "XDG_CONFIG_HOME", "CODEX_HOME", "PI_CODING_AGENT_DIR"} {
+		t.Setenv(name, home)
+	}
+	var out bytes.Buffer
+	if Main([]string{"opencode", "install"}, &out, &out) != 0 {
+		t.Fatal(out.String())
+	}
+	if err := shadow.SetOpenCodeMode(shadow.ModeLive); err != nil {
+		t.Fatal(err)
+	}
+	for _, command := range []string{"doctor", "stats"} {
+		out.Reset()
+		if Main([]string{command}, &out, &out) != 0 || !strings.Contains(out.String(), "mode: live") || strings.Contains(out.String(), "never rewritten") {
+			t.Fatalf("%s: %s", command, out.String())
+		}
+	}
+}
+
 func TestLiveModeIsOffUntilEnabled(t *testing.T) {
 	t.Setenv("TOKENDEFRAG_HOME", t.TempDir())
 	if mode := shadow.ReadMode(); mode != shadow.ModeShadow {

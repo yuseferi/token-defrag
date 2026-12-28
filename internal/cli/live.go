@@ -14,8 +14,6 @@ import (
 	"syscall"
 	"time"
 
-	opencodeplugin "github.com/yuseferi/token-defrag/plugins/opencode"
-
 	"github.com/yuseferi/token-defrag/internal/opencode"
 	"github.com/yuseferi/token-defrag/internal/proxy"
 	"github.com/yuseferi/token-defrag/internal/rules"
@@ -25,12 +23,17 @@ import (
 // retentionDays is how long saved state and stored originals are kept.
 const retentionDays = 30
 
-// runClaude starts Claude Code with ANTHROPIC_BASE_URL pointing at a local
-// proxy that lives as long as the child. A leading --live or --shadow chooses
-// the mode for this session; every other argument passes through to Claude Code.
+// runClaude selects a session-scoped native mod or the original proxy launcher.
+// Only the latter sets ANTHROPIC_BASE_URL.
 func runClaude(args []string, stderr io.Writer) int {
 	override := ""
-	for len(args) > 0 && (args[0] == "--live" || args[0] == "--shadow") {
+	native := false
+	for len(args) > 0 && (args[0] == "--live" || args[0] == "--shadow" || args[0] == "--native") {
+		if args[0] == "--native" {
+			native = true
+			args = args[1:]
+			continue
+		}
 		override, args = strings.TrimPrefix(args[0], "--"), args[1:]
 	}
 	binary := os.Getenv("TOKENDEFRAG_CLAUDE")
@@ -50,7 +53,26 @@ func runClaude(args []string, stderr io.Writer) int {
 	switch {
 	case shadow.ReadMode() == shadow.ModeOff:
 	case os.Getenv("CLAUDE_CODE_USE_BEDROCK") != "" || os.Getenv("CLAUDE_CODE_USE_VERTEX") != "":
-		fmt.Fprintln(stderr, "tokendefrag: Bedrock and Vertex sessions are not supported by the proxy yet; starting Claude Code unchanged.")
+		fmt.Fprintln(stderr, "tokendefrag: Bedrock and Vertex sessions are not supported by this launcher; starting Claude Code unchanged.")
+	case native:
+		if override == "live" {
+			shadow.Retain(shadow.Home(), retentionDays*24*time.Hour)
+		}
+		dir, err := os.MkdirTemp("", "td-native-")
+		if err != nil {
+			return 1
+		}
+		defer os.RemoveAll(dir)
+		if err := writeNativePlugin(dir, override == "live"); err != nil {
+			fmt.Fprintln(stderr, "tokendefrag: cannot prepare native plugin")
+			return 1
+		}
+		command.Args = append([]string{path, "--plugin-dir=" + dir}, args...)
+		command.Env = append(command.Env, "TOKENDEFRAG_CLAUDE_NATIVE=1")
+		if override == "" {
+			override = "shadow"
+		}
+		fmt.Fprintf(stderr, "tokendefrag: experimental native request mode (%s); verify plugin activity in stats.\n", override)
 	default:
 		table, err := loadPrices("")
 		if err != nil {
@@ -214,75 +236,4 @@ func attachOpenCodeUsage(stats *shadow.Stats, db, pricesPath string, since time.
 		}
 	}
 	return shadow.AttachOpenCodeUsage(stats, db, table)
-}
-
-// stableBinary returns the path the plugin should start. A package manager
-// installs each version in its own directory and links it from a bin
-// directory on PATH; the link survives upgrades while the versioned target
-// is removed, so the link is preferred when it points at this binary.
-func stableBinary(executable string) string {
-	resolved, err := filepath.EvalSymlinks(executable)
-	if err != nil {
-		return executable
-	}
-	if found, err := exec.LookPath("tokendefrag"); err == nil {
-		if found, err = filepath.Abs(found); err == nil {
-			if target, err := filepath.EvalSymlinks(found); err == nil && target == resolved {
-				return found
-			}
-		}
-	}
-	return resolved
-}
-
-// OpenCodePluginDir is where `opencode install` writes the plugin.
-func OpenCodePluginDir() string {
-	base := os.Getenv("XDG_CONFIG_HOME")
-	if base == "" {
-		home, _ := os.UserHomeDir()
-		base = filepath.Join(home, ".config")
-	}
-	return filepath.Join(base, "opencode", "plugins", "tokendefrag")
-}
-
-func runOpenCode(args []string, stdout io.Writer) error {
-	if len(args) != 1 || (args[0] != "install" && args[0] != "uninstall" && args[0] != "refresh") {
-		return fmt.Errorf("usage: tokendefrag opencode install|uninstall|refresh")
-	}
-	dir := OpenCodePluginDir()
-	target := filepath.Join(dir, "index.ts")
-	if args[0] == "refresh" {
-		// Package upgrades run this: only an existing install is rewritten.
-		if _, err := os.Stat(target); err != nil {
-			return nil
-		}
-	}
-	if args[0] == "uninstall" {
-		if err := os.Remove(target); err != nil && !os.IsNotExist(err) {
-			return err
-		}
-		_ = os.Remove(dir)
-		fmt.Fprintln(stdout, "Removed the TokenDefrag OpenCode plugin. OpenCode reloads plugins on its own.")
-		return nil
-	}
-	executable, err := os.Executable()
-	if err != nil {
-		return err
-	}
-	executable = stableBinary(executable)
-	source := strings.Replace(opencodeplugin.Source, `defaultBinary = "tokendefrag"`, fmt.Sprintf("defaultBinary = %q", executable), 1)
-	if err := os.MkdirAll(dir, 0o755); err != nil {
-		return err
-	}
-	if err := os.WriteFile(target, []byte(source), 0o644); err != nil {
-		return err
-	}
-	if args[0] == "refresh" {
-		fmt.Fprintf(stdout, "Refreshed the TokenDefrag OpenCode plugin at %s (binary %s). Restart OpenCode to load it.\n", target, executable)
-		return nil
-	}
-	fmt.Fprintf(stdout, "Installed the TokenDefrag OpenCode plugin at %s\n", target)
-	fmt.Fprintln(stdout, "OpenCode loads it on its next reload. Shadow mode is the default; `tokendefrag live on` enables rewriting.")
-	fmt.Fprintln(stdout, "If it does not load, add that directory to \"plugins\" in opencode.json.")
-	return nil
 }

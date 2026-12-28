@@ -5,11 +5,9 @@ is needed to regenerate them.
 
 - `logo-dark.svg`, `logo-light.svg`, `mark.svg` (and `mark.png`): the logo. The
   mark shows scattered fragments settling into compact rows.
-- `demo.gif` and `hook-comparison.png`: run `task demo-hook` with the Claude CLI,
-  Python 3, FFmpeg and the Node dependency below. `scripts/render-hook.mjs` illustrates
-  Claude Desktop local Code and OpenCode Desktop setup, then reads CLI character counts
-  from the [local mock test](../eval.md#native-bash-hook).
-  The GIF is a walkthrough. Only the chart and final counts depend on the test output.
+- `hook-comparison.png`: run `task demo-hook` with the Claude CLI, Python 3 and the Node
+  dependency below. `scripts/render-hook.mjs` reads character counts from the
+  [local mock test](../eval.md#native-bash-hook).
 - `proxy-demo.gif`: recorded with [vhs](https://github.com/charmbracelet/vhs) from
   `docs/demo.tape` by `task demo` (requires VHS, OpenCode V2 and Python 3).
   The Claude Code proxy stats come from the scripted `noisy-build` eval. The
