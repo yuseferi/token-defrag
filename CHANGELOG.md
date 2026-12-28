@@ -32,6 +32,8 @@ from Conventional Commit messages; each release's notes are on the
 
 ### Added
 
+- `tokendefrag doctor --check-updates` asks GitHub whether a newer release exists. It never runs on its own.
+
 - Offline rates for Claude Opus 5.6, Sonnet 5.6 and GPT-6.3 Astra, including
   separate Bedrock Global, US and in-region pricing and Astra's long-context tier.
 

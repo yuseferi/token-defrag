@@ -66,7 +66,15 @@ brew install --cask yuseferi/tap/tokendefrag        # macOS, Homebrew
 # or: go install github.com/yuseferi/token-defrag/cmd/tokendefrag@latest
 ```
 
-For an existing Homebrew installation, run `brew upgrade --cask tokendefrag`.
+### Updating
+
+TokenDefrag doesn't update itself. `tokendefrag doctor --check-updates` tells you if a newer release exists.
+
+```sh
+brew update && brew upgrade --cask tokendefrag      # Homebrew; also updates an installed OpenCode plugin
+```
+
+For other installs, run the install command again, then `tokendefrag opencode refresh` if you use OpenCode.
 
 ### Local dashboard
 
@@ -463,7 +471,7 @@ or `task build` from the checkout.
 | `tokendefrag opencode refresh` | Update the plugin only if it is installed; the Homebrew cask runs this on upgrade |
 | `tokendefrag stats [--since 7d] [--json]` | Shadow estimates and live rewrite counts, usage-based costs, and estimated savings |
 | `tokendefrag off` / `on` | Bypass TokenDefrag, or restore global shadow mode |
-| `tokendefrag doctor` | Check transcript and database access and the price table |
+| `tokendefrag doctor [--check-updates]` | Check transcript and database access and the price table. The flag also asks GitHub whether a newer release exists |
 | `tokendefrag purge --yes` | Remove `~/.tokendefrag` |
 | `tokendefrag eval run \| report` | Paired benchmark with and without TokenDefrag ([docs/eval.md](docs/eval.md)) |
 

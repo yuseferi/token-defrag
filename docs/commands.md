@@ -18,7 +18,7 @@ or `task build` from the checkout.
 | `tokendefrag opencode refresh` | Update the plugin only if it is installed; the Homebrew cask runs this on upgrade |
 | `tokendefrag stats [--since 7d] [--json]` | Shadow estimates and live rewrite counts, usage-based costs, and estimated savings |
 | `tokendefrag off` / `on` | Bypass TokenDefrag, or restore global shadow mode |
-| `tokendefrag doctor` | Check transcript and database access and the price table |
+| `tokendefrag doctor [--check-updates]` | Check transcript and database access and the price table. The flag also asks GitHub whether a newer release exists |
 | `tokendefrag purge --yes` | Remove `~/.tokendefrag` |
 | `tokendefrag eval run \| report` | Paired benchmark with and without TokenDefrag ([evaluation guide](eval.md)) |
 

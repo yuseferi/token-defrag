@@ -72,7 +72,7 @@ Usage:
   tokendefrag off | on                  pause all processing, or resume configured integrations
   tokendefrag eval run --mock           paired benchmark, offline against a mock model
   tokendefrag eval run --budget 5 --yes paired benchmark with Claude Code (TOKENDEFRAG_EVAL_API_KEY)
-  tokendefrag doctor [--root PATH]
+  tokendefrag doctor [--root PATH] [--check-updates]
   tokendefrag purge --yes
   tokendefrag version
 
@@ -375,6 +375,7 @@ func runDoctor(args []string, stdout io.Writer) error {
 	root := flags.String("root", defaultRoot, "transcript root")
 	codexHome := flags.String("codex-home", codex.DefaultHome(), "Codex state directory")
 	piDir := flags.String("pi-dir", pi.DefaultDir(), "Pi agent directory")
+	updates := flags.Bool("check-updates", false, "ask GitHub for the latest release")
 	if err := flags.Parse(args); err != nil {
 		return err
 	}
@@ -434,6 +435,9 @@ func runDoctor(args []string, stdout io.Writer) error {
 	}
 	if table, err := loadPrices(""); err == nil {
 		fmt.Fprintf(stdout, "Pinned price table: embedded, %d models, dated %s\n", len(table.Models), table.AsOf)
+	}
+	if *updates {
+		checkUpdate(updateClient(), latestRelease, Version, stdout)
 	}
 	return nil
 }

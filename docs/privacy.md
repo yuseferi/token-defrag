@@ -3,6 +3,12 @@
 TokenDefrag has no account, no telemetry, no hosted service, and makes no model
 requests of its own. This page lists exactly what it reads and writes.
 
+## Update check
+
+TokenDefrag never checks for updates on its own. `tokendefrag doctor --check-updates` makes one request to
+the project's public releases page on GitHub. It sends no version, identifier or usage data. As with any web
+request, GitHub sees your IP address.
+
 ## `estimate`
 
 `tokendefrag estimate` reads local history and prints counts, costs,
