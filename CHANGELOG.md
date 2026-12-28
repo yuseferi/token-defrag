@@ -8,6 +8,19 @@ from Conventional Commit messages; each release's notes are on the
 
 ## Unreleased
 
+### Changed
+
+- Older turns are summarized only after the prompt cache has expired. Summarizing a warm cache cost 18%
+  more in a real test. `--threshold N` still allows it in `estimate` and `eval run`.
+- File reads are never shortened, because Claude reopened the originals to get the rest.
+- Summaries can be up to twice as long, to keep more detail.
+- `estimate` charges for rereading content that a summary removed.
+
+### Fixed
+
+- Another tool's `claude-hook.sh` is no longer mistaken for TokenDefrag's own hook.
+- `stats` prices one-hour cache writes at the one-hour rate.
+
 ### Deprecated
 
 - The Claude Code Bash hook (`tokendefrag claude install-hooks`), including its use in Claude

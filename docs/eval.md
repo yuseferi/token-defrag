@@ -21,6 +21,52 @@ tokendefrag eval run --budget 5 --yes             # real model calls, hard-cappe
 tokendefrag eval report                           # re-render eval-results/REPORT.md
 ```
 
+## Claude Code sessions with breaks
+
+**2026-12-28, Claude Haiku 5.5, real requests.** Claude Code 2.1.352 worked through the same seven steps on
+two copies of this repository at commit `92c4775`: read seven source files, then add five functions with
+tests. Both sides ran at the same time. There was a 330-second break before steps 4 and 6, and
+`FORCE_PROMPT_CACHING_5M=1` set a five-minute cache so the breaks outlasted it.
+
+Ten checks ran afterwards: five hidden tests of the new functions, and whether each function followed a
+comment rule given in step 2, before the summary.
+
+| Pair | Side | Reported cost | Cache writes | Cache reads | Requests | Checks |
+|---|---|---:|---:|---:|---:|---:|
+| 1 | Without | $0.0566 | 257,584 | 1,693,994 | 24 | 10/10 |
+| 1 | TokenDefrag | $0.0410 | 179,574 | 1,192,459 | 25 | 10/10 |
+| 2 | Without | $0.0537 | 244,031 | 1,535,845 | 23 | 10/10 |
+| 2 | TokenDefrag | $0.0432 | 177,063 | 1,399,352 | 28 | 10/10 |
+| 3 | Without | $0.0538 | 235,568 | 1,733,832 | 26 | 10/10 |
+| 3 | TokenDefrag | $0.0395 | 164,778 | 1,191,884 | 25 | 10/10 |
+
+The total fell from $0.1640 to $0.1237, **24.6% lower**. No request passed 100,000 tokens, where Haiku's
+price rises, so that didn't affect the result. The same token counts at Sonnet 5.6 list prices also come
+out about 25% lower; that is a calculation, not a Sonnet run.
+
+After the summary, Claude reread `internal/rules/rules.go` in all three TokenDefrag runs and in none of
+the others. It never reopened a stored original.
+
+**Limits.** One task, one repository and one small model. The session was built around breaks. Without
+one that outlasts the cache, no summary runs and there is little or nothing to save.
+
+```sh
+# Real, billed requests: up to $0.25 per side.
+python3 scripts/eval-claude-breaks.py /tmp/breaks bin/tokendefrag
+```
+
+### Earlier versions that cost more
+
+- **Summarizing a warm cache, v0.13.0:** one pair of a 108-file reading session on Claude Sonnet 5.6 cost
+  **$3.36 with TokenDefrag and $2.86 without**, 18% more. Both answered all 108 items correctly. The
+  summary came at the ninth of eleven prompts and discarded a cache that was still in use. Without
+  TokenDefrag, Claude Code compacted the conversation itself at about 410,000 tokens.
+- **Shortening file reads:** in the first run of the session above on Sonnet 5.6, Claude opened
+  stored originals six times to get the missing text. TokenDefrag was 42% more expensive by step 3. The run then
+  stopped at an account spend limit, so it has no final result.
+
+TokenDefrag now waits for the cache to expire and never shortens a file read.
+
 ## Native full-context comparison
 
 The Bash hook can't condense older turns. To isolate that difference we used real Claude
