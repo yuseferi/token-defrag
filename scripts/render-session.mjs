@@ -41,7 +41,7 @@ ${grid}${breaks}
 <text x="${L}" y="${B + 36}" ${font(19, c.muted)}>Step 1</text><text x="${R}" y="${B + 36}" text-anchor="end" ${font(19, c.muted)}>Step ${n}</text>
 ${stat(310, `${data.saving_percent.toFixed(0)}% less`, `Measured cost, ${data.model}`, 'Haiku costs 5x more above 100k tokens', c.mint)}
 ${stat(485, `${data.sonnet_saving_percent.toFixed(0)}% less`, 'Same tokens, Sonnet 5.6 prices', 'Calculated, with no price jump', c.blue)}
-${stat(660, `${data.with.checks}/${data.checks}`, 'Code checks passed', `Without TokenDefrag: ${data.without.checks}/${data.checks}`, c.text)}
-<text x="60" y="852" ${font(19, c.muted)}>${data.runs === 1 ? 'One paired run' : `${data.runs} paired runs, first one shown`} on one repository, with a five-minute cache and four longer breaks. Without breaks, expect little or no saving.</text>
+${stat(660, `${data.with.checks}/${data.checks}`, 'Code checks passed, every run', `Without TokenDefrag: ${data.without.checks}/${data.checks}`, c.text)}
+<text x="60" y="852" ${font(19, c.muted)}>Average of ${data.runs} paired runs on one repository; the chart shows run 1. Five-minute cache, four longer breaks. Without breaks, expect little or no saving.</text>
 </svg>`;
 fs.writeFileSync(path.join(out, 'long-session.png'), await sharp(Buffer.from(svg)).png().toBuffer());
