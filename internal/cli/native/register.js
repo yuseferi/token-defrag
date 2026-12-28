@@ -2,7 +2,6 @@
 // Claude owns the transport, credentials and streaming response.
 const binary = __TD_BINARY__;
 const live = __TD_LIVE__;
-const sessionOnly = __TD_SESSION_ONLY__;
 const endpoint =
   /^(?:https:\/\/api\.anthropic\.com|http:\/\/127\.0\.0\.1:\d+)\/v1\/messages(?:\?|$)/;
 
@@ -28,56 +27,12 @@ async function bridge($, meta, body) {
 
 export function register(on) {
   let current,
-    concurrent = 0,
-    requestVisible = false;
+    concurrent = 0;
 
-  // Desktop can expose tool events without exposing Messages requests. Let
-  // Claude execute and authorize the call normally; only inspect a completed
-  // Bash result. Never retry the command, even if the local helper fails.
-  on("tool.call", { tool: "Bash" }, async ($, e, next) => {
-    const answer = await next(e);
-    if (
-      requestVisible ||
-      concurrent > 1 ||
-      e.agentId ||
-      !e.command ||
-      !e.tool_use_id ||
-      answer.deny ||
-      answer.isError ||
-      !answer.result ||
-      typeof answer.result.stdout !== "string"
-    )
-      return answer;
-    try {
-      if (!sessionOnly && (await $.env.get("TOKENDEFRAG_CLAUDE_NATIVE")))
-        return answer;
-      const args = [binary, "claude-native-bash"];
-      if (live) args.push("--live");
-      const r = await $.process.run(args, {
-        timeoutMs: 4000,
-        stdin: JSON.stringify({
-          hook_event_name: "PostToolUse",
-          tool_name: "Bash",
-          tool_use_id: e.tool_use_id,
-          tool_input: { command: e.command },
-          tool_response: answer.result,
-        }),
-      });
-      if (r.exitCode !== 0 || r.isStdoutTruncated || !r.stdout) return answer;
-      const result = JSON.parse(r.stdout).hookSpecificOutput?.updatedToolOutput;
-      if (typeof result?.stdout !== "string") return answer;
-      return { result, ...(answer.context ? { context: answer.context } : {}) };
-    } catch {
-      return answer;
-    }
-  });
   on("turn.step", async function* ($, e, next) {
     concurrent++;
     const step = {};
-    if (!e.agentId && concurrent === 1) {
-      current = step;
-      requestVisible = false;
-    }
+    if (!e.agentId && concurrent === 1) current = step;
     let result;
     try {
       result = yield* next(e);
@@ -113,7 +68,6 @@ export function register(on) {
       )
     )
       return next(e);
-    requestVisible = true;
     // A failed stream can be followed by a non-streaming send of the same
     // step. Plan that send too; account for only the final response.
     step.busy = true;
@@ -121,8 +75,6 @@ export function register(on) {
     try {
       let meta, replacement;
       try {
-        if (!sessionOnly && (await $.env.get("TOKENDEFRAG_CLAUDE_NATIVE")))
-          return next(e);
         const { context } = await $.session.usage();
         meta = {
           session: await $.session.id(),

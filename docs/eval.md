@@ -50,15 +50,15 @@ python3 scripts/eval-claude-native.py bin/tokendefrag
 python3 scripts/eval-claude-native.py bin/tokendefrag --standard baseline native proxy
 ```
 
-The [short-output fixture](#native-bash-hook) also runs the session-scoped mod and an
-exported plugin installed into a temporary Claude configuration. Both reduced the repeated
-log to 471 characters. Native shadow and a forced HTTP 400 fallback delivered the original
+The [short-output fixture](#native-bash-hook) also runs the session-scoped mod, which
+reduced the repeated log to 383 characters with the Opus 5.6 model ID. Native shadow and a forced HTTP 400 fallback delivered the original
 20,311 characters. The test checks the rejection ledger and standalone hook bypass.
 This is separate from the earlier in-app Desktop Bash test.
 
 ### Desktop full-context result
 
-**Not verified in app.** A local-scope installation in an isolated project appeared in
+**Failed in app, so the Desktop plugin was removed before release.** These notes record what
+we tried; the commands no longer exist. A local-scope installation in an isolated project appeared in
 Claude Desktop's plugin list (Claude Code 2.1.355). The signed-in model found the hidden
 diagnostic but reported neither the repeated-line marker nor a recovery filename. There
 was no native ledger record. The same bundled executable loaded the installed plugin

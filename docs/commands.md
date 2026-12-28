@@ -9,7 +9,6 @@ or `task build` from the checkout.
 |---|---|
 | `tokendefrag dashboard [--port N] [--no-open]` | Start the [local dashboard](dashboard.md); Ctrl+C stops it |
 | `tokendefrag claude --native [--live] [args...]` | Try native full-context optimization for one CLI session. Defaults to shadow. |
-| `tokendefrag claude export-native [--live] NEW_DIRECTORY` | Generate a local Claude plugin marketplace. Does not install or enable it. |
 | `tokendefrag estimate` | Replay past sessions offline and estimate the saving |
 | `tokendefrag claude [--live\|--shadow] [args...]` | Run Claude Code through the local proxy (shadow unless live is on); the exit code passes through |
 | `tokendefrag pi [--live\|--shadow] [args...]` | Run Pi with the bundled extension for this session; defaults to shadow |
@@ -44,7 +43,7 @@ All amounts are API-equivalent list prices in USD, not invoices or subscription 
 
 Experimental. Requires TokenDefrag v0.13.0 or later and a recent Claude Code build that
 supports [mods](https://code.claude.com/docs/en/plugins/mods/overview). Most users only need
-the standard Bash hook; don't combine it with an exported plugin.
+the proxy for long CLI sessions or the Bash hook for noisy logs.
 
 ```sh
 tokendefrag claude --native            # measure one session, no changes to messages
@@ -63,49 +62,18 @@ alone doesn't prove the mod ran. Managed policy can prevent user mods from recei
 engine requests. The mod targets the main conversation on `https://api.anthropic.com/v1/messages`
 and loopback HTTP fixtures, not Bedrock, Vertex or arbitrary gateways. Unsupported requests,
 unavailable helpers and requests over 4 MiB pass through. No savings are guaranteed.
-The dashboard's Bash switch applies only to the standalone hook. The `hook-trim` setting
-also applies to the plugin's Bash-only fallback, not to full requests.
+The dashboard's Bash switch applies only to the standalone hook.
 
-### Desktop local Code sessions
+**Claude Code CLI only.** In two signed-in Claude Desktop tests an installed version of this
+mod [recorded no activity](eval.md#desktop-full-context-result), so there is no Desktop install.
+`live_unpriced_model` in the ledger means the planner left a request unchanged because the
+model has no known price.
 
-To try the plugin across sessions, use a stable binary location. The exported plugin
-references that binary by absolute path. Choose a **new, private directory** that you
-will keep. Don't share the generated folder: the path can identify your account.
+## Claude CLI proxy
 
-```sh
-tokendefrag claude export-native --live "$HOME/td-native-market"
-```
-
-Omit `--live` for a measurement-only export. The mode is embedded in the plugin. Review
-the generated files. Remove the standalone hook with `tokendefrag claude uninstall-hooks`
-if installed and check for project-specific duplicates. The exported mod skips processing
-when it detects a conflicting user-level Bash hook. Use the two `/plugin` commands printed
-by the exporter in Claude Code. Choose **user scope** for the CLI and local Desktop Code
-sessions that share those settings. Start a new session and check `/plugin` and `stats`.
-Disable or uninstall `tokendefrag-native@tokendefrag-local` through `/plugin` to stop using
-it. `tokendefrag off` pauses processing immediately. Enabling a live export changes what
-Claude sees on subsequent requests. Desktop Chat and Cowork are outside this integration.
-
-**Desktop limitation:** the [in-app full-context test](eval.md#desktop-full-context-result)
-showed the plugin as installed but did not verify a rewrite. If the native step count stays
-at zero, check `tokendefrag stats --since 1d` for **Bash-only observations**. These
-mean the plugin received completed Bash results but could not see a supported request.
-It cannot summarize history in this mode. If neither count increases after an eligible
-Bash command, disable the mod and use `tokendefrag claude install-hooks` in a new local
-Code session. Add `--live` only when you want to change outputs.
-
-Managed sessions can restrict engine events. For full requests, ask your administrator
-to review [organization deployment](https://code.claude.com/docs/en/plugins/mods/admin#install-your-organizations-mods).
-For a local marketplace, use an administrator-controlled absolute directory in managed
-`extraKnownMarketplaces`, a relative plugin source and managed `enabledPlugins`. Verify
-completed native steps after deployment. Separately, `live_unpriced_model` means the planner left
-the request unchanged because the model has no known pricing.
-
-## Optional Claude CLI proxy
-
-The standard Claude Code hook, OpenCode plugin and Pi extension work without a proxy.
-For older-turn summaries, history rewrites or provider usage reporting, run
-`tokendefrag claude --live` instead. This launches Claude Code CLI through a local
+For the largest estimated saving in long Claude Code CLI sessions, run
+`tokendefrag claude --live`. It adds older-turn summaries, history rewrites and provider
+usage reporting. The Bash hook, OpenCode plugin and Pi extension work without it. This launches Claude Code CLI through a local
 proxy and bypasses the native hook for that session. Check `tokendefrag stats --since 1d`
 afterward. The dashboard server is separate and never forwards model requests.
 

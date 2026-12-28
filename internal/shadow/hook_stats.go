@@ -16,23 +16,21 @@ const hookLedger = "claude-hook.jsonl"
 // HookEvent deliberately cannot carry user strings. After is the candidate
 // size in shadow mode and the returned size in live mode.
 type HookEvent struct {
-	NativeFallback bool      `json:"native_fallback,omitempty"`
-	Version        int       `json:"v"`
-	Time           time.Time `json:"t"`
-	Live           bool      `json:"live"`
-	Before         int64     `json:"estimated_before"`
-	After          int64     `json:"estimated_after"`
-	Failed         bool      `json:"failed,omitempty"`
-	Micros         int64     `json:"duration_us"`
+	Version int       `json:"v"`
+	Time    time.Time `json:"t"`
+	Live    bool      `json:"live"`
+	Before  int64     `json:"estimated_before"`
+	After   int64     `json:"estimated_after"`
+	Failed  bool      `json:"failed,omitempty"`
+	Micros  int64     `json:"duration_us"`
 }
 
 type HookCounts struct {
-	NativeFallbacks int   `json:"native_fallbacks,omitempty"`
-	Before          int64 `json:"estimated_before"`
-	Outputs         int   `json:"outputs"`
-	Shorter         int   `json:"shorter"`
-	Tokens          int64 `json:"estimated_token_reduction"`
-	Failed          int   `json:"failed"`
+	Before  int64 `json:"estimated_before"`
+	Outputs int   `json:"outputs"`
+	Shorter int   `json:"shorter"`
+	Tokens  int64 `json:"estimated_token_reduction"`
+	Failed  int   `json:"failed"`
 }
 
 type HookStats struct {
@@ -46,9 +44,6 @@ func (s *HookStats) add(e HookEvent) {
 		c = &s.Live
 	}
 	c.Outputs++
-	if e.NativeFallback {
-		c.NativeFallbacks++
-	}
 	c.Before += e.Before
 	if e.Failed {
 		c.Failed++

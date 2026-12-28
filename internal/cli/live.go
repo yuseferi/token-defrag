@@ -63,7 +63,7 @@ func runClaude(args []string, stderr io.Writer) int {
 			return 1
 		}
 		defer os.RemoveAll(dir)
-		if err := writeNativePlugin(dir, override == "live", true); err != nil {
+		if err := writeNativePlugin(dir, override == "live"); err != nil {
 			fmt.Fprintln(stderr, "tokendefrag: cannot prepare native plugin")
 			return 1
 		}

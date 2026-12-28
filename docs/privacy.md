@@ -87,12 +87,7 @@ request headers or open a listening port. Claude handles the network request and
 The plugin runs with your local user's permissions. The same usage ledger, live recovery
 files and replay state as the request planner apply. Live recovery files may be written
 before a send even if Claude later rejects it. An empty `native.lock` coordinates commits.
-Exported plugins contain the executable path and mode. Keep their directory private.
-
-When the mod sees no supported request, its `tool.call` handler can pass a completed
-Bash command, tool ID and result to the same local binary over stdin. It does not run
-the command again. The standalone hook's recovery rules apply. The hook ledger marks
-these observations with `native_fallback`; they do not count as API calls.
+The launcher writes the mod to a private temporary directory and removes it afterwards.
 
 ## Local dashboard
 
