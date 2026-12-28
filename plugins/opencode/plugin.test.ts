@@ -56,7 +56,8 @@ test("shadow plugin measures without touching the request", async () => {
   const records = readFileSync(ledger, "utf8").trim().split("\n").map((line) => JSON.parse(line))
   expect(records.length).toBe(2)
   expect(records[1].agent).toBe("opencode")
-  expect(records[1].new_prune).toBe(true)
+  // The cache is still warm, so older turns must not be summarized.
+  expect(records[1].new_prune).toBeUndefined()
   expect(readFileSync(ledger, "utf8")).not.toContain("synthetic")
   await cleanup()
 })
