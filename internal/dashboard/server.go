@@ -61,9 +61,15 @@ func Run(ctx context.Context, port int, open bool, version string, out io.Writer
 	case err := <-done:
 		return err
 	case <-ctx.Done():
-		timeout, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		timeout, cancel := context.WithTimeout(context.Background(), time.Second)
 		defer cancel()
-		return server.Shutdown(timeout)
+		err := server.Shutdown(timeout)
+		if errors.Is(err, context.DeadlineExceeded) {
+			// Shutdown waits for connections that never sent a request, which
+			// browsers open in advance. Close whatever is left.
+			return server.Close()
+		}
+		return err
 	}
 }
 

@@ -22,6 +22,7 @@ from Conventional Commit messages; each release's notes are on the
 
 - Another tool's `claude-hook.sh` is no longer mistaken for TokenDefrag's own hook.
 - `stats` prices one-hour cache writes at the one-hour rate.
+- Ctrl+C stops the dashboard within about a second and without an error when a browser holds an unused connection.
 
 ### Removed
 
