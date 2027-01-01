@@ -137,7 +137,7 @@ func Assumptions() []string {
 		"Every later mention of a name found only in a dropped tool result is charged as one extra request that reads that result again and keeps it in context.",
 		"Rewritten text is approximated at about four Unicode characters per token; the context trigger uses adjusted API-reported usage.",
 		"A new prune preserves the first prompt's stable floor and writes the shortened suffix once; other history edits charge the invalidated suffix, preserving the original 5m/1h write share.",
-		"The enforcing-account scenario skips smaller history edits before thinking; the enforcing-account scenario prunes with the documented drop_block behavior, trading retained reasoning for a smaller context.",
+		"The enforcing-account scenario skips smaller history edits before thinking; the allows-edits scenario prunes with the documented drop_block behavior, trading retained reasoning for a smaller context.",
 		"The first recorded prompt approximates the immutable system/tools floor. System prompts and tools are absent from transcripts; their unchanged cost is carried by recorded usage.",
 		"Fresh-output trimming reduces that call's cache write; stored edits reduce later cache reads. No model-written summary is requested or charged.",
 		"Repeated response IDs across resumed transcript files are counted once. Transcript reconstruction may differ from the exact wire request.",

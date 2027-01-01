@@ -51,14 +51,14 @@ task demo        # re-record docs/assets/proxy-demo.gif (needs vhs)
 task demo-hook   # native Claude Code hook GIF and chart (see docs/assets/README.md)
 ```
 
-CI tests on Linux and macOS and cross-builds static binaries for amd64/arm64.
+CI tests on Linux and cross-builds static binaries for amd64/arm64.
 
 ### Benchmarks
 
 `task bench` generates the synthetic corpus from `internal/synth`, estimates every
 workload, and rewrites `docs/benchmarks.md` and `docs/assets/benchmarks.json`.
 Run it after any change to rules or accounting and commit the result, so the
-README numbers stay honest.
+regression report stays in sync.
 
 A change that moves the benchmark should say why in its pull request. Do not
 tune rules to the synthetic corpus: it exists to catch regressions and to compare

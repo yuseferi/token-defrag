@@ -10,6 +10,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"math"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -239,7 +240,11 @@ func render(w io.Writer, res result, pricesAsOf string) error {
 	p("| **All** | | %d | %s | %s | %s | **%.1f%%** |", t.Sessions, count(t.Calls), money(t.BeforeUSD), money(t.AfterUSD), t.Savings)
 	p("")
 	p("The saving column is the conservative scenario (accounts that enforce the thinking-prefix check).")
-	p("With history edits allowed, the whole corpus saves %.1f%%.", t.Permissive)
+	if math.Abs(t.Permissive-t.Savings) < 0.05 {
+		p("On this corpus the history-edits-allowed scenario gives the same %.1f%% saving.", t.Permissive)
+	} else {
+		p("With history edits allowed, the whole corpus saves %.1f%%.", t.Permissive)
+	}
 	p("")
 	if res.Corpus == "extended" {
 		p("These additional scenarios are separate from the standard benchmark, not a representative sample")
@@ -276,8 +281,8 @@ func render(w io.Writer, res result, pricesAsOf string) error {
 	p("|---|---:|---:|---:|---:|")
 	p("| %d files, %.1f MB | %s | %.0f ms | %s calls/s | %.0f MB |", res.Perf.Files, res.Perf.Megabytes, count(res.Perf.Calls), res.Perf.MedianMillis, count(int(res.Perf.CallsPerSec)), res.Perf.AllocMB)
 	p("")
-	p("Measured in-process on %s with %s. Each run parses every transcript once and replays both", res.Perf.Platform, res.Perf.GoVersion)
-	p("account scenarios.")
+	p("Measured in-process on %s with %s; timings vary by machine and run. Each run parses every", res.Perf.Platform, res.Perf.GoVersion)
+	p("transcript once and replays both account scenarios.")
 	if res.Perf.CLISeconds > 0 {
 		p("One full CLI run, including startup, took %.2f s.", res.Perf.CLISeconds)
 	}

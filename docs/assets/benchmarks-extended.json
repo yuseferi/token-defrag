@@ -439,10 +439,10 @@
     "files": 16,
     "megabytes": 8.704008,
     "calls": 898,
-    "median_ms": 446.261,
-    "calls_per_second": 2012.271007872914,
-    "allocated_mb_per_run": 251.615672,
-    "cli_seconds": 0.475295042,
+    "median_ms": 439.358,
+    "calls_per_second": 2043.8903465301826,
+    "allocated_mb_per_run": 252.01708,
+    "cli_seconds": 0.706704833,
     "go_version": "go1.27.4",
     "platform": "darwin/arm64"
   }

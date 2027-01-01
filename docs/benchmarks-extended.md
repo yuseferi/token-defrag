@@ -23,7 +23,7 @@ and agent behaviour held unchanged; they are not measured bills.
 | **All** | | 16 | 898 | $37.07 | $24.27 | **34.5%** |
 
 The saving column is the conservative scenario (accounts that enforce the thinking-prefix check).
-With history edits allowed, the whole corpus saves 34.5%.
+On this corpus the history-edits-allowed scenario gives the same 34.5% saving.
 
 These additional scenarios are separate from the standard benchmark, not a representative sample
 of real sessions. Savings vary with session length, tool output and cache rebuild costs.
@@ -50,11 +50,11 @@ so each column adds up to its workload's total saving.
 
 | Corpus | API calls | Median run | Throughput | Allocated per run |
 |---|---:|---:|---:|---:|
-| 16 files, 8.7 MB | 898 | 446 ms | 2,012 calls/s | 252 MB |
+| 16 files, 8.7 MB | 898 | 439 ms | 2,043 calls/s | 252 MB |
 
-Measured in-process on darwin/arm64 with go1.27.4. Each run parses every transcript once and replays both
-account scenarios.
-One full CLI run, including startup, took 0.48 s.
+Measured in-process on darwin/arm64 with go1.27.4; timings vary by machine and run. Each run parses every
+transcript once and replays both account scenarios.
+One full CLI run, including startup, took 0.71 s.
 
 ## Reproduce
 

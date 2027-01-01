@@ -281,13 +281,6 @@ used **28.0% fewer prompt tokens** with no extra builds, but **16.0% more Go all
 Live mode sent more uncached input in the repeat. The shorter log is reproducible; allowance
 savings varied across the two pairs.
 
-### Benchmark and mock eval: controlled, reproducible
-
-On the [offline benchmark](docs/benchmarks.md) of generated sessions, the estimate is **46.9% lower
-API-equivalent cost** overall with every rule enabled, including the older-turn summaries that only the
-Claude CLI proxy and `--native` mode apply. It ranges from 4.1% on quick fixes to 64.7% on API-heavy
-workloads. These sessions are deliberately long and noisy, so expect less on your own work.
-
 ## The problem
 
 Every turn of an agent session sends the conversation again. With prompt caching that
@@ -295,37 +288,13 @@ re-read is cheaper per token, but it happens on every call, and the conversation
 
 ![The re-reading tax: each call re-sends the whole conversation; TokenDefrag condenses old turns once](docs/assets/concept-rereading.png)
 
-On the [reproducible benchmark corpus](docs/benchmarks.md), re-reading and rewriting the context
-cache accounted for **91.7%** of modeled cost across 20 generated Claude Code sessions.
+Re-reading and rewriting the context cache is a large part of the modeled cost of long agent sessions.
 Run `tokendefrag estimate` to see the breakdown for your own history. It reads the last 30 days of
 Claude Code transcripts and OpenCode's local database without modifying them. It also reads Codex CLI
 rollouts and Pi sessions, offline and read-only. Codex is estimate-only. Pi supports
 [experimental live rewriting on the Anthropic route](#try-shadow-or-live-mode-in-pi).
 
-## Benchmarks
-
-![Estimated saving by workload](docs/assets/benchmark.png)
-
-The benchmark is a **reproducible set of generated sessions**: 20 in Claude Code style, 1,392 API
-calls, built from a fixed seed with no real prompts or code. Anyone can regenerate it and get
-the same numbers with `task bench`.
-
-| Workload | What it simulates | Saving |
-|---|---|---:|
-| `quick-fix` | A few reads, one edit, one test run | 4.1% |
-| `feature` | Read, edit, re-read, test, repeat | 13.3% |
-| `debugging` | Long, noisy build and test logs | 31.5% |
-| `api-research` | MCP and API tools returning pretty-printed JSON | 64.7% |
-| `marathon` | An all-day refactor far past 200k tokens | 52.5% |
-| **All** | | **46.9%** |
-
-These generated sessions are deliberately rich in long sessions and noisy output, so they likely save
-more than a typical month of real work; they exist to catch regressions and compare designs. Your own history is the test
-that matters.
-
-Full tables, per-rule breakdowns, and reproduction steps: **[docs/benchmarks.md](docs/benchmarks.md)**.
-
-### Paired eval: with and without, same tasks
+## Paired eval: with and without, same tasks
 
 <div align="center">
 <img src="docs/assets/proxy-demo.gif" alt="Claude Code proxy and OpenCode live sessions followed by TokenDefrag stats for condensed tool output" width="760">
@@ -518,7 +487,6 @@ OpenCode.
 
 | Document | What it covers |
 |---|---|
-| [Benchmarks](docs/benchmarks.md) | Results on generated sessions, and performance |
 | [Dashboard](docs/dashboard.md) | Setup, views and settings |
 | [Command reference](docs/commands.md) | Commands, flags and advanced options |
 | [Paired eval](docs/eval.md) | With-and-without runs on real tasks: method, tasks, results |
